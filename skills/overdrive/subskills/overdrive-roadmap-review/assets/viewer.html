@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Overdrive roadmap review</title>
+<style>
+<!-- REVIEW_STYLE -->
+  #scope-panel { margin-bottom: 1rem; max-height: none; }
+  #source { overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner"><div class="brand" aria-hidden="true">↗</div><span class="app-label">Overdrive / Roadmap review</span></div>
+</header>
+<main>
+  <header class="intro">
+    <div>
+      <div class="version"><span id="review-state" class="review-state"></span><span id="version"></span></div>
+      <h1 id="roadmap-title"></h1>
+      <p id="roadmap-summary"></p>
+    </div>
+    <dl class="endpoint"><dt id="endpoint-label"></dt><dd id="endpoint"></dd></dl>
+  </header>
+  <section class="panel detail" id="scope-panel" aria-labelledby="scope-heading" hidden>
+    <h2 id="scope-heading">Scope</h2>
+    <div id="scope-content"></div>
+  </section>
+  <noscript><p>Enable JavaScript to explore the roadmap snapshot. Review the companion Mermaid diagram and roadmap record for the same decision.</p></noscript>
+  <div class="workspace">
+    <section class="panel" aria-labelledby="map-title">
+      <header class="map-head">
+        <h2 id="map-title">Task dependencies</h2>
+        <div class="toolbar" id="toolbar" aria-label="Graph zoom">
+          <button class="tool" id="zoom-out" type="button" aria-label="Zoom out">−</button>
+          <output class="zoom" id="zoom-value" aria-label="Zoom"></output>
+          <button class="tool" id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button class="tool" id="fit" type="button" aria-label="Fit graph">Fit</button>
+        </div>
+      </header>
+      <div class="viewport" id="viewport" role="region" aria-label="Scrollable dependency graph" tabindex="0">
+        <div class="surface" id="surface">
+          <div class="graph" id="graph">
+            <svg class="edges" id="edges" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+              <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#6b9985"/></marker></defs>
+            </svg>
+          </div>
+        </div>
+      </div>
+      <p class="map-foot" id="map-foot">Arrows point from prerequisites to dependent tasks. Select a card to inspect it.</p>
+    </section>
+    <aside class="panel inspector" aria-label="Roadmap inspector">
+      <nav class="nav" aria-label="Review sections">
+        <button type="button" data-view="task">Task details</button>
+        <button type="button" data-view="approve">Approve gate</button>
+        <button type="button" data-view="quality">Quality gate</button>
+        <button type="button" data-view="decisions" id="decisions-tab">Open decisions</button>
+      </nav>
+      <div class="detail" id="detail"></div>
+    </aside>
+  </div>
+  <footer>
+    <p id="source"></p>
+    <p id="review-instruction"></p>
+  </footer>
+</main>
+<script type="application/json" id="roadmap-data"><!-- ROADMAP_DATA --></script>
+<script>
+<!-- REVIEW_GRAPH -->
+</script>
+<script>
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const data = JSON.parse(byId('roadmap-data').textContent);
+  const tasks = new Map(data.tasks.map(task => [task.id, task]));
+  const ranks = new Map(data.layers.flatMap((layer, rank) => layer.map(id => [id, rank])));
+  const successors = new Map(data.tasks.map(task => [task.id, []]));
+  for (const task of tasks.values()) {
+    for (const id of task.dependencies) successors.get(id).push(task.id);
+  }
+
+  const labels = {proposed: 'Proposed', ready: 'Ready', blocked: 'Blocked', 'in-progress': 'In progress', done: 'Done'};
+  const viewport = byId('viewport');
+  const graph = byId('graph');
+  const edges = byId('edges');
+  const detail = byId('detail');
+  const tabs = [...document.querySelectorAll('[data-view]')];
+  const cards = new Map();
+  const connections = [];
+  let selected = data.layers[0]?.[0];
+  let view = selected === undefined ? 'decisions' : 'task';
+
+  function element(tag, text, className) {
+    const result = document.createElement(tag);
+    if (text !== undefined) result.textContent = text;
+    if (className) result.className = className;
+    return result;
+  }
+
+  function statusChip(state) {
+    const chip = element('span', labels[state], 'status');
+    chip.dataset.state = state;
+    return chip;
+  }
+
+  function definitionList(entries, className) {
+    const list = element('dl', undefined, className);
+    for (const [key, value] of entries) {
+      const group = element('div');
+      group.append(element('dt', key), element('dd', value));
+      list.append(group);
+    }
+    return list;
+  }
+
+  function section(title, contents, className) {
+    const group = element('section', undefined, className);
+    group.append(element('h3', title), contents);
+    detail.append(group);
+  }
+
+  function taskList(ids, empty) {
+    if (!ids.length) return element('p', empty);
+    const list = element('ul');
+    for (const id of ids) {
+      const item = element('li');
+      const button = element('button', tasks.get(id).title, 'task-link');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        selectTask(id);
+        graphViewport.reveal(cards.get(id));
+        detail.querySelector('h2').focus();
+      });
+      item.append(button);
+      list.append(item);
+    }
+    return list;
+  }
+
+  function showDetail(focus = false) {
+    detail.replaceChildren();
+    for (const tab of tabs) tab.setAttribute('aria-pressed', tab.dataset.view === view);
+    const task = tasks.get(selected);
+    const headings = {task: task?.title, approve: 'Approve gate', quality: 'Quality gate', decisions: 'Open decisions'};
+    const heading = element('h2', headings[view]);
+    heading.tabIndex = -1;
+    detail.append(heading);
+    if (view === 'task') {
+      detail.append(element('p', task.summary), definitionList([
+        ['Task', task.id], ['Status', labels[task.status]], ['Priority', task.priority], ['Owner', task.owner]
+      ], 'task-meta'));
+      const acceptance = element('ul');
+      for (const criterion of task.acceptance) acceptance.append(element('li', criterion));
+      section('Acceptance criteria', task.acceptance.length ? acceptance : element('p', 'Criteria are pending.'));
+      section('Prerequisites', taskList(task.dependencies, 'None'));
+      section('Unlocks', taskList(successors.get(task.id), 'No downstream tasks'));
+    } else if (view === 'decisions') {
+      if (!data.decisions.length) detail.append(element('p', 'No open decisions in this version.'));
+      for (const decision of data.decisions) {
+        const fields = [['Decision', decision.question], ['Owner', decision.owner]];
+        if (decision.recommendation) fields.push(['Recommendation', decision.recommendation]);
+        const contents = element('div');
+        contents.append(definitionList(fields));
+        if (decision.tasks.length) contents.append(taskList(decision.tasks));
+        section(decision.title, contents, 'rule');
+      }
+    } else {
+      for (const rule of data.gates[view]) {
+        section(rule.title, definitionList([
+          ['Applies when', rule.applies], ['Pass criteria', rule.pass], ['Required evidence', rule.evidence],
+          ['Decision owner', rule.decider], ['If it fails or evidence is missing', rule.onFail]
+        ]), 'rule');
+      }
+    }
+    detail.scrollTop = 0;
+    if (focus) heading.focus();
+  }
+
+  function updateHighlights() {
+    const task = tasks.get(selected);
+    const related = new Set([...task.dependencies, ...successors.get(selected)]);
+    for (const [id, card] of cards) {
+      card.setAttribute('aria-pressed', id === selected);
+      card.classList.toggle('related', related.has(id));
+    }
+    for (const edge of connections) {
+      edge.path.classList.toggle('active', edge.from === selected || edge.to === selected);
+    }
+  }
+
+  function selectTask(id, focus = false) {
+    selected = id;
+    view = 'task';
+    updateHighlights();
+    showDetail(focus);
+  }
+
+  for (const layer of data.layers) {
+    const column = element('div', undefined, 'column');
+    for (const id of layer) {
+      const task = tasks.get(id);
+      const card = element('button', undefined, 'node');
+      const header = element('span', undefined, 'card-header');
+      header.append(element('span', id, 'card-id'), statusChip(task.status));
+      card.type = 'button';
+      card.append(header, element('span', task.title, 'card-title'), element('span', task.owner, 'card-owner'));
+      card.addEventListener('click', () => selectTask(id, matchMedia('(max-width: 850px)').matches));
+      cards.set(id, card);
+      column.append(card);
+    }
+    graph.append(column);
+  }
+
+  for (const task of tasks.values()) {
+    for (const from of task.dependencies) {
+      const path = document.createElementNS(edges.namespaceURI, 'path');
+      path.setAttribute('class', 'edge');
+      path.setAttribute('marker-end', 'url(#arrow)');
+      edges.append(path);
+      connections.push({from, to: task.id, path});
+    }
+  }
+
+  function drawEdges(scale) {
+    const origin = graph.getBoundingClientRect();
+    edges.setAttribute('width', graph.offsetWidth);
+    edges.setAttribute('height', graph.offsetHeight);
+    const bounds = new Map([...cards].map(([id, card]) => [id, card.getBoundingClientRect()]));
+    for (const {from, to, path} of connections) {
+      const source = bounds.get(from);
+      const target = bounds.get(to);
+      const x1 = (source.right - origin.left) / scale;
+      const y1 = (source.top + source.height / 2 - origin.top) / scale;
+      const x2 = (target.left - origin.left) / scale - 4;
+      const y2 = (target.top + target.height / 2 - origin.top) / scale;
+      if (ranks.get(to) - ranks.get(from) > 1) {
+        const exit = x1 + 20;
+        const entry = x2 - 20;
+        const lane = 16;
+        path.setAttribute('d', [
+          'M', x1, y1, 'C', exit, y1, exit, lane, exit + 10, lane, 'H', entry - 10,
+          'C', entry, lane, entry, y2, x2, y2
+        ].join(' '));
+        continue;
+      }
+      const bend = (x2 - x1) / 2;
+      path.setAttribute('d', ['M', x1, y1, 'C', x1 + bend, y1, x2 - bend, y2, x2, y2].join(' '));
+    }
+  }
+
+  for (const tab of tabs) tab.addEventListener('click', () => {
+    view = tab.dataset.view;
+    showDetail(matchMedia('(max-width: 850px)').matches);
+  });
+
+  document.title = data.title + ' · Overdrive roadmap review';
+  byId('review-state').dataset.state = data.state;
+  byId('review-state').textContent = data.state === 'accepted' ? 'Accepted snapshot' : 'Proposed for review';
+  byId('version').textContent = data.version;
+  byId('roadmap-title').textContent = data.title;
+  byId('roadmap-summary').textContent = data.summary;
+  byId('endpoint-label').textContent = data.git.state === 'agreed' ? 'Agreed Git endpoint' : 'Proposed Git endpoint';
+  byId('endpoint').textContent = data.git.endpoint;
+  byId('decisions-tab').textContent = 'Open decisions (' + data.decisions.length + ')';
+  if (data.sourceProof) {
+    byId('scope-panel').hidden = false;
+    const scope = byId('scope-content');
+    for (const [key, label] of [['in', 'Included'], ['out', 'Excluded']]) {
+      scope.append(element('h3', label));
+      const list = element('ul');
+      for (const entry of data.scope[key]) list.append(element('li', entry));
+      scope.append(data.scope[key].length ? list : element('p', 'None recorded'));
+    }
+    byId('source').textContent = 'Roadmap source · ' + data.sourceProof.path + ' · SHA-256 ' + data.sourceProof.sha256;
+  } else {
+    byId('source').textContent = 'Unverified preview · ' + data.source;
+  }
+  byId('review-instruction').textContent = 'Send feedback to Overdrive with the roadmap version shown above.';
+  const graphViewport = selected === undefined ? null : createReviewViewport(drawEdges);
+  if (selected === undefined) {
+    viewport.classList.add('empty');
+    viewport.removeAttribute('tabindex');
+    viewport.setAttribute('aria-label', 'Task dependencies');
+    viewport.replaceChildren(element('p', 'Tasks are pending the open decisions.'));
+    byId('toolbar').hidden = true;
+    byId('map-foot').hidden = true;
+    tabs.find(tab => tab.dataset.view === 'task').disabled = true;
+    showDetail();
+  } else {
+    selectTask(selected);
+    graphViewport.reset();
+  }
+</script>
+</body>
+</html>

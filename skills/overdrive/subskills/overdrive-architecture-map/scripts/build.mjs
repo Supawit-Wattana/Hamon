@@ -1,0 +1,196 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { lstat, readFile, readlink } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { gitBase, repoJson, repoPath, worktree } from '../../../scripts/evidence.mjs';
+import { checkedCandidate } from '../../../scripts/workflow.mjs';
+import { renderReview } from '../../../scripts/render-review.mjs';
+
+const template = new URL('../assets/viewer.html', import.meta.url);
+
+function requireText(record, fields, context = '') {
+  for (const field of fields) {
+    if (typeof record?.[field] !== 'string' || !record[field].trim()) {
+      throw new Error('Missing or invalid ' + context + field);
+    }
+  }
+}
+
+function requireArray(value, name) {
+  if (!Array.isArray(value)) throw new Error(name + ' must be an array');
+  return value;
+}
+
+function validate(model) {
+  requireText(model, ['task', 'plan', 'title', 'summary']);
+  const files = new Map();
+  const changes = requireArray(model.changes, 'changes');
+  for (const change of changes) {
+    const {path, status} = change ?? {};
+    repoPath(path);
+    if (!['added', 'modified', 'deleted'].includes(status) || files.has(path)) {
+      throw new Error('Invalid or repeated change: ' + path);
+    }
+    files.set(path, status);
+  }
+
+  const nodes = new Map();
+  const entries = requireArray(model.nodes, 'nodes');
+  for (const node of entries) {
+    requireText(node, ['id', 'kind', 'title', 'summary']);
+    if (!['component', 'file'].includes(node.kind) || nodes.has(node.id)) {
+      throw new Error('Invalid or repeated node: ' + node.id);
+    }
+    nodes.set(node.id, node);
+  }
+  if (![...nodes.values()].some(node => node.kind === 'component')) {
+    throw new Error('The overview needs at least one component');
+  }
+  function addSource(path) {
+    repoPath(path);
+    if (!files.has(path)) files.set(path, 'context');
+  }
+  function findNode(id) {
+    if (!nodes.has(id)) throw new Error('Unknown node: ' + id);
+    return nodes.get(id);
+  }
+  for (const node of entries) {
+    if (node.kind === 'file') {
+      addSource(node.path);
+      if (findNode(node.component).kind !== 'component') throw new Error('Invalid component for ' + node.id);
+    }
+  }
+  const edges = requireArray(model.edges, 'edges');
+  const sourceLines = new Map();
+  for (const edge of edges) {
+    requireText(edge, ['from', 'to', 'label', 'confidence']);
+    findNode(edge.from);
+    findNode(edge.to);
+    if (!['confirmed', 'unverified'].includes(edge.confidence)) throw new Error('Invalid relationship confidence');
+    if (edge.source !== undefined || edge.confidence === 'confirmed') {
+      requireText(edge.source, ['path'], 'relationship source ');
+      if (!Number.isSafeInteger(edge.source.line) || edge.source.line < 1) {
+        throw new Error('Relationship source needs a positive line number');
+      }
+      addSource(edge.source.path);
+      if (files.get(edge.source.path) === 'deleted') throw new Error('Relationship evidence points to a deleted path');
+      sourceLines.set(edge.source.path, Math.max(sourceLines.get(edge.source.path) ?? 0, edge.source.line));
+    }
+  }
+  const entryPoints = requireArray(model.entryPoints, 'entryPoints');
+  for (const id of entryPoints) findNode(id);
+  const coverage = requireArray(model.coverage, 'coverage');
+  for (const note of coverage) {
+    if (typeof note !== 'string' || !note.trim()) throw new Error('Coverage notes must be nonempty text');
+  }
+
+  const {task, plan, title, summary, workflow, candidateView} = model;
+  if (workflow !== undefined) repoPath(workflow);
+  if (candidateView !== undefined && (workflow === undefined || !['worktree', 'commit'].includes(candidateView))) {
+    throw new Error('Candidate view requires a workflow receipt and worktree or commit');
+  }
+  return {task, plan, title, summary, ...(workflow === undefined ? {} : {workflow}),
+    ...(candidateView === undefined ? {} : {candidateView}), changes, nodes: entries, edges, entryPoints, coverage, files, sourceLines};
+}
+
+async function fileDigest(root, path, status, requiredLine = 0) {
+  let current = root;
+  const parts = repoPath(path).split('/');
+  let stats;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    try {
+      stats = await lstat(current);
+    } catch (error) {
+      if (error.code === 'ENOENT' && status === 'deleted') return {sha256: null, mode: null};
+      throw new Error('Source path is unavailable: ' + path, {cause: error});
+    }
+    const isFile = index === parts.length - 1;
+    if (isFile && stats.isSymbolicLink() && status !== 'context' && status !== 'deleted' && !requiredLine) {
+      return {sha256: createHash('sha256').update(await readlink(current, {encoding: 'buffer'})).digest('hex'), mode: '120000'};
+    }
+    if (stats.isSymbolicLink() || (isFile ? !stats.isFile() : !stats.isDirectory())) {
+      throw new Error('Expected a direct worktree file without symlinks: ' + path);
+    }
+  }
+  if (status === 'deleted') throw new Error('Deleted path still exists: ' + path);
+  const hash = createHash('sha256');
+  let lines = 0;
+  let last;
+  for await (const chunk of createReadStream(current)) {
+    hash.update(chunk);
+    if (requiredLine && lines < requiredLine) {
+      for (const byte of chunk) if (byte === 10) lines += 1;
+      last = chunk.at(-1);
+    }
+  }
+  if (last !== undefined && last !== 10) lines += 1;
+  if (lines < requiredLine) throw new Error('Source line ' + requiredLine + ' does not exist in ' + path);
+  return {sha256: hash.digest('hex'), mode: (stats.mode & 0o111) ? '100755' : '100644'};
+}
+
+async function candidateFor(root, model) {
+  let base = gitBase(root);
+  let commit;
+  let qualityDigest;
+  let taskFiles;
+  if (model.workflow) {
+    const record = repoJson(root, model.workflow);
+    if (record.task !== model.task || record.plan?.id !== model.plan) throw new Error('Architecture model points to the wrong task or plan');
+    const inspected = checkedCandidate(root, record, model.candidateView);
+    const declared = new Map(model.changes.map(change => [change.path, change.status]));
+    if (declared.size !== inspected.files.length ||
+        inspected.files.some(file => declared.get(file.path) !== file.status)) {
+      throw new Error('Architecture changes do not match the approved candidate scope');
+    }
+    base = inspected.base;
+    commit = inspected.commit;
+    taskFiles = inspected.files;
+    qualityDigest = inspected.digest;
+  }
+  const manifest = [];
+  for (const path of [...model.files.keys()].sort()) {
+    const status = model.files.get(path);
+    manifest.push({path, status, ...await fileDigest(root, path, status, model.sourceLines.get(path))});
+  }
+  const mappedFiles = new Map(manifest.map(file => [file.path, file]));
+  if (taskFiles?.some(file => file.mode !== mappedFiles.get(file.path).mode ||
+      file.sha256 !== mappedFiles.get(file.path).sha256)) {
+    throw new Error('Map source differs from the task candidate');
+  }
+  const identity = {base, files: manifest, ...(qualityDigest === undefined ? {} : {qualityDigest}),
+    ...(commit === undefined ? {} : {commit})};
+  const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  return {...identity, digest};
+}
+
+async function main(args) {
+  if (args.length !== 2) throw new Error('Usage: node build.mjs <architecture.json> <index.html> | --check <index.html>');
+  const [input, output] = args;
+  const root = worktree();
+  if (input === '--check') {
+    const html = await readFile(output, 'utf8');
+    const embedded = html.match(/<script type="application\/json" id="architecture-data">([^]*?)<\/script>/);
+    if (!embedded) throw new Error('Missing architecture snapshot data');
+    const previous = JSON.parse(embedded[1]);
+    try {
+      const current = await candidateFor(root, validate(previous));
+      if (JSON.stringify(previous.candidate) !== JSON.stringify(current)) throw new Error('Candidate digest changed');
+      console.log('Verified ' + previous.task + ' candidate ' + current.digest);
+    } catch (error) {
+      throw new Error('Stale architecture snapshot: ' + error.message, {cause: error});
+    }
+    return;
+  }
+
+  const validated = validate(JSON.parse(await readFile(input, 'utf8')));
+  const candidate = await candidateFor(root, validated);
+  const {files, sourceLines, ...model} = validated;
+  const result = await renderReview(template, '<!-- ARCHITECTURE_DATA -->', {...model, candidate}, resolve(output));
+  console.log(result + ' ' + model.task + ' candidate ' + candidate.digest + ' at ' + resolve(output));
+}
+
+main(process.argv.slice(2)).catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

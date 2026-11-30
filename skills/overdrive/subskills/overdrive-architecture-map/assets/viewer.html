@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Overdrive Architecture Review</title>
+<style>
+<!-- REVIEW_STYLE -->
+  .edge.unverified { stroke-dasharray: 5 4; }
+  .detail code, #endpoint, #context-fingerprint { overflow-wrap: anywhere; }
+  .detail .tool { margin-top: 12px; }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner"><div class="brand" aria-hidden="true">↗</div><span class="app-label">Overdrive / Architecture review</span></div>
+</header>
+<main>
+  <header class="intro">
+    <div>
+      <div class="version"><span id="task" class="review-state"></span><span id="plan"></span></div>
+      <h1 id="title"></h1>
+      <p id="summary"></p>
+    </div>
+    <dl class="endpoint"><dt>Candidate fingerprint</dt><dd id="endpoint"></dd></dl>
+  </header>
+  <noscript><p>Enable JavaScript to explore the architecture.</p></noscript>
+  <div class="workspace">
+    <section class="panel" aria-labelledby="map-title">
+      <header class="map-head">
+        <h2 id="map-title">Codebase overview</h2>
+        <div class="toolbar" aria-label="Graph controls">
+          <button class="tool" id="overview" type="button" hidden>Overview</button>
+          <button class="tool" id="zoom-out" type="button" aria-label="Zoom out">−</button>
+          <output class="zoom" id="zoom-value" aria-label="Zoom"></output>
+          <button class="tool" id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          <button class="tool" id="fit" type="button" aria-label="Fit graph">Fit</button>
+        </div>
+      </header>
+      <div class="viewport" id="viewport" role="region" aria-label="Scrollable architecture graph" tabindex="0">
+        <div class="surface" id="surface"><div class="graph" id="graph">
+          <svg class="edges" id="edges" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+            <defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#6b9985"/></marker></defs>
+          </svg>
+        </div></div>
+      </div>
+      <p class="map-foot">Select a card to inspect it. Arrows follow the direction of a relationship. Dashed arrows are unverified.</p>
+    </section>
+    <aside class="panel inspector" aria-label="Architecture inspector">
+      <nav class="nav" aria-label="Review sections">
+        <button type="button" data-view="selection">Selection</button>
+        <button type="button" data-view="changes">Changed files</button>
+        <button type="button" data-view="entries">Entry points</button>
+        <button type="button" data-view="coverage">Coverage</button>
+      </nav>
+      <div class="detail" id="detail"></div>
+    </aside>
+  </div>
+  <footer><p id="base"></p><p id="context-fingerprint" hidden></p></footer>
+</main>
+<script type="application/json" id="architecture-data"><!-- ARCHITECTURE_DATA --></script>
+<script>
+<!-- REVIEW_GRAPH -->
+</script>
+<script>
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const data = JSON.parse(byId('architecture-data').textContent);
+  const nodes = new Map(data.nodes.map(node => [node.id, node]));
+  const components = data.nodes.filter(node => node.kind === 'component');
+  const files = data.nodes.filter(node => node.kind === 'file');
+  const changes = new Map(data.changes.map(change => [change.path, change.status]));
+  const statusLabels = {added: 'Added', modified: 'Modified', deleted: 'Deleted'};
+  const graph = byId('graph');
+  const svg = byId('edges');
+  const detail = byId('detail');
+  const tabs = [...document.querySelectorAll('[data-view]')];
+  const cards = new Map();
+  const connections = [];
+  let component = null;
+  let selected = files.find(node => changes.has(node.path))?.component ?? components[0].id;
+  let view = 'selection';
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function list(entries, empty) {
+    if (!entries.length) return element('p', empty);
+    const output = element('ul');
+    for (const entry of entries) {
+      const row = element('li');
+      row.append(entry);
+      output.append(row);
+    }
+    return output;
+  }
+
+  function section(title, contents) {
+    const block = element('section');
+    block.append(element('h3', title), contents);
+    detail.append(block);
+  }
+
+  function nodeLink(id) {
+    const button = element('button', nodes.get(id).title, 'task-link');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const node = nodes.get(id);
+      navigate(node.kind === 'file' ? node.component : null, id);
+      graphViewport.reveal(cards.get(id));
+      detail.querySelector('h2').focus();
+    });
+    return button;
+  }
+
+  function owner(id) {
+    const node = nodes.get(id);
+    return node.kind === 'file' ? node.component : node.id;
+  }
+
+  function incident(edge, node) {
+    if (node.kind === 'file') return edge.from === node.id || edge.to === node.id;
+    if (edge.from === node.id && edge.to === node.id) return true;
+    return owner(edge.from) !== owner(edge.to) && [owner(edge.from), owner(edge.to)].includes(node.id);
+  }
+
+  function showDetail(focus = false) {
+    detail.replaceChildren();
+    for (const tab of tabs) tab.setAttribute('aria-pressed', tab.dataset.view === view);
+    const node = nodes.get(selected);
+    const heading = element('h2', {
+      selection: node.title, changes: 'Changed files', entries: 'Entry points', coverage: 'Coverage'
+    }[view]);
+    heading.tabIndex = -1;
+    detail.append(heading);
+    if (view === 'selection') {
+      detail.append(element('p', node.summary));
+      if (node.kind === 'component') {
+        const children = files.filter(file => file.component === node.id);
+        if (children.length) {
+          const button = element('button', 'Explore files', 'tool');
+          button.type = 'button';
+          button.addEventListener('click', () => {
+            const first = children.find(file => changes.has(file.path)) ?? children[0];
+            navigate(node.id, first.id);
+            detail.querySelector('h2').focus();
+          });
+          detail.append(button);
+          section('Files', list(children.map(child => nodeLink(child.id))));
+        }
+      } else {
+        section('Source', element('code', node.path));
+        if (changes.has(node.path)) section('Change', element('p', statusLabels[changes.get(node.path)]));
+      }
+      const relationships = data.edges.filter(edge => incident(edge, node)).map(edge => {
+        const item = element('span');
+        item.append(nodeLink(edge.from), ' → ', nodeLink(edge.to), ' · ' + edge.label
+          + ' · ' + (edge.confidence === 'confirmed' ? 'Confirmed' : 'Unverified'));
+        if (edge.source) item.append(element('p', edge.source.path + ':' + edge.source.line));
+        return item;
+      });
+      section('Relationships', list(relationships, 'No relationships in this view.'));
+    } else if (view === 'changes') {
+      const paths = data.changes.map(change => {
+        const item = element('span');
+        const file = files.find(node => node.path === change.path);
+        if (file) item.append(nodeLink(file.id), ' · ');
+        item.append(element('code', change.path), ' · ' + statusLabels[change.status]);
+        return item;
+      });
+      detail.append(list(paths, 'No task-owned file changes recorded.'));
+    } else if (view === 'entries') {
+      detail.append(list(data.entryPoints.map(nodeLink), 'No entry points recorded.'));
+    } else {
+      detail.append(list(data.coverage, 'No coverage gaps recorded.'));
+    }
+    detail.scrollTop = 0;
+    if (focus) heading.focus();
+  }
+
+  function select(id) {
+    selected = id;
+    view = 'selection';
+    for (const [key, card] of cards) {
+      card.setAttribute('aria-pressed', key === id);
+      card.classList.toggle('related', connections.some(edge =>
+        (edge.from === id && edge.to === key) || (edge.to === id && edge.from === key)));
+    }
+    for (const edge of connections) {
+      edge.path.classList.toggle('active', edge.from === id || edge.to === id);
+    }
+    showDetail();
+  }
+
+  function buildGraph() {
+    graph.querySelectorAll('.column').forEach(column => column.remove());
+    svg.querySelectorAll('.edge').forEach(path => path.remove());
+    cards.clear();
+    connections.length = 0;
+    const columns = [];
+    if (component === null) {
+      const height = Math.max(1, Math.ceil(Math.sqrt(components.length)));
+      for (let index = 0; index < components.length; index += height) {
+        columns.push(components.slice(index, index + height));
+      }
+    } else {
+      const owned = files.filter(node => node.component === component);
+      const visible = new Set(owned.map(node => node.id));
+      const adjacent = new Set();
+      for (const edge of data.edges) {
+        if (visible.has(edge.from)) adjacent.add(edge.to);
+        if (visible.has(edge.to)) adjacent.add(edge.from);
+      }
+      const external = data.nodes.filter(node => adjacent.has(node.id) && !visible.has(node.id));
+      const height = Math.max(1, Math.ceil(Math.sqrt(owned.length)));
+      for (let index = 0; index < owned.length; index += height) {
+        columns.push(owned.slice(index, index + height));
+      }
+      if (external.length) columns.push(external);
+    }
+    for (const contents of columns) {
+      const column = element('div', undefined, 'column');
+      for (const node of contents) {
+        const card = element('button', undefined, 'node');
+        card.type = 'button';
+        const status = changes.get(node.path);
+        const header = element('span', undefined, 'card-header');
+        header.append(element('span', node.kind === 'component' ? 'Component' : 'File', 'card-id'));
+        if (status) {
+          const chip = element('span', statusLabels[status], 'status');
+          chip.dataset.state = {added: 'ready', modified: 'in-progress', deleted: 'blocked'}[status];
+          header.append(chip);
+        } else if (node.kind === 'component') {
+          const count = files.filter(file => file.component === node.id && changes.has(file.path)).length;
+          if (count) {
+            const chip = element('span', count + ' changed', 'status');
+            chip.dataset.state = 'in-progress';
+            header.append(chip);
+          }
+        }
+        card.append(header, element('span', node.title, 'card-title'),
+          element('span', node.path ?? node.summary, 'card-owner'));
+        card.addEventListener('click', () => {
+          select(node.id);
+          if (matchMedia('(max-width: 850px)').matches) detail.querySelector('h2').focus();
+        });
+        cards.set(node.id, card);
+        column.append(card);
+      }
+      graph.append(column);
+    }
+
+    const projected = new Map();
+    for (const edge of data.edges) {
+      const from = component === null ? owner(edge.from) : edge.from;
+      const to = component === null ? owner(edge.to) : edge.to;
+      if (!cards.has(from) || !cards.has(to)) continue;
+      if (component === null && from === to && (edge.from !== from || edge.to !== to)) continue;
+      const key = JSON.stringify([from, to]);
+      if (!projected.has(key) || edge.confidence === 'confirmed') {
+        projected.set(key, {from, to, confidence: edge.confidence});
+      }
+    }
+    for (const edge of projected.values()) {
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('class', 'edge' + (edge.confidence === 'unverified' ? ' unverified' : ''));
+      path.setAttribute('marker-end', 'url(#arrow)');
+      svg.append(path);
+      connections.push({...edge, path});
+    }
+    byId('overview').hidden = component === null;
+    byId('map-title').textContent = component === null ? 'Codebase overview' : nodes.get(component).title + ' files';
+  }
+
+  function drawEdges(scale) {
+    const origin = graph.getBoundingClientRect();
+    svg.setAttribute('width', graph.offsetWidth);
+    svg.setAttribute('height', graph.offsetHeight);
+    const position = new Map([...cards].map(([id, card]) => {
+      const rect = card.getBoundingClientRect();
+      return [id, {left: (rect.left - origin.left) / scale, right: (rect.right - origin.left) / scale,
+        y: (rect.top + rect.height / 2 - origin.top) / scale}];
+    }));
+    for (const {from, to, path} of connections) {
+      const start = position.get(from);
+      const end = position.get(to);
+      const sameColumn = Math.abs(start.left - end.left) < 1;
+      const right = sameColumn ? start.y <= end.y : start.left < end.left;
+      const direction = right ? 1 : -1;
+      const x1 = right ? start.right : start.left;
+      const x2 = (right === sameColumn ? end.right : end.left) + (sameColumn ? direction : -direction) * 4;
+      const y1 = start.y - 8;
+      const y2 = end.y + 8;
+      const bend = sameColumn ? 26 : Math.min(35, Math.abs(x2 - x1) / 2);
+      const second = sameColumn ? direction : -direction;
+      path.setAttribute('d', ['M', x1, y1, 'C', x1 + direction * bend, y1,
+        x2 + second * bend, y2, x2, y2].join(' '));
+    }
+  }
+
+  const graphViewport = createReviewViewport(drawEdges);
+
+  function navigate(nextComponent, id) {
+    component = nextComponent;
+    buildGraph();
+    select(id);
+    graphViewport.reset();
+  }
+
+  for (const tab of tabs) tab.addEventListener('click', () => {
+    view = tab.dataset.view;
+    showDetail(matchMedia('(max-width: 850px)').matches);
+  });
+  byId('overview').addEventListener('click', () => {
+    navigate(null, component);
+    cards.get(selected).focus();
+  });
+
+  document.title = data.title + ' · Overdrive Architecture Review';
+  byId('task').textContent = data.task;
+  byId('plan').textContent = data.plan;
+  byId('title').textContent = data.title;
+  byId('summary').textContent = data.summary;
+  byId('endpoint').textContent = data.candidate.qualityDigest ?? data.candidate.digest;
+  byId('base').textContent = 'Git base · ' + (data.candidate.base ?? 'First commit');
+  if (data.candidate.qualityDigest) {
+    byId('context-fingerprint').hidden = false;
+    byId('context-fingerprint').textContent = 'Map fingerprint · ' + data.candidate.digest;
+  }
+  navigate(null, selected);
+</script>
+</body>
+</html>

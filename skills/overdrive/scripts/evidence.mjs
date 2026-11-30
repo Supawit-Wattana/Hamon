@@ -1,0 +1,260 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const digestPattern = /^[0-9a-f]{64}$/;
+const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export function assertText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Missing ' + label);
+  return value;
+}
+
+export function repoPath(path) {
+  assertText(path, 'repository-relative path');
+  if (/[\\\0\r\n]/.test(path) || path.split('/').some(part =>
+    !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
+    throw new Error('Invalid repository-relative path: ' + path);
+  }
+  return path;
+}
+
+function directPath(root, path, allowLink = false) {
+  let current = root;
+  const parts = repoPath(path).split('/');
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const stats = lstatSync(current);
+    if (index < parts.length - 1 ? !stats.isDirectory() :
+      !stats.isFile() && !(allowLink && stats.isSymbolicLink())) {
+      throw new Error('Expected a direct worktree file: ' + path);
+    }
+  }
+  return current;
+}
+
+const readRepoFile = (root, path) => readFileSync(directPath(root, path));
+export const repoJson = (root, path) => JSON.parse(readRepoFile(root, path));
+
+function sectionBytes(bytes, begin, end) {
+  if (begin === undefined && end === undefined) return bytes;
+  function marker(value) {
+    const needle = Buffer.from(assertText(value, 'section marker'));
+    const at = bytes.indexOf(needle);
+    if (at < 0 || bytes.indexOf(needle, at + needle.length) >= 0) {
+      throw new Error('Section markers must occur exactly once');
+    }
+    return {at, size: needle.length};
+  }
+  const first = marker(begin);
+  const last = marker(end);
+  if (last.at <= first.at + first.size) throw new Error('Invalid source section range');
+  return bytes.subarray(first.at + first.size, last.at);
+}
+
+export function proof(root, path, begin, end) {
+  return {path, ...(begin === undefined ? {} : {begin, end}),
+    sha256: sha256(sectionBytes(readRepoFile(root, path), begin, end))};
+}
+
+export function verifyProof(root, reference) {
+  if (!digestPattern.test(reference?.sha256 ?? '')) throw new Error('Missing source revision digest');
+  const bytes = readRepoFile(root, reference.path);
+  if (sha256(sectionBytes(bytes, reference.begin, reference.end)) !== reference.sha256) {
+    throw new Error('Stale source revision: ' + reference.path);
+  }
+  return bytes;
+}
+
+export function embeddedSnapshot(html, id) {
+  const start = '<script type="application/json" id="' + id + '">';
+  const text = String(html);
+  const index = text.indexOf(start);
+  const end = text.indexOf('</script>', index + start.length);
+  if (index < 0 || end < 0) throw new Error('Missing ' + id + ' snapshot');
+  return JSON.parse(text.slice(index + start.length, end));
+}
+
+export function git(root, ...args) {
+  return execFileSync('git', args, {cwd: root, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024});
+}
+
+export const worktree = (cwd = process.cwd()) =>
+  realpathSync(git(cwd, 'rev-parse', '--show-toplevel').toString().replace(/\r?\n$/, ''));
+
+export function gitBase(root) {
+  try {
+    return git(root, 'rev-parse', '--verify', 'HEAD^{commit}').toString().trim();
+  } catch (error) {
+    // A symbolic HEAD pointing to a missing branch is a valid first-commit baseline.
+    const head = git(root, 'symbolic-ref', '--quiet', 'HEAD').toString().trim();
+    try {
+      git(root, 'show-ref', '--verify', '--quiet', head);
+    } catch (missing) {
+      if (missing.status === 1) return null;
+      throw missing;
+    }
+    throw error;
+  }
+}
+
+export function normalizeScope(scope) {
+  if (!Array.isArray(scope) || !scope.length) throw new Error('Specify task scope as repository-relative files or directories');
+  return [...new Set(scope.map(repoPath))].sort();
+}
+
+export function inScope(path, scope) {
+  return scope.some(entry => path === entry || path.startsWith(entry + '/'));
+}
+
+const fields = bytes => bytes.toString().split('\0').filter(Boolean);
+
+function worktreeFiles(root, scope) {
+  const files = [];
+  for (const path of [...new Set(fields(git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')))].sort()) {
+    if (!inScope(path, scope)) continue;
+    let file;
+    try {
+      file = directPath(root, path, true);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    const stats = lstatSync(file);
+    const symlink = stats.isSymbolicLink();
+    const mode = symlink ? '120000' : ((stats.mode & 0o111) ? '100755' : '100644');
+    files.push({path, mode, sha256: sha256(symlink ? readlinkSync(file, {encoding: 'buffer'}) : readFileSync(file))});
+  }
+  return files;
+}
+
+function gitFiles(root, scope, entries, view) {
+  const files = [];
+  for (const entry of entries) {
+    const separator = entry.indexOf('\t');
+    const path = entry.slice(separator + 1);
+    if (!inScope(path, scope)) continue;
+    const metadata = entry.slice(0, separator).split(' ');
+    const [mode, object, stage] = view === 'index' ? metadata : [metadata[0], metadata[2], '0'];
+    if (stage !== '0' || !['100644', '100755', '120000'].includes(mode)) {
+      throw new Error('Unmerged or unsupported ' + view + ' entry: ' + path);
+    }
+    files.push({path: repoPath(path), mode, sha256: sha256(git(root, 'cat-file', 'blob', object))});
+  }
+  return files;
+}
+
+export function capture(root, scope, baseline) {
+  scope = normalizeScope(scope);
+  if (baseline === undefined) return {base: gitBase(root), scope, files: worktreeFiles(root, scope)};
+  if (!gitObject.test(baseline)) throw new Error('Supply the full original Git baseline commit ID');
+  const base = git(root, 'rev-parse', '--verify', baseline + '^{commit}').toString().trim();
+  if (base !== baseline) throw new Error('The supplied baseline must identify a commit');
+  const entries = fields(git(root, 'ls-tree', '-r', '-z', base));
+  return {base, scope, files: gitFiles(root, scope, entries, 'commit')};
+}
+
+export function candidate(root, inventory, view = 'worktree') {
+  if (!['worktree', 'index', 'commit'].includes(view)) throw new Error('Candidate view must be worktree, index or commit');
+  const head = gitBase(root);
+  const base = inventory?.base;
+  if (!Array.isArray(inventory?.files) || (base !== null && !gitObject.test(base ?? ''))) {
+    throw new Error('Missing or invalid starting inventory for the Git base');
+  }
+  if (view === 'commit') {
+    if (!head) throw new Error('No handoff commit exists');
+    const [, ...parents] = git(root, 'rev-list', '--parents', '-n', '1', head).toString().trim().split(' ');
+    if (parents.length !== (base === null ? 0 : 1) || (base !== null && parents[0] !== base)) {
+      throw new Error('Handoff commit does not descend directly from the approved base');
+    }
+  } else if (base !== head) {
+    throw new Error('Stale starting inventory for the Git base');
+  }
+  const scope = normalizeScope(inventory.scope);
+  const before = new Map();
+  for (const file of inventory.files) {
+    if (!inScope(repoPath(file.path), scope) || before.has(file.path) ||
+        !['100644', '100755', '120000'].includes(file.mode) || !digestPattern.test(file.sha256)) {
+      throw new Error('Invalid starting inventory entry: ' + file.path);
+    }
+    before.set(file.path, file);
+  }
+  let items;
+  let gitChanges = [];
+  if (view === 'worktree') {
+    items = worktreeFiles(root, scope);
+  } else {
+    const entryCommand = view === 'index' ? ['ls-files', '--stage', '-z'] : ['ls-tree', '-r', '-z', head];
+    const changesCommand = view === 'index' ? ['diff', '--cached', '--name-only', '--no-renames', '-z'] :
+      base === null ? ['ls-tree', '-r', '--name-only', '-z', head] :
+        ['diff', '--name-only', '--no-renames', '-z', base, head];
+    gitChanges = fields(git(root, ...changesCommand));
+    const outside = gitChanges.filter(path => !inScope(path, scope));
+    if (outside.length) throw new Error(view + ' contains changed paths outside the approved scope: ' + outside.join(', '));
+    items = gitFiles(root, scope, fields(git(root, ...entryCommand)), view);
+  }
+  const after = new Map(items.map(file => [file.path, file]));
+  const files = [];
+  const paths = view === 'worktree' ? [...before.keys(), ...after.keys()] : gitChanges;
+  for (const path of [...new Set(paths)].sort()) {
+    const old = before.get(path);
+    const next = after.get(path);
+    if (old && next && old.sha256 === next.sha256 && old.mode === next.mode) continue;
+    files.push({path, status: !next ? 'deleted' : old ? 'modified' : 'added',
+      mode: next?.mode ?? null, sha256: next?.sha256 ?? null});
+  }
+  const taskPaths = new Set(files.map(file => file.path));
+  const preexisting = gitChanges.filter(path => !taskPaths.has(path));
+  if (preexisting.length) throw new Error(view + ' includes preexisting changes outside the reviewed task delta: ' + preexisting.join(', '));
+  return {base, files, digest: sha256(JSON.stringify({base, scope, files})),
+    ...(view === 'commit' ? {commit: head} : {})};
+}
+
+function approval(decision, revision, label) {
+  assertText(decision?.by, label + ' reviewer');
+  assertText(decision?.reference, label + ' decision reference');
+  if (decision.sha256 !== revision.sha256) throw new Error('Stale ' + label + ' approval');
+}
+
+export function termsDigest(record) {
+  const scope = normalizeScope(record.plan?.scope);
+  const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
+  const checks = record.quality?.checks;
+  if (!Array.isArray(checks) || !checks.length || new Set(checks).size !== checks.length) {
+    throw new Error('Specify distinct required Quality check IDs');
+  }
+  if (!record.inventory || JSON.stringify(normalizeScope(record.inventory.scope)) !== JSON.stringify(scope)
+      || !Array.isArray(record.inventory.files)) throw new Error('Capture the approved scope inventory before approval');
+  const endpointKind = record.plan.endpointKind ?? 'worktree';
+  if (!['worktree', 'commit'].includes(endpointKind)) throw new Error('Invalid Git endpoint kind');
+  return sha256(JSON.stringify({task: assertText(record.task, 'task ID'),
+    roadmap: assertText(record.roadmap?.id, 'roadmap version'), plan: assertText(record.plan?.id, 'plan version'),
+    scope, endpoint, endpointKind, checks: checks.map(id => assertText(id, 'check ID')).sort(),
+    allowLegacyDisposition: record.quality.allowLegacyDisposition === true, inventory: record.inventory}));
+}
+
+export function checkApprovals(root, record) {
+  assertText(record?.task, 'task ID');
+  assertText(record.roadmap?.id, 'roadmap version');
+  assertText(record.plan?.id, 'plan version');
+  const {roadmap, plan} = record;
+  verifyProof(root, roadmap.source);
+  const reviewed = embeddedSnapshot(verifyProof(root, roadmap.artifact), 'roadmap-data');
+  if (roadmap.artifact.begin !== undefined || roadmap.artifact.end !== undefined ||
+      reviewed.version !== roadmap.id || reviewed.sourceProof?.sha256 !== roadmap.source.sha256 ||
+      ['path', 'begin', 'end'].some(key => reviewed.sourceProof?.[key] !== roadmap.source[key])) {
+    throw new Error('Roadmap viewer does not match the approved source revision');
+  }
+  approval(roadmap.approval, roadmap.source, 'roadmap');
+  if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
+  verifyProof(root, plan.source);
+  approval(plan.approval, plan.source, 'plan');
+  if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
+  if (plan.approval.termsSha256 !== termsDigest(record)) throw new Error('Stale approval for scope, checks or Git endpoint');
+  return {task: record.task, roadmap: roadmap.id, plan: plan.id,
+    scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
+    base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
+    roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256};
+}

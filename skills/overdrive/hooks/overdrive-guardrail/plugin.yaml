@@ -1,0 +1,5 @@
+name: overdrive-guardrail
+version: "1.0.0"
+description: Enforce Overdrive worktree policy before local Hermes file edits.
+provides_hooks:
+  - pre_tool_call

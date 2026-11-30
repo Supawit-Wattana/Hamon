@@ -1,0 +1,52 @@
+# Overdrive guardrail hooks
+
+The hooks use one policy and one worktree state file across the supported harnesses. They check structured file changes in an opted-in local Git worktree.
+
+1. Test and production edits require a recorded human approval matching the current roadmap and plan.
+2. Editing, deleting, renaming, or replacing a test present at the start of the task requires an exact-path correction record citing the approved requirement and the conflict.
+3. Production edits require failing-test evidence for the current plan and matching hashes for the tests that established the failure. Apply and run tests before submitting a separate production edit.
+
+## Register in your harness
+
+The hooks need Python 3 and Git on the execution host. These setup instructions keep existing tool settings and approvals in place.
+
+| Harness | Register | Covered tools |
+|---|---|---|
+| Codex | Keep the skill at `.agents/skills/overdrive`. Add the `PreToolUse` entry from [hooks.json](../hooks/hooks.json) to the trusted project’s `.codex/hooks.json`, preserving existing entries. Review and trust it in `/hooks`. The script must be present in the active checkout. [Codex hook configuration](https://learn.chatgpt.com/docs/hooks) | `apply_patch` |
+| Claude Code | From the repo root run `claude --settings ./.agents/skills/overdrive/hooks/claude-settings.json`, or merge the [preset](../hooks/claude-settings.json) into the project’s `.claude/settings.json`. The preset loads the policy from the launch project and checks the active worktree from the event. [Claude Code hooks](https://code.claude.com/docs/en/hooks) | `Edit`, `Write`, `NotebookEdit` |
+| Pi | From the repo root run `pi --extension ./.agents/skills/overdrive/hooks/pi-guardrail.js`. Keep the [extension](../hooks/pi-guardrail.js) with its sibling files. [Pi extension events](https://docs.pi.dev/latest/extensions#tool_call) | `edit`, `write` |
+| oh-my-pi | From the repo root run `omp --extension ./.agents/skills/overdrive/hooks/omp-guardrail.js`. Keep the [extension](../hooks/omp-guardrail.js) with its sibling files. [oh-my-pi extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md) | `edit`, `write`, `apply_patch` when native inputs identify local paths |
+| Hermes Agent | Enable the [Hermes plugin](../hooks/overdrive-guardrail/plugin.yaml) in the execution profile as described below. [Hermes plugins](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins) | Local `write_file` and `patch` |
+| oh-my-hermes | Enable the same plugin in the Hermes profile that executes the workflow. [oh-my-hermes execution model](https://github.com/rlaope/oh-my-hermes#how-it-works-with-hermes) | Local Hermes `write_file` and `patch` |
+
+For Hermes and oh-my-hermes, create a symlink named `plugins/overdrive-guardrail` in the effective Hermes home, pointing to the absolute path of `.agents/skills/overdrive/hooks/overdrive-guardrail`. Keep it linked to the package so the plugin can find the sibling `guardrail.py`. Run `hermes plugins enable --no-allow-tool-override overdrive-guardrail` with that same profile and restart the relevant Hermes session or service. For oh-my-hermes, check which Hermes profile the workflow uses. Each separate Hermes process needs the plugin enabled in its effective profile, and each worktree needs its own opt-in state. Workers delegated to other harnesses use the adapter for their actual executor. [oh-my-hermes worker modes](https://github.com/rlaope/oh-my-hermes/blob/main/docs/AGENT-BOARD.md)
+
+In an opted-in oh-my-pi checkout, a structured edit with an opaque target such as an archive member or database selector is denied. Use a direct local path for guarded edits. The Hermes plugin checks the local file tools using the executing task’s working directory. SSH, container, and other nonlocal Hermes backends require verification on their own execution host.
+
+## Opt in for one worktree
+
+Create `.overdrive/guardrail.json` at the worktree root using the roadmap and plan references in the task record. Keep this worktree state out of commits. Leave `approval` absent until the human has approved the plan. A worktree with no state file passes through by default. For a project that requires enforcement, use the standing policy and lifecycle commands. The registered hook then blocks covered edits while idle. [Required guardrail mode](workflow-evidence.md#required-guardrail-mode). All covered edits in an opted-in worktree share that state.
+
+```json
+{
+  "baseline": "FULL_STARTING_COMMIT_ID",
+  "roadmap": "roadmap-r4",
+  "plan": "pricing-p2",
+  "approval": {
+    "roadmap": "roadmap-r4",
+    "plan": "pricing-p2",
+    "record": "task/pricing.md#approved-plan"
+  },
+  "test_patterns": ["tests/*", "*.test.ts"],
+  "production_patterns": ["src/*"],
+  "preexisting_tests": [],
+  "test_corrections": {}
+}
+```
+
+- Use the full ID of the starting commit in `baseline`. `test_patterns` and `production_patterns` are repo-relative shell-style patterns and match case-insensitively. `*` can match across directories. The test classification takes precedence when both match. Paths outside both classes remain available for ordinary edits. Add tests already present before the task but absent from the starting commit to `preexisting_tests`. New tests created during the task can be refined before the failing run.
+- For an authorized correction, add an entry under `test_corrections` keyed by the existing repo-relative test path. Its `plan` must match the active plan. Its `requirement` must cite the approved requirement, and its `conflict` must explain the specific assertion or setup problem. A failing test that matches the approved requirement sends the fix to production code.
+- After observing the expected failure, add `red` with the active `plan`, the test `command`, an `evidence` reference to the saved result, and `test_sha256`, a map from the relevant test paths to their SHA-256 digests. For example, get the digest with `shasum -a 256 tests/test_pricing.py`. Update evidence after re-running the tests if those files change. Refresh the active references if the roadmap or plan changes, and attach the corresponding human approval before editing under new versions.
+- When the task hands off, closes, or pauses for a different task in the same worktree, archive the checkpoint in its task record and remove the active state file. On resume, restore state after checking the approved references and evidence against the working tree. For required worktrees, use activate and release for these state transitions and keep the standing policy in place.
+
+The hooks check the recorded approval and evidence fields and hashes. The task record and Quality review establish whether the cited approval, failure, or test correction is valid. Shell writes, other tools, external executors without an adapter, and Git operations remain covered by the Overdrive workflow and repository checks. Hook coverage and failure behavior depend on the harness. Keep Quality review in place. [Codex tool coverage](https://learn.chatgpt.com/docs/hooks#tool-coverage).
