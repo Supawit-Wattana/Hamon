@@ -23,11 +23,16 @@ def parse_args():
                              help="install into an existing project's .agents/skills directory")
     destination.add_argument('--dest', type=Path, metavar='DIR',
                              help='install into DIR (default: ~/.agents/skills)')
+    parser.add_argument('--local', action='store_true',
+                        help='install from the checkout containing this script without fetching')
     parser.add_argument('--repo', metavar='URL_OR_PATH',
-                        help='read the package from this Git repository')
+                        help=f'fetch from this Git repository (default: {DEFAULT_REPOSITORY})')
     parser.add_argument('--ref', metavar='BRANCH_OR_TAG',
                         help='use a Git branch or tag (default when fetching: main)')
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.local and (args.repo is not None or args.ref is not None):
+        parser.error('--local cannot be used with --repo or --ref')
+    return args
 
 
 def skills_directory(args):
@@ -125,9 +130,8 @@ def main():
     args = parse_args()
     try:
         directory = skills_directory(args)
-        local_package = Path(__file__).resolve().parent / PACKAGE
-        if args.repo is None and args.ref is None and os.path.lexists(local_package.parent):
-            install_package(local_package, directory)
+        if args.local:
+            install_package(Path(__file__).resolve().parent / PACKAGE, directory)
         else:
             fetch_and_install(args.repo or DEFAULT_REPOSITORY, args.ref or 'main', directory)
     except (OSError, RuntimeError) as error:

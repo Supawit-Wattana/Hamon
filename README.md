@@ -11,33 +11,33 @@ Hamon is a collection of skills for coding agents. Its first skill, **Overdrive*
 
 | Use | Requirements |
 | --- | --- |
+| Install from GitHub | Python 3 and Git |
 | Install from a local Hamon checkout | Python 3 |
-| Fetch Hamon or deliver an Overdrive task | Git |
+| Deliver an Overdrive task | Git |
 | Build review viewers and check workflow evidence | Node.js |
 | Run the Overdrive implementation stage | Floorplan available in your agent harness |
 | Enforce guarded edits | Python 3 and a registered, trusted adapter in a supported harness |
 
 ## Install
 
-From a Hamon checkout, run this command to install Overdrive at `~/.agents/skills/overdrive`.
+Download the installer and run it to install Overdrive at `~/.agents/skills/overdrive`. It fetches `main` from Hamon's public GitHub repository over HTTPS without requiring GitHub credentials.
 
 ~~~sh
-python3 install.py
+curl -fsSLo hamon-install.py https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+  python3 hamon-install.py
 ~~~
 
 For a project-local installation, pass the root of an existing project. The bundled guardrail presets use this layout.
 
 ~~~sh
-python3 install.py --project /path/to/project
+python3 hamon-install.py --project /path/to/project
 ~~~
 
-The installer also accepts `--dest DIR` for a custom skills directory. To fetch Hamon with Git, use `--repo URL_OR_PATH` and optionally `--ref BRANCH_OR_TAG`. A standalone copy of install.py fetches Hamon from GitHub if the local package is absent.
+Use `--dest DIR` for a custom skills directory, `--ref BRANCH_OR_TAG` to select a ref, or `--repo URL_OR_PATH` to use a different Git source.
 
-~~~sh
-python3 install.py --repo https://github.com/Supawit-Wattana/hamon.git --ref main
-~~~
+To install from an existing Hamon checkout without network access, run `python3 install.py --local` from that checkout.
 
-Use a branch or tag that contains the Overdrive package. Re-running the installer reuses a matching installation. For a different version, move the existing directory aside or choose another destination. [Installer options](install.py)
+Re-running the installer reuses a matching installation. For a different version, move the existing directory aside or choose another destination. Run `python3 hamon-install.py --help` for all options.
 
 ## Quickstart
 
