@@ -11,33 +11,69 @@ Hamon is a collection of skills for coding agents. Its first skill, **Overdrive*
 
 | Use | Requirements |
 | --- | --- |
-| Install from GitHub | Python 3 and Git |
+| Install from GitHub | Python 3, Git, and curl |
 | Install from a local Hamon checkout | Python 3 |
 | Deliver an Overdrive task | Git |
 | Build review viewers and check workflow evidence | Node.js |
 | Run the Overdrive implementation stage | Floorplan available in your agent harness |
 | Enforce guarded edits | Python 3 and a registered, trusted adapter in a supported harness |
 
+## Harness compatibility
+
+Load Overdrive through your harness's skill catalog or point the agent to the installed `SKILL.md`. For edit guardrails, use a project-local install and register the adapter for the harness that performs the edits.
+
+| Harness | Bundled guardrail | Covered edit tools |
+| --- | --- | --- |
+| Codex | `PreToolUse` hook in `.codex/hooks.json`, trusted through `/hooks` | `apply_patch` |
+| Claude Code | `PreToolUse` preset loaded with `--settings` | `Edit`, `Write`, `NotebookEdit` |
+| Pi | `pi-guardrail.js` loaded with `pi --extension` | `edit`, `write` |
+| oh-my-pi | `omp-guardrail.js` loaded with `omp --extension` | `edit`, `write`, `apply_patch` with identifiable local paths |
+| Hermes Agent | `overdrive-guardrail` plugin enabled in the active Hermes profile | Local `write_file`, `patch` |
+| oh-my-hermes | Hermes plugin enabled in the profile that executes the task | Local Hermes `write_file`, `patch` |
+
+Guardrails apply to the listed tools in configured local Git worktrees. [Adapter registration and worktree setup](skills/overdrive/references/guardrail-hook.md)
+
 ## Install
 
-Download the installer and run it to install Overdrive at `~/.agents/skills/overdrive`. It fetches `main` from Hamon's public GitHub repository over HTTPS without requiring GitHub credentials.
+The GitHub examples fetch `main` over HTTPS without requiring GitHub credentials. Each command removes its temporary installer when it exits.
+
+### Install for your account
+
+Run this from any directory to install Overdrive at `~/.agents/skills/overdrive`.
 
 ~~~sh
-curl -fsSLo hamon-install.py https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-  python3 hamon-install.py
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer"
+)
 ~~~
 
-For a project-local installation, pass the root of an existing project. The bundled guardrail presets use this layout.
+### Install in one project
+
+Run this from your project root to install Overdrive at `.agents/skills/overdrive`. The bundled guardrail presets use this layout.
 
 ~~~sh
-python3 hamon-install.py --project /path/to/project
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer" --project .
+)
 ~~~
 
-Use `--dest DIR` for a custom skills directory, `--ref BRANCH_OR_TAG` to select a ref, or `--repo URL_OR_PATH` to use a different Git source.
+### Install offline from a Hamon checkout
 
-To install from an existing Hamon checkout without network access, run `python3 install.py --local` from that checkout.
+Run this from the Hamon checkout to install its copy of Overdrive at `~/.agents/skills/overdrive`.
 
-Re-running the installer reuses a matching installation. For a different version, move the existing directory aside or choose another destination. Run `python3 hamon-install.py --help` for all options.
+~~~sh
+python3 install.py --local
+~~~
+
+Use `--dest DIR` for a custom skills directory. For Git installs, use `--ref BRANCH_OR_TAG` to select a ref or `--repo URL_OR_PATH` to use a different Git source. Add `--help` to the `python3` line for all options.
+
+Re-running the installer reuses a matching installation. For a different version, move the existing directory aside or choose another destination.
 
 ## Quickstart
 
