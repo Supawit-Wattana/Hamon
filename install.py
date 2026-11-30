@@ -19,15 +19,26 @@ DEFAULT_REPOSITORY = 'https://github.com/Supawit-Wattana/hamon.git'
 PACKAGE = Path('skills/overdrive')
 IGNORE = shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store')
 RECEIPT = '.hamon-install.json'
+PROJECT_CONFIG = {
+    'codex': '.agents',
+    'claude-code': '.claude',
+    'pi': '.pi',
+    'oh-my-pi': '.omp',
+    'hermes': '.hermes',
+    'oh-my-hermes': '.hermes',
+}
+AGENT_ALIASES = {'claude': 'claude-code', 'omp': 'oh-my-pi', 'hermes-agent': 'hermes'}
 
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--agent', '--harness', choices=(*PROJECT_CONFIG, *AGENT_ALIASES), default='codex',
+                        help='select the harness skills directory (default: shared .agents/skills)')
     destination = parser.add_mutually_exclusive_group()
     destination.add_argument('--project', type=Path, metavar='PATH',
-                             help="use an existing project's .agents/skills directory")
+                             help="install in an existing project's skills directory for the selected agent")
     destination.add_argument('--dest', type=Path, metavar='DIR',
-                             help='use DIR (default: ~/.agents/skills)')
+                             help='use this skills directory instead of the agent default')
     parser.add_argument('--local', action='store_true',
                         help='install from the checkout containing this script without fetching')
     parser.add_argument('--repo', metavar='URL_OR_PATH',
@@ -47,18 +58,55 @@ def parse_args():
     return args
 
 
+def configured_path(variable, default):
+    value = os.environ.get(variable)
+    return Path(os.path.expandvars(value)).expanduser() if value else default
+
+
+def account_config(agent, home):
+    if agent == 'claude-code':
+        return configured_path('CLAUDE_CONFIG_DIR', home / '.claude')
+    if agent == 'pi':
+        return configured_path('PI_CODING_AGENT_DIR', home / '.pi' / 'agent')
+    if agent == 'oh-my-pi':
+        config = home / (os.environ.get('PI_CONFIG_DIR') or '.omp')
+        profile = os.environ.get('OMP_PROFILE', os.environ.get('PI_PROFILE', '')).strip()
+        if profile in ('', 'default'):
+            return configured_path('PI_CODING_AGENT_DIR', config / 'agent')
+        if (not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,63}', profile) or profile.endswith('.')
+                or re.fullmatch(r'(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?', profile)):
+            raise RuntimeError('Invalid oh-my-pi profile name. Check OMP_PROFILE or PI_PROFILE.')
+        return config / 'profiles' / profile / 'agent'
+    if agent in ('hermes', 'oh-my-hermes'):
+        default = home / '.hermes'
+        if sys.platform == 'win32':
+            default = configured_path('LOCALAPPDATA', home / 'AppData' / 'Local') / 'hermes'
+        return configured_path('HERMES_HOME', default)
+    return home / '.agents'
+
+
 def skills_directory(args):
     if args.dest is not None:
         return args.dest.expanduser().resolve()
+    agent = AGENT_ALIASES.get(args.agent, args.agent)
     root = Path.home()
     if args.project is not None:
         root = args.project.expanduser().resolve()
         if not root.is_dir():
             raise RuntimeError(f'Project directory does not exist: {root}')
-    directory = root / '.agents' / 'skills'
-    if args.uninstall and (directory.parent.is_symlink() or directory.is_symlink()):
-        raise RuntimeError(f'The skills directory uses a symlink: {directory}. '
-                           'Use --dest with the resolved skills directory to remove a shared installation.')
+        config = root / PROJECT_CONFIG[agent]
+    else:
+        config = account_config(agent, root)
+    directory = (config / 'skills').absolute()
+    if args.uninstall:
+        # A configured profile outside the account home is an explicit location.
+        boundary = root if root in directory.parents else config.absolute().parent
+        current = directory
+        while current != boundary and current != current.parent:
+            if current.is_symlink():
+                raise RuntimeError(f'The skills directory uses a symlink: {current}. '
+                                   'Use --dest with the resolved skills directory to remove a shared installation.')
+            current = current.parent
     return directory
 
 

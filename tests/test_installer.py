@@ -75,6 +75,96 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('Already installed', second.stdout)
         self.assertEqual(list(destination.parent.iterdir()), [destination])
 
+    def harness_env(self, **overrides):
+        env = dict(os.environ)
+        for name in ('CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'PI_CONFIG_DIR', 'OMP_PROFILE',
+                     'PI_PROFILE', 'HERMES_HOME', 'XDG_DATA_HOME'):
+            env.pop(name, None)
+        home = self.root / 'isolated home'
+        home.mkdir(exist_ok=True)
+        env.update(HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home / 'AppData' / 'Local'))
+        env.update(overrides)
+        return env
+
+    def test_agent_selects_native_account_and_project_locations(self):
+        hermes = 'AppData/Local/hermes' if sys.platform == 'win32' else '.hermes'
+        locations = {
+            'codex': ('.agents', '.agents'),
+            'claude-code': ('.claude', '.claude'),
+            'pi': ('.pi/agent', '.pi'),
+            'oh-my-pi': ('.omp/agent', '.omp'),
+            'hermes': (hermes, '.hermes'),
+            'oh-my-hermes': (hermes, '.hermes'),
+        }
+        env = self.harness_env()
+        home = Path(env['HOME'])
+        for agent, (user_config, project_config) in locations.items():
+            project = self.root / agent
+            project.mkdir()
+            for scope, target, scope_args in (
+                ('account', home / user_config, ()), ('project', project / project_config, ('--project', project))
+            ):
+                with self.subTest(agent=agent, scope=scope):
+                    flags = ('--agent', agent, *scope_args)
+                    skill = target / 'skills' / 'overdrive'
+                    result = self.install('--local', *flags, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.package_files(skill), self.package_files(PACKAGE))
+                    self.assertTrue((skill / RECEIPT).is_file())
+                    self.assertCountEqual(target.iterdir(), [skill.parent])
+                    upgraded = self.install('--local', '--upgrade', *flags, env=env)
+                    self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+                    self.assertIn('Already installed', upgraded.stdout)
+                    removed = self.install('--uninstall', *flags, env=env)
+                    self.assertEqual(removed.returncode, 0, removed.stderr)
+                    self.assertFalse(skill.exists())
+
+    def test_account_install_honors_harness_config_and_profile_overrides(self):
+        home = Path(self.harness_env()['HOME'])
+        overrides = [
+            ('claude', {'CLAUDE_CONFIG_DIR': '~/claude config'}, home / 'claude config'),
+            ('pi', {'PI_CODING_AGENT_DIR': str(self.root / 'pi config')}, self.root / 'pi config'),
+            ('omp', {'PI_CONFIG_DIR': '.custom-omp', 'OMP_PROFILE': 'team', 'PI_PROFILE': 'other',
+                     'PI_CODING_AGENT_DIR': 'unselected'}, home / '.custom-omp' / 'profiles' / 'team' / 'agent'),
+            ('omp', {'OMP_PROFILE': '', 'PI_PROFILE': 'other', 'PI_CODING_AGENT_DIR': str(self.root / 'omp config')},
+             self.root / 'omp config'),
+            ('oh-my-hermes', {'HERMES_HOME': '$HOME/hermes profiles/worker'}, home / 'hermes profiles' / 'worker'),
+        ]
+        for agent, config, directory in overrides:
+            with self.subTest(agent=agent, config=config):
+                result = self.install('--local', '--harness', agent, env=self.harness_env(**config))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((directory / 'skills' / 'overdrive' / RECEIPT).is_file())
+        self.assertFalse((self.root / 'unselected').exists())
+        self.assertFalse((home / '.omp').exists())
+
+    def test_explicit_destination_and_existing_shared_install(self):
+        project = self.root / 'project'
+        project.mkdir()
+        env = self.harness_env()
+        shared = self.install('--local', '--project', project, env=env)
+        self.assertEqual(shared.returncode, 0, shared.stderr)
+        custom = self.root / 'explicit skills'
+        result = self.install('--local', '--agent', 'claude-code', '--dest', custom, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((custom / 'overdrive' / RECEIPT).is_file())
+        self.assertTrue((project / '.agents/skills/overdrive' / RECEIPT).is_file())
+        self.assertFalse((Path(env['HOME']) / '.claude').exists())
+
+    def test_native_uninstall_preserves_shared_package_through_nested_config_symlink(self):
+        env = self.harness_env()
+        base = self.root / 'shared'
+        result = self.install('--local', '--dest', base / 'agent' / 'skills', env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        try:
+            (Path(env['HOME']) / '.pi').symlink_to(base, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks are unavailable')
+        result = self.install('--agent', 'pi', '--uninstall', env=env)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('symlink', result.stderr)
+        self.assertTrue((base / 'agent/skills/overdrive' / RECEIPT).exists())
+
     def test_uninstall_removes_only_the_managed_project_package(self):
         project = self.root / 'service with spaces'
         project.mkdir()
@@ -195,19 +285,22 @@ class InstallerTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
     def test_upgrade_replaces_an_unchanged_managed_install_and_keeps_a_backup(self):
-        base = self.root / 'shared'
+        project = self.root / 'project'
+        project.mkdir()
+        base = project / '.claude' / 'skills'
         skill = base / 'overdrive'
-        fresh = self.install('--local', '--dest', base)
+        location = ('--agent', 'claude-code', '--project', project)
+        fresh = self.install('--local', *location)
         self.assertEqual(fresh.returncode, 0, fresh.stderr)
         before = self.package_files(skill)
         before_receipt = (skill / RECEIPT).read_bytes()
         source = self.make_git_source()
 
-        without_upgrade = self.install('--repo', source, '--dest', base)
+        without_upgrade = self.install('--repo', source, *location)
         self.assertNotEqual(without_upgrade.returncode, 0)
         self.assertEqual(self.package_files(skill), before)
 
-        upgraded = self.install('--repo', source, '--dest', base, '--upgrade')
+        upgraded = self.install('--repo', source, *location, '--upgrade')
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
         self.assertEqual((skill / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
         (backup,) = base.glob('.hamon-overdrive-backup-*/overdrive')
@@ -216,7 +309,7 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual((backup / RECEIPT).read_bytes(), before_receipt)
         self.assertNotEqual((skill / RECEIPT).read_bytes(), before_receipt)
 
-        repeated = self.install('--repo', source, '--dest', base, '--upgrade')
+        repeated = self.install('--repo', source, *location, '--upgrade')
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertEqual(list(base.glob('.hamon-overdrive-backup-*/overdrive')), [backup])
         self.assertFalse((base / '.hamon-overdrive-install').exists())

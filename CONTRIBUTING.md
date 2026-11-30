@@ -36,7 +36,7 @@ The smoke suite installs Overdrive into a temporary Git project, checks the pack
 | --- | --- |
 | Codex | CI checks that the app-server discovers Overdrive and lists the project hook with trust pending. Native enforcement remains unverified. |
 | Claude Code | CI checks skill discovery through the stdio SDK and runs the registered hook with the built-in `Write` tool against a loopback model fixture. |
-| Pi | CI checks explicit skill discovery and runs the guardrail through Pi's real local `write` and `edit` tools. |
+| Pi | CI checks native `.pi/skills` discovery and runs the guardrail through Pi's real local `write` and `edit` tools. |
 | oh-my-pi | CI checks the native project skill catalogue and runs the extension through the SDK's built-in `write` tool. |
 | Hermes Agent | Optional native tests discover skills in a trusted fixture and run the enabled plugin through real local file tools. |
 | oh-my-hermes | Replay exercises the shared Hermes plugin. Native orchestrator routing, skill discovery, and worker enforcement remain unverified. |

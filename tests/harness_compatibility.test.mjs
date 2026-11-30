@@ -21,7 +21,7 @@ const claudeLoopback = process.env.OVERDRIVE_CLAUDE_NATIVE_WRITE === '1';
 const hermesPython = process.env.OVERDRIVE_HERMES_PYTHON;
 const scope = 'tests/new.txt';
 const patch = `*** Begin Patch\n*** Add File: ${scope}\n+fixture\n*** End Patch`;
-let scratch, project, fixtureHome, packagePath, floorplanPath, baseline, isolated;
+let scratch, project, fixtureHome, packagePath, floorplanPath, baseline, isolated, claudeSettings;
 const execAsync = promisify(execFile);
 
 before(() => {
@@ -34,12 +34,22 @@ before(() => {
   run('git', ['init', '--quiet', '--template=']);
   run('git', ['-c', 'user.name=Hamon', '-c', 'user.email=hamon@example.invalid', 'commit', '--allow-empty', '-qm', 'Fixture']);
   baseline = run('git', ['rev-parse', 'HEAD']).trim();
-  run('python3', ['-B', join(repoRoot, 'install.py'), '--local', '--project', project]);
+  installAgent('codex', project);
   packagePath = join(project, '.agents', 'skills', 'overdrive');
   mkdirSync(join(project, '.overdrive'));
   if (floorplanSkill) {
     floorplanPath = join(project, '.agents', 'skills', 'floorplan');
     cpSync(floorplanSkill, floorplanPath, { recursive: true });
+  }
+  if (claudeBin) {
+    installAgent('claude-code', project);
+    const skillsRoot = join(project, '.claude', 'skills');
+    if (floorplanPath) symlinkSync(floorplanPath, join(skillsRoot, 'floorplan'), 'dir');
+    const hooks = join(skillsRoot, 'overdrive', 'hooks');
+    const settings = JSON.parse(readFileSync(join(hooks, 'claude-settings.json'), 'utf8'));
+    settings.hooks.PreToolUse[0].hooks[0].args[0] = join(hooks, 'guardrail.py');
+    claudeSettings = join(scratch, 'claude-settings.json');
+    writeFileSync(claudeSettings, JSON.stringify(settings));
   }
 });
 
@@ -49,6 +59,10 @@ after(() => {
 
 function run(binary, args, { cwd = project, input, env = isolated, shell = false } = {}) {
   return execFileSync(binary, args, { cwd, input, env, shell, encoding: 'utf8', timeout: 20_000 });
+}
+
+function installAgent(agent, cwd) {
+  run('python3', ['-B', join(repoRoot, 'install.py'), '--local', '--agent', agent, '--project', cwd], { cwd });
 }
 
 function packageHook(name) {
@@ -198,25 +212,38 @@ test('the supplied Floorplan skill builds an HTML map for a clean fixture repo',
   assert.match(readFileSync(join(map, 'index.html'), 'utf8'), /Hamon smoke fixture/);
 });
 
-test('native Pi SDK discovers the installed skills via explicit skill paths', {
+test('native Pi SDK discovers the installer’s project skills without an explicit Overdrive path', {
   skip: !piPackage && 'set OVERDRIVE_PI_PACKAGE to the installed Pi package directory',
-}, async t => {
-  const sdk = await import(pathToFileURL(join(piPackage, 'dist', 'index.js')));
-  const paths = [packagePath, ...(floorplanPath ? [floorplanPath] : [])];
-  const { skills, diagnostics } = sdk.loadSkills({ cwd: project, agentDir: fixtureHome, skillPaths: paths, includeDefaults: false });
+}, t => {
+  const cwd = join(scratch, 'pi project');
+  mkdirSync(cwd);
+  installAgent('pi', cwd);
+  const entry = pathToFileURL(join(piPackage, 'dist', 'index.js')).href;
+  const output = run(process.execPath, ['--input-type=module', '-e', `
+import { loadSkills } from ${JSON.stringify(entry)};
+const { skills, diagnostics } = loadSkills(${JSON.stringify({cwd, agentDir: fixtureHome,
+    skillPaths: floorplanPath ? [floorplanPath] : [], includeDefaults: true})});
+console.log(JSON.stringify({skills, diagnostics}));
+`], {cwd});
+  const { skills, diagnostics } = JSON.parse(output);
   assert.deepEqual(diagnostics, []);
-  assert.deepEqual(skills.map(s => s.filePath).sort(), paths.map(path => join(path, 'SKILL.md')).sort());
+  assert.ok(skills.some(skill => skill.name === 'overdrive' && skill.filePath === join(cwd, '.pi/skills/overdrive/SKILL.md')));
+  if (floorplanPath) assert.ok(skills.some(skill => skill.name === 'floorplan' && skill.filePath === join(floorplanPath, 'SKILL.md')));
   if (!floorplanPath) t.diagnostic('Floorplan readiness unverified: no skill supplied');
 });
 
 test('native oh-my-pi discovers project skills and enforces the guardrail through built-in write', {
   skip: !(ompPackage && bunBin) && 'set OVERDRIVE_OMP_PACKAGE and OVERDRIVE_BUN_BIN to run the native oh-my-pi test',
 }, t => {
+  installAgent('oh-my-pi', project);
+  const skillsRoot = join(project, '.omp', 'skills');
+  const ompSkill = join(skillsRoot, 'overdrive');
+  if (floorplanPath) cpSync(floorplanPath, join(skillsRoot, 'floorplan'), {recursive: true});
   const output = run(bunBin, [join(ompPackage, 'dist', 'cli.js'), 'skill', 'list', project, '--json']);
   const { skills } = JSON.parse(output);
-  assert.ok(skills.some(skill => skill.filePath === join(packagePath, 'SKILL.md') && skill.name === 'overdrive'));
+  assert.ok(skills.some(skill => skill.filePath === join(ompSkill, 'SKILL.md') && skill.name === 'overdrive'));
   if (floorplanPath) {
-    assert.ok(skills.some(skill => skill.filePath === join(floorplanPath, 'SKILL.md') && skill.name === 'floorplan'));
+    assert.ok(skills.some(skill => skill.filePath === join(skillsRoot, 'floorplan', 'SKILL.md') && skill.name === 'floorplan'));
   } else {
     t.diagnostic('Floorplan readiness unverified: no skill supplied');
   }
@@ -252,22 +279,27 @@ try {
   await session.dispose();
 }
 `);
-  run(bunBin, [script, join(ompPackage, 'src', 'sdk.ts'), packageHook('omp-guardrail.js')]);
+  run(bunBin, [script, join(ompPackage, 'src', 'sdk.ts'), join(ompSkill, 'hooks', 'omp-guardrail.js')]);
 });
 
 test('native Hermes discovers the installed skills in a trusted fixture project', {
   skip: !hermesPython && 'set OVERDRIVE_HERMES_PYTHON to an interpreter that can import Hermes Agent modules',
 }, t => {
+  const cwd = join(scratch, 'hermes project');
+  mkdirSync(cwd);
+  run('git', ['init', '--quiet', '--template='], {cwd});
+  installAgent('hermes', cwd);
+  if (floorplanPath) cpSync(floorplanPath, join(cwd, '.hermes/skills/floorplan'), {recursive: true});
   const profile = join(fixtureHome, 'hermes');
   mkdirSync(profile);
-  writeFileSync(join(profile, 'config.yaml'), JSON.stringify({ skills: { trusted_project_dirs: [project] } }));
+  writeFileSync(join(profile, 'config.yaml'), JSON.stringify({ skills: { trusted_project_dirs: [cwd] } }));
   const listSkills = `
 import json
 from tools.skills_tool import skills_list
 print(json.dumps([skill['name'] for skill in json.loads(skills_list())['skills']]))
 `;
   const env = { ...isolated, HERMES_HOME: profile, PYTHONPATH: process.env.PYTHONPATH ?? '' };
-  const names = JSON.parse(run(hermesPython, ['-B', '-c', listSkills], { env }));
+  const names = JSON.parse(run(hermesPython, ['-B', '-c', listSkills], { cwd, env }));
   assert.ok(names.includes('overdrive'));
   if (floorplanPath) assert.ok(names.includes('floorplan'));
   else t.diagnostic('Floorplan readiness unverified: no skill supplied');
@@ -276,7 +308,7 @@ print(json.dumps([skill['name'] for skill in json.loads(skills_list())['skills']
 function claudeArgs() {
   return [
     '--print', '--verbose', '--output-format', 'stream-json', '--no-session-persistence',
-    '--setting-sources', 'project', '--settings', packageHook('claude-settings.json'),
+    '--setting-sources', 'project', '--settings', claudeSettings,
   ];
 }
 
@@ -295,10 +327,6 @@ function claudeEnv(baseUrl) {
 test('native Claude Code discovers the registered project skills through its stdio SDK', {
   skip: !claudeBin && 'set OVERDRIVE_CLAUDE_BIN to the Claude Code CLI path',
 }, t => {
-  const skillsRoot = join(project, '.claude', 'skills');
-  mkdirSync(skillsRoot, { recursive: true });
-  symlinkSync(packagePath, join(skillsRoot, 'overdrive'), 'dir');
-  if (floorplanPath) symlinkSync(floorplanPath, join(skillsRoot, 'floorplan'), 'dir');
   const initialize = { type: 'control_request', request_id: 'skills-fixture', request: { subtype: 'initialize' } };
   const output = run(claudeBin, [...claudeArgs(), '--input-format', 'stream-json'], {
     input: JSON.stringify(initialize) + '\n', env: claudeEnv('http://127.0.0.1:1'),

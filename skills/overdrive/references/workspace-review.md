@@ -38,10 +38,10 @@ To display a human Quality decision, link a whole-file proof as `qualityDecision
 Run the refresh helper from the active workdir after recording a task checkpoint or new structured approval, design, Quality, or handoff evidence. Use it to rebuild the page in an existing workspace. The standard checks path is `.overdrive/evidence/workflow/<receipt-name>-checks.json` beside `<receipt-name>.json`. The handoff receipt in the same directory links the exact workflow and checks paths. Standalone [reviews](../subskills/overdrive-review/SKILL.md) use the existing page and report missing or stale evidence in chat.
 
 ```shell
-node .agents/skills/overdrive/scripts/workspace-review.mjs
+node "<installed-overdrive>/scripts/workspace-review.mjs"
 ```
 
-Resolve the helper in the installed Overdrive package for your harness. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
+Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
 
 After updating the installed skill, use [`$overdrive migrate`](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to update storage rules and rebuild the shared page together.
 
@@ -50,7 +50,7 @@ After updating the installed skill, use [`$overdrive migrate`](../subskills/over
 From the active workdir, run the recorder with the stack and environment identifier, a revision, and at least one source. Use a Terraform state JSON file, a plan exported with `terraform show -json`, or the same parsed AST accepted by the browser import.
 
 ```shell
-node .agents/skills/overdrive/scripts/infrastructure-evidence.mjs \
+node "<installed-overdrive>/scripts/infrastructure-evidence.mjs" \
   --stack reports-staging --revision I1 \
   --state .overdrive/scratch/state.json --plan .overdrive/scratch/plan.json --ast .overdrive/scratch/ast.json
 ```

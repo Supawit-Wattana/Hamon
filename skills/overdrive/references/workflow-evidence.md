@@ -1,9 +1,9 @@
 # Workflow evidence
 
-Run the Node.js helper from the project or Git worktree root. Its path below assumes the skill is installed as a project skill.
+Run the Node.js helper from the project or Git worktree root. Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness.
 
 ~~~shell
-workflow=.agents/skills/overdrive/scripts/workflow.mjs
+workflow="<installed-overdrive>/scripts/workflow.mjs"
 ~~~
 
 Keep the roadmap, plan, decisions, and handoff in the existing task record. Keep one JSON receipt next to durable task evidence, for example .overdrive/evidence/workflow/T1.json. Use `schemaVersion: 2` when authoring a receipt or revising its approved terms. Previously approved unversioned receipts remain verifiable with their original inventory and digest. The human decision reference comes from the actual review conversation or approval record.

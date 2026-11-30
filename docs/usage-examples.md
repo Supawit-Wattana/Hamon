@@ -110,12 +110,23 @@ $overdrive wizard setup codex
 
 If Codex reports pending trust, review the hook in `/hooks` and trust it if you approve. Then run `$overdrive wizard codex` to check registration and trust in that session. Follow the worktree policy instructions if you want required enforcement. [Overdrive Wizard](../skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Guardrail setup](../skills/overdrive/references/guardrail-hook.md)
 
+## Install for a specific harness
+
+From a local Hamon checkout, install for Claude Code in one project, or install for an oh-my-hermes worker’s Hermes profile. Replace the example project and profile paths with your own.
+
+~~~sh
+python3 install.py --local --agent claude-code --project /path/to/reporting-project
+HERMES_HOME="$HOME/.hermes/profiles/reviewer" python3 install.py --local --agent oh-my-hermes
+~~~
+
+Open a session with the chosen agent or profile and run `$overdrive wizard`. Use the same `--agent`, scope, and profile when upgrading or uninstalling. [Harness paths](../README.md#harness-compatibility)
+
 ## Uninstall from one project
 
 Remove any Hamon registration that points to this project's copy. Use the current installer from a local Hamon checkout and pass the project directory explicitly. Replace the two example paths with your own. [Remove a harness registration](../skills/overdrive/references/guardrail-hook.md#remove-a-registration)
 
 ~~~sh
-python3 /path/to/hamon/install.py --uninstall --project /path/to/reporting-project
+python3 /path/to/hamon/install.py --uninstall --agent claude-code --project /path/to/reporting-project
 ~~~
 
 The installer prints `Uninstalled Overdrive` when it removes the managed package. Running the same command again reports `Overdrive is not installed`. If the receipt is missing or the files have changed, move the existing package aside to keep your copy. [Account-wide and custom installs](../README.md#uninstall)

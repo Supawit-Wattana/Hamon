@@ -27,10 +27,10 @@ Use these playbooks locally or alongside the relevant method from the [companion
 3. Run the helper at the task update. When it reports `pending: true` after two verified occurrences, surface the pattern in the current conversation at the next progress update, pause, or handoff, whichever comes first. Notify the user immediately if the pattern needs their decision or blocks progress. Include what repeated, the count and evidence links, the impact on the current task, and the recommended next action and owner.
 4. After reporting the pattern, acknowledge it and link the returned alert receipt from the task record. Record later occurrences against the same pattern. Supply a stable `change` ID when a mitigation fails, the issue reopens, or impact or next action changes materially after an acknowledged alert. Use the [Technical RCA](#technical-rca) criteria to route diagnosis. Link an existing prevention task or propose it for grooming under the ordinary review path. A recurrence alert leaves approved scope, gate decisions, and delivery authorization with their existing owners.
 
-Run the commands from the Git worktree. The example uses a project skill installation and an already saved evidence file.
+Run the commands from the Git worktree with an already saved evidence file. Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness.
 
 ~~~shell
-recurrence=.agents/skills/overdrive/scripts/recurrence.mjs
+recurrence="<installed-overdrive>/scripts/recurrence.mjs"
 node "$recurrence" record '{
   "pattern": "quality-run-uses-old-candidate",
   "occurrence": "T2/quality-run-57",

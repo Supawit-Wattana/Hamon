@@ -2,6 +2,8 @@
 
 Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan approval, test-first implementation, and verified Git handoff.
 
+**v0.1.0-beta** · [Release notes](CHANGELOG.md#v010-beta)
+
 - Review roadmap scope, dependencies, open decisions, and gate rules in a self-contained HTML viewer.
 - Walk through the changed code, entry points, and verified relationships in an interactive architecture map.
 - Resume work using approvals and test evidence tied to the reviewed candidate.
@@ -20,62 +22,81 @@ Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan 
 
 ## Harness compatibility
 
-Load Overdrive through your harness's skill catalog or point the agent to the installed `SKILL.md`. Claude Code discovers project skills under `.claude/skills`. For edit guardrails, keep the package at `.agents/skills/overdrive` and register the adapter for the harness that performs the edits.
+Pass `--agent` to install into your harness’s skill catalog. Each directory below gets a complete `overdrive/` package, including the bundled adapters. The project paths are relative to the directory passed to `--project`.
 
-| Harness | Bundled guardrail | Covered edit tools |
-| --- | --- | --- |
-| Codex | `PreToolUse` hook in `.codex/hooks.json`, trusted through `/hooks` | `apply_patch` |
-| Claude Code | `PreToolUse` preset loaded with `--settings` | `Edit`, `Write`, `NotebookEdit` |
-| Pi | `pi-guardrail.js` loaded with `pi --extension` | `edit`, `write` |
-| oh-my-pi | `omp-guardrail.js` loaded with `omp --extension` | `edit`, `write`, `apply_patch` with identifiable local paths |
-| Hermes Agent | `overdrive-guardrail` plugin enabled in the active Hermes profile | Local `write_file`, `patch` |
-| oh-my-hermes | Hermes plugin enabled in the profile that executes the task | Local Hermes `write_file`, `patch` |
+| Harness | `--agent` | Account skills directory | Project skills directory | Covered edit tools |
+| --- | --- | --- | --- | --- |
+| [Codex](https://learn.chatgpt.com/docs/build-skills) | `codex` | `~/.agents/skills` | `.agents/skills` | `apply_patch` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `claude-code` | `~/.claude/skills` | `.claude/skills` | `Edit`, `Write`, `NotebookEdit` |
+| [Pi](https://docs.pi.dev/latest/skills) | `pi` | `~/.pi/agent/skills` | `.pi/skills` | `edit`, `write` |
+| [oh-my-pi](https://github.com/can1357/oh-my-pi/blob/main/docs/config-usage.md) | `oh-my-pi` | `~/.omp/agent/skills` | `.omp/skills` | `edit`, `write`, `apply_patch` with identifiable local paths |
+| [Hermes Agent](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills#project-local-skills) | `hermes` | `$HERMES_HOME/skills` | `.hermes/skills` | Local `write_file`, `patch` |
+| [oh-my-hermes](https://github.com/rlaope/oh-my-hermes/blob/main/docs/AGENT-BOARD.md) | `oh-my-hermes` | Executing Hermes profile’s `skills/` | `.hermes/skills` | Local Hermes `write_file`, `patch` |
 
-Run `$overdrive wizard` to check your current agent or `$overdrive wizard setup pi` to configure a specific harness. Guardrails apply to the listed tools in configured local Git worktrees. [Overdrive Wizard](skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Adapter registration and worktree setup](skills/overdrive/references/guardrail-hook.md)
+Hermes defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` on Windows. For project installs, use the Git worktree root and run `hermes skills trust /path/to/project` in the executing profile after reviewing the skill. If oh-my-hermes delegates to a different harness, install for that executor. [Hermes project trust](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills#trusting-a-project)
+
+Use `$overdrive wizard` to check the active installation or `$overdrive wizard setup pi` to register a guardrail in a specific harness. The installer copies the skill and its adapters. Wizard covers hook registration and trust. [Overdrive Wizard](skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Adapter registration and worktree setup](skills/overdrive/references/guardrail-hook.md)
 
 ## Install
 
-The GitHub examples fetch `main` over HTTPS without requiring GitHub credentials. Each command removes its temporary installer when it exits.
+The installer fetches `main` over HTTPS by default and works without GitHub credentials. Each example removes its temporary installer when it exits. Substitute the `--agent` value for the harness you use. `--harness` is an alias. Omitting the selector uses the shared `.agents/skills` directory at the chosen scope.
+
+### Install the beta
+
+For a pinned install, download the installer from the beta tag and pass the same tag to `--ref`. This example installs the beta in the current project for Codex.
+
+~~~sh
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/v0.1.0-beta/install.py &&
+    python3 "$hamon_installer" --ref v0.1.0-beta --agent codex --project .
+)
+~~~
+
+From an extracted source archive, run `python3 install.py --local --agent codex --project /path/to/your/project`. Add `--upgrade` to either install command to replace an existing managed copy at the same destination.
 
 ### Install for your account
 
-Run this from any directory to install Overdrive at `~/.agents/skills/overdrive`.
+Run this from any directory. This example installs in Claude Code’s account catalog.
 
 ~~~sh
 (
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
   curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-    python3 "$hamon_installer"
+    python3 "$hamon_installer" --agent claude-code
 )
 ~~~
 
 ### Install in one project
 
-Run this from your project root to install Overdrive at `.agents/skills/overdrive`. The bundled guardrail presets use this layout.
+Run this from your project root. This example installs for Pi at `.pi/skills/overdrive`.
 
 ~~~sh
 (
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
   curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-    python3 "$hamon_installer" --project .
+    python3 "$hamon_installer" --agent pi --project .
 )
 ~~~
 
 ### Install offline from a Hamon checkout
 
-Run this from the Hamon checkout to install its copy of Overdrive at `~/.agents/skills/overdrive`.
+Run this from the Hamon checkout to install its copy of Overdrive for your chosen agent.
 
 ~~~sh
-python3 install.py --local
+python3 install.py --local --agent codex
 ~~~
 
-Use `--dest DIR` for a custom skills directory. For Git installs, use `--ref BRANCH_TAG_OR_COMMIT` to select a branch, tag, or full commit ID. Use `--repo URL_OR_PATH` to select a different Git source. Add `--help` to the `python3` line for all options.
+Account installs use `CLAUDE_CONFIG_DIR` for Claude Code, `PI_CODING_AGENT_DIR` for Pi, and `HERMES_HOME` for Hermes and oh-my-hermes when set. oh-my-pi honors `PI_CONFIG_DIR`, `OMP_PROFILE` (or `PI_PROFILE`), and `PI_CODING_AGENT_DIR` for its default profile. For an agent launched with a named Hermes profile, point `HERMES_HOME` to that profile directory when running the installer. Use `--dest DIR` for an explicit skills directory. [oh-my-pi profile paths](https://github.com/can1357/oh-my-pi/blob/main/docs/config-usage.md#profiles) · [Hermes profiles](https://hermes-agent.nousresearch.com/docs/user-guide/profiles)
+
+For Git installs, use `--ref BRANCH_TAG_OR_COMMIT` to select a branch, tag, or full commit ID. Use `--repo URL_OR_PATH` to select a different Git source. Add `--help` to the `python3` line for all options.
 
 ### Update from GitHub `main`
 
-Download the current installer and run it with `--upgrade` against the same destination you used to install Overdrive. The installer fetches `main` by default and reports `Already installed` when your copy matches it.
+Download the current installer and run it with `--upgrade` using the same agent, scope, and profile as the original install. The installer fetches `main` by default and reports `Already installed` when your copy matches it. For a previous shared `.agents/skills` installation, omit `--agent` to upgrade that copy in place.
 
 **Update your account-wide install** from any directory.
 
@@ -84,7 +105,7 @@ Download the current installer and run it with `--upgrade` against the same dest
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
   curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-    python3 "$hamon_installer" --upgrade
+    python3 "$hamon_installer" --upgrade --agent claude-code
 )
 ~~~
 
@@ -95,11 +116,11 @@ Download the current installer and run it with `--upgrade` against the same dest
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
   curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-    python3 "$hamon_installer" --upgrade --project .
+    python3 "$hamon_installer" --upgrade --agent pi --project .
 )
 ~~~
 
-For a custom installation, add `--dest DIR` with the same skills directory you used for the original install. To upgrade from a local checkout, run `python3 install.py --local --upgrade` from that checkout and add the original destination flags as needed.
+For a custom installation, add `--dest DIR` with the original skills directory. To upgrade from a local checkout, run `python3 install.py --local --upgrade` from that checkout and add the original agent and destination flags. If switching an existing installation to an agent’s native directory, install there and remove the old shared copy separately if it is no longer in use.
 
 ### Migrate an existing workspace
 
@@ -128,14 +149,14 @@ When the installer replaces a managed copy, it prints a `Rollback backup` path. 
 
 If you registered a Hamon hook, extension, or plugin, remove its registration before uninstalling the package. [Remove a harness registration](skills/overdrive/references/guardrail-hook.md#remove-a-registration)
 
-Use the current installer with `--uninstall` to remove your account-wide copy.
+Use the current installer with `--uninstall` and the original agent, scope, and profile. This example removes a Claude Code account install.
 
 ~~~sh
 (
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
   curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
-    python3 "$hamon_installer" --uninstall
+    python3 "$hamon_installer" --uninstall --agent claude-code
 )
 ~~~
 
@@ -143,8 +164,9 @@ Use the flags for the destination you originally installed into.
 
 | Installation | Arguments to pass after the script path |
 | --- | --- |
-| Account-wide at `~/.agents/skills/overdrive` | `--uninstall` |
-| Project-local at `.agents/skills/overdrive` | `--uninstall --project .` from that project root, or `--uninstall --project /path/to/project` from another directory |
+| Account install for a specific agent | `--uninstall --agent AGENT`, with the original profile environment if applicable |
+| Project install for a specific agent | `--uninstall --agent AGENT --project /path/to/project` |
+| Shared `.agents/skills` install | `--uninstall` for the account, or `--uninstall --project /path/to/project` for a project |
 | Custom skills directory | `--uninstall --dest /path/to/skills`, using the directory that contains `overdrive` |
 
 With a local checkout of Hamon, run `python3 /path/to/hamon/install.py` with those arguments. The uninstall operation works offline. To remove a shared installation reached through a symlink, use `--dest` with the resolved skills directory.
