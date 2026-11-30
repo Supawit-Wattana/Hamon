@@ -43,6 +43,8 @@ node .agents/skills/overdrive/scripts/workspace-review.mjs
 
 Resolve the helper in the installed Overdrive package for your harness. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
 
+After updating the installed skill, use [`$overdrive migrate`](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to update storage rules and rebuild the shared page together.
+
 ## Save infrastructure history
 
 From the active workdir, run the recorder with the stack and environment identifier, a revision, and at least one source. Use a Terraform state JSON file, a plan exported with `terraform show -json`, or the same parsed AST accepted by the browser import.

@@ -75,6 +75,112 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('Already installed', second.stdout)
         self.assertEqual(list(destination.parent.iterdir()), [destination])
 
+    def test_uninstall_removes_only_the_managed_project_package(self):
+        project = self.root / 'service with spaces'
+        project.mkdir()
+        result = self.install('--local', '--project', project)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        skills = project / '.agents' / 'skills'
+        other = skills / 'another-skill'
+        other.mkdir()
+        backup = skills / '.hamon-overdrive-backup-fixture'
+        backup.mkdir()
+        evidence = project / '.overdrive' / 'evidence.json'
+        evidence.parent.mkdir()
+        evidence.write_text('Saved evidence\n')
+        hooks = project / '.codex' / 'hooks.json'
+        hooks.parent.mkdir()
+        hooks.write_text('{}\n')
+
+        removed = self.install('--uninstall', '--project', project)
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertIn('Uninstalled Overdrive', removed.stdout)
+        self.assertCountEqual(list(skills.iterdir()), [other, backup])
+        self.assertEqual(evidence.read_text(), 'Saved evidence\n')
+        self.assertEqual(hooks.read_text(), '{}\n')
+
+        repeated = self.install('--uninstall', '--project', project)
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertIn('Overdrive is not installed', repeated.stdout)
+
+    def test_uninstall_missing_destination_is_a_noop(self):
+        base = self.root / 'absent'
+        result = self.install('--uninstall', '--dest', base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(base.exists())
+
+    def test_uninstall_preserves_copies_that_cannot_be_verified(self):
+        for case in ('modified', 'unmanaged', 'invalid receipt'):
+            with self.subTest(case=case):
+                base = self.root / case
+                removed_candidate = base / 'overdrive'
+                result = self.install('--local', '--dest', base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if case == 'modified':
+                    (removed_candidate / 'SKILL.md').write_text('Keep this edit.\n')
+                elif case == 'unmanaged':
+                    (removed_candidate / RECEIPT).unlink()
+                else:
+                    (removed_candidate / RECEIPT).write_text('Invalid receipt.\n')
+                before = self.package_files(removed_candidate)
+                result = self.install('--uninstall', '--dest', base)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertRegex(result.stderr, 'local changes|receipt')
+                self.assertEqual(self.package_files(removed_candidate), before)
+                self.assertEqual(list(base.iterdir()), [removed_candidate])
+
+    def test_uninstall_preserves_an_installation_reached_via_project_symlink(self):
+        base = self.root / 'shared'
+        result = self.install('--local', '--dest', base / 'skills')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        project = self.root / 'worktree'
+        project.mkdir()
+        try:
+            (project / '.agents').symlink_to(base, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks are unavailable')
+
+        result = self.install('--uninstall', '--project', project)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('symlink', result.stderr)
+        self.assertTrue((base / 'skills' / 'overdrive' / 'SKILL.md').is_file())
+
+    def test_uninstall_uses_the_same_lock_as_install_and_upgrade(self):
+        base = self.root / 'shared'
+        result = self.install('--local', '--dest', base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (base / '.hamon-overdrive-install').mkdir()
+        result = self.install('--uninstall', '--dest', base)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('in progress', result.stderr)
+        self.assertTrue((base / 'overdrive' / 'SKILL.md').is_file())
+
+    def test_uninstall_restores_the_package_if_it_changes_while_moving(self):
+        base = self.root / 'shared'
+        skill = base / 'overdrive'
+        result = self.install('--local', '--dest', base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rename = Path.rename
+
+        def change_before_move(path, destination):
+            if path == skill:
+                (skill / 'SKILL.md').write_text('Concurrent local edit.\n')
+            return rename(path, destination)
+
+        with patch.object(Path, 'rename', change_before_move):
+            with self.assertRaisesRegex(RuntimeError, 'changed during uninstall'):
+                installer.uninstall_package(base)
+        self.assertEqual((skill / 'SKILL.md').read_text(), 'Concurrent local edit.\n')
+        self.assertEqual(list(base.iterdir()), [skill])
+
+    def test_uninstall_rejects_install_and_upgrade_arguments(self):
+        for flags in (['--local'], ['--repo', 'custom'], ['--ref', 'main'], ['--upgrade']):
+            with self.subTest(flags=flags):
+                base = self.root / 'shared'
+                result = self.install('--uninstall', '--dest', base, *flags)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(base.exists())
+
     def test_refuses_to_replace_a_modified_installation(self):
         base = self.root / 'shared'
         skill = base / 'overdrive'
@@ -324,9 +430,9 @@ class InstallerTest(unittest.TestCase):
             link.symlink_to(PACKAGE, target_is_directory=True)
         except (OSError, NotImplementedError):
             self.skipTest('symlinks are unavailable')
-        for flags in ([], ['--upgrade']):
+        for flags in (['--local'], ['--local', '--upgrade'], ['--uninstall']):
             with self.subTest(flags=flags):
-                result = self.install('--local', '--dest', base, *flags)
+                result = self.install('--dest', base, *flags)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(link.resolve(), PACKAGE.resolve())

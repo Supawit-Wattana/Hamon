@@ -101,6 +101,10 @@ Download the current installer and run it with `--upgrade` against the same dest
 
 For a custom installation, add `--dest DIR` with the same skills directory you used for the original install. To upgrade from a local checkout, run `python3 install.py --local --upgrade` from that checkout and add the original destination flags as needed.
 
+### Migrate an existing workspace
+
+After updating the skill, open a project session with the updated Overdrive package and send `$overdrive migrate`. Run it once in each worktree with an existing `.overdrive/` workspace. The command updates the storage layout and Git ignore rules, then rebuilds the shared review page with the installed assets. Saved tasks, approvals, and frozen evidence stay at their existing paths. [Workspace migration](skills/overdrive/subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace)
+
 ### Older installs and rollback
 
 If your installation predates upgrade support and you know the original Hamon commit, use its full commit ID to adopt your unchanged copy before upgrading it to `main`.
@@ -119,6 +123,33 @@ If your installation predates upgrade support and you know the original Hamon co
 For a project-local or custom install, pass the same `--project PATH` or `--dest DIR` to both invocations. If you installed from a different Git source, pass `--repo URL_OR_PATH` to the adoption invocation. A branch or tag that still points to the original commit also works. If the original source is unavailable or you edited the installed files, move the existing `overdrive` directory aside, install from `main`, and carry your edits forward manually.
 
 When the installer replaces a managed copy, it prints a `Rollback backup` path. To restore that version, move the newer `overdrive` directory aside and return the backup `overdrive` directory to its original location.
+
+### Uninstall
+
+If you registered a Hamon hook, extension, or plugin, remove its registration before uninstalling the package. [Remove a harness registration](skills/overdrive/references/guardrail-hook.md#remove-a-registration)
+
+Use the current installer with `--uninstall` to remove your account-wide copy.
+
+~~~sh
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer" --uninstall
+)
+~~~
+
+Use the flags for the destination you originally installed into.
+
+| Installation | Arguments to pass after the script path |
+| --- | --- |
+| Account-wide at `~/.agents/skills/overdrive` | `--uninstall` |
+| Project-local at `.agents/skills/overdrive` | `--uninstall --project .` from that project root, or `--uninstall --project /path/to/project` from another directory |
+| Custom skills directory | `--uninstall --dest /path/to/skills`, using the directory that contains `overdrive` |
+
+With a local checkout of Hamon, run `python3 /path/to/hamon/install.py` with those arguments. The uninstall operation works offline. To remove a shared installation reached through a symlink, use `--dest` with the resolved skills directory.
+
+The command removes a managed package whose files match its installation receipt. Move modified or older unmanaged copies aside to preserve their files. The package is separate from workspace records in `.overdrive/`, harness settings, other skills, and rollback backups. [Project uninstall example](docs/usage-examples.md#uninstall-from-one-project)
 
 ## Quickstart
 
@@ -150,7 +181,8 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive plan <task>` | Presents a versioned task plan and stops at the Approve gate. |
 | `$overdrive run <task>` | Runs one approved task through test-first implementation, Quality, and the agreed Git handoff. |
 | `$overdrive resume [task]` | Rechecks approvals and evidence, then continues from a saved checkpoint. |
-| `$overdrive migrate [task]` | Adopts existing work and identifies the earliest unresolved checkpoint. |
+| `$overdrive migrate` | Brings an existing `.overdrive/` up to the installed version and refreshes its review page. |
+| `$overdrive migrate <task>` | Adopts existing work and identifies its earliest unresolved checkpoint. |
 | `$overdrive status [task]` | Reports one task's checkpoint, or summarizes the current roadmap and queue when no task is given. |
 | `$overdrive review [task]` | Audits the named candidate or walks through overall roadmap progress when no task is given. |
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Install Hamon's Overdrive package into an agent skills directory."""
+"""Install, upgrade, or uninstall Hamon's Overdrive package."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -24,32 +25,41 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     destination = parser.add_mutually_exclusive_group()
     destination.add_argument('--project', type=Path, metavar='PATH',
-                             help="install into an existing project's .agents/skills directory")
+                             help="use an existing project's .agents/skills directory")
     destination.add_argument('--dest', type=Path, metavar='DIR',
-                             help='install into DIR (default: ~/.agents/skills)')
+                             help='use DIR (default: ~/.agents/skills)')
     parser.add_argument('--local', action='store_true',
                         help='install from the checkout containing this script without fetching')
     parser.add_argument('--repo', metavar='URL_OR_PATH',
                         help=f'fetch from this Git repository (default: {DEFAULT_REPOSITORY})')
     parser.add_argument('--ref', metavar='BRANCH_TAG_OR_COMMIT',
                         help='use a Git branch, tag, or full commit ID (default when fetching: main)')
-    parser.add_argument('--upgrade', action='store_true',
-                        help='replace an unchanged Hamon installation and keep a rollback backup')
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--upgrade', action='store_true',
+                           help='replace an unchanged Hamon installation and keep a rollback backup')
+    operation.add_argument('--uninstall', action='store_true',
+                           help='remove an unchanged, managed Overdrive installation')
     args = parser.parse_args()
+    if args.uninstall and (args.local or args.repo is not None or args.ref is not None):
+        parser.error('--uninstall cannot be used with --local, --repo, or --ref')
     if args.local and (args.repo is not None or args.ref is not None):
         parser.error('--local cannot be used with --repo or --ref')
     return args
 
 
 def skills_directory(args):
-    if args.project is not None:
-        project = args.project.expanduser().resolve()
-        if not project.is_dir():
-            raise RuntimeError(f'Project directory does not exist: {project}')
-        return project / '.agents' / 'skills'
     if args.dest is not None:
         return args.dest.expanduser().resolve()
-    return Path.home() / '.agents' / 'skills'
+    root = Path.home()
+    if args.project is not None:
+        root = args.project.expanduser().resolve()
+        if not root.is_dir():
+            raise RuntimeError(f'Project directory does not exist: {root}')
+    directory = root / '.agents' / 'skills'
+    if args.uninstall and (directory.parent.is_symlink() or directory.is_symlink()):
+        raise RuntimeError(f'The skills directory uses a symlink: {directory}. '
+                           'Use --dest with the resolved skills directory to remove a shared installation.')
+    return directory
 
 
 def fingerprint(package, *, installed=False):
@@ -99,8 +109,7 @@ def read_receipt(package):
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return None
-    invalid = RuntimeError(f'Invalid Hamon install receipt at {path}. '
-                           'Move the installation aside before installing the new version.')
+    invalid = RuntimeError(f'Invalid Hamon install receipt at {path}. Move the installation aside to preserve its files.')
     if not stat.S_ISREG(mode):
         raise invalid
     try:
@@ -129,16 +138,19 @@ def matches_installation(target, identity):
         return False
 
 
-def replace_installation(staged, target, previous):
-    backup_dir = Path(tempfile.mkdtemp(prefix='.hamon-overdrive-backup-', dir=target.parent))
+def relocate_installation(target, previous, *, replacement=None):
+    operation = 'upgrade' if replacement is not None else 'uninstall'
+    purpose = 'backup' if replacement is not None else 'removal'
+    backup_dir = Path(tempfile.mkdtemp(prefix=f'.hamon-overdrive-{purpose}-', dir=target.parent))
     backup = backup_dir / target.name
     try:
         target.rename(backup)
         if not matches_installation(backup, previous) or read_receipt(backup) != previous:
-            raise RuntimeError(f'The installation changed during upgrade: {target}')
-        if path_exists(target):
-            raise RuntimeError(f'The destination appeared during upgrade: {target}')
-        staged.rename(target)
+            raise RuntimeError(f'The installation changed during {operation}: {target}')
+        if replacement is not None:
+            if path_exists(target):
+                raise RuntimeError(f'The destination appeared during {operation}: {target}')
+            replacement.rename(target)
     except BaseException:
         if path_exists(backup):
             try:
@@ -153,19 +165,26 @@ def replace_installation(staged, target, previous):
     return backup
 
 
+@contextmanager
+def package_lock(directory):
+    lock = directory / '.hamon-overdrive-install'
+    try:
+        lock.mkdir()
+    except FileExistsError:
+        raise RuntimeError(f'An Overdrive package operation is already in progress at {directory}') from None
+    try:
+        yield lock
+    finally:
+        lock.rmdir()
+
+
 def install_package(source, directory, *, upgrade=False):
     if source.parent.is_symlink():
         raise RuntimeError(f'Expected a direct skills directory: {source.parent}')
     expected = fingerprint(source)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / PACKAGE.name
-    lock = directory / '.hamon-overdrive-install'
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise RuntimeError(f'An Overdrive installation is already in progress at {directory}') from None
-
-    try:
+    with package_lock(directory) as lock:
         previous = None
         if path_exists(target):
             if not upgrade or target.is_symlink() or not target.is_dir():
@@ -205,15 +224,40 @@ def install_package(source, directory, *, upgrade=False):
                 raise RuntimeError('The source package changed during installation. Run the installer again.')
             write_receipt(staged / RECEIPT, expected)
             if previous is not None:
-                backup = replace_installation(staged, target, previous)
+                backup = relocate_installation(target, previous, replacement=staged)
                 print(f'Upgraded Overdrive: {target}\nRollback backup: {backup}')
             else:
                 if path_exists(target):
                     raise RuntimeError(f'The destination appeared during installation: {target}')
                 staged.rename(target)
                 print(f'Installed Overdrive: {target}')
-    finally:
-        lock.rmdir()
+
+
+def uninstall_package(directory):
+    target = directory / PACKAGE.name
+    if not directory.exists():
+        print(f'Overdrive is not installed: {target}')
+        return
+    with package_lock(directory):
+        if not path_exists(target):
+            print(f'Overdrive is not installed: {target}')
+            return
+        if target.is_symlink() or not target.is_dir():
+            raise RuntimeError(f'Expected a direct Overdrive installation directory: {target}')
+        previous = read_receipt(target)
+        if previous is None:
+            raise RuntimeError(f'No Hamon install receipt at {target}. Move the installation aside to preserve its files.')
+        if not matches_installation(target, previous):
+            raise RuntimeError(f'Cannot uninstall {target}: local changes prevent verifying the installed package. '
+                               'Move the installation aside to preserve its files.')
+
+        removed = relocate_installation(target, previous)
+        try:
+            shutil.rmtree(removed)
+            removed.parent.rmdir()
+        except OSError as error:
+            raise RuntimeError(f'Removed Overdrive from {target}. Cleanup failed at {removed.parent}: {error}') from error
+        print(f'Uninstalled Overdrive: {target}')
 
 
 def fetch_and_install(repository, ref, directory, *, upgrade=False):
@@ -250,7 +294,9 @@ def main():
     args = parse_args()
     try:
         directory = skills_directory(args)
-        if args.local:
+        if args.uninstall:
+            uninstall_package(directory)
+        elif args.local:
             install_package(Path(__file__).resolve().parent / PACKAGE, directory, upgrade=args.upgrade)
         else:
             fetch_and_install(args.repo or DEFAULT_REPOSITORY, args.ref or 'main', directory,

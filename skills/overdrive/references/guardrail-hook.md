@@ -23,6 +23,19 @@ For Hermes and oh-my-hermes, create a symlink named `plugins/overdrive-guardrail
 
 In an opted-in oh-my-pi checkout, a structured edit with an opaque target such as an archive member or database selector is denied. Use a direct local path for guarded edits. The Hermes plugin checks the local file tools using the executing task’s working directory. SSH, container, and other nonlocal Hermes backends require verification on their own execution host.
 
+## Remove a registration
+
+Before uninstalling Overdrive, remove the adapter registration that points to that copy. If a task is active, save its checkpoint and follow the guardrail release procedure for the worktree before changing harness settings. [Guardrail lifecycle](workflow-evidence.md#required-guardrail-mode)
+
+| Harness | Remove the Hamon registration |
+|---|---|
+| Codex | Remove the Hamon `PreToolUse` handler from the project's `.codex/hooks.json`. Keep any other handlers under the same matcher. |
+| Claude Code | Remove the launch option that loads Hamon's `claude-settings.json`, or remove the Hamon handlers from `.claude/settings.json` if you merged the preset there. |
+| Pi and oh-my-pi | Remove the `--extension` option for `pi-guardrail.js` or `omp-guardrail.js` from the launch command or configuration that loads it. |
+| Hermes Agent and oh-my-hermes | Disable `overdrive-guardrail` in the profile that runs the work. Remove its `plugins/overdrive-guardrail` symlink if it points to the package being removed. |
+
+Remove any separate skill-discovery link to this copy and reload the affected harness session or service.
+
 ## Opt in for one worktree
 
 Create `.overdrive/guardrail.json` at the worktree root using the roadmap and plan references in the task record. Keep this worktree state out of commits. Leave `approval` absent until the human has approved the plan. A worktree with no state file passes through by default. For a project that requires enforcement, use the standing policy and lifecycle commands. The registered hook then blocks covered edits while idle. [Required guardrail mode](workflow-evidence.md#required-guardrail-mode). All covered edits in an opted-in worktree share that state.

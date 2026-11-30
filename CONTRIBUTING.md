@@ -4,7 +4,7 @@
 
 | Path | Purpose |
 | --- | --- |
-| [install.py](install.py) | Installs the Overdrive package from a checkout or Git source |
+| [install.py](install.py) | Installs, upgrades, and uninstalls the Overdrive package |
 | [skills/overdrive/](skills/overdrive/SKILL.md) | Skill entry point, workflow references, subskills, review UI, and hook adapters |
 | [skills/overdrive/tests/](skills/overdrive/tests/workflow.test.mjs) | Workflow and guardrail tests |
 | [docs/](docs/usage-examples.md) | Usage examples and the README banner |

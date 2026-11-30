@@ -1,6 +1,6 @@
 ---
 name: overdrive
-description: Use when setting up an Overdrive workspace or harness, adopting existing work, reviewing roadmap progress, or planning, delivering, or resuming a repository change under a human-reviewed roadmap with declared Approve and Quality gate rules.
+description: Use when setting up or upgrading an Overdrive workspace, configuring a harness, adopting existing work, reviewing roadmap progress, or planning, delivering, or resuming a repository change under a human-reviewed roadmap with declared Approve and Quality gate rules.
 ---
 
 # Hamon Overdrive
@@ -20,7 +20,7 @@ Read [Overdrive subcommands](references/commands.md) before starting work. For a
 
 Use the active Git worktree root as the workdir. For work before Git exists, use the chosen project working directory. Store new Overdrive records and durable evidence under `.overdrive/` in that workdir. Use `.overdrive/tasks/<task-id>.md` for the task record, with a stable filename-safe ID. Keep the Mermaid diagram inline in the roadmap section. Use `.overdrive/roadmap.md` when multiple tasks need a new shared roadmap. Link existing records and resume checkpoints at their saved paths.
 
-Use `.overdrive/scratch/` for temporary files and as the working directory for self-contained temporary commands. Run commands that operate on the repo from their appropriate repo directory. Use separate scratch subdirectories when concurrent tasks need them. Move or summarize evidence needed to resume or review a task into the durable record before relying on it. Use `.overdrive/guardrail.json` for active hook state. Keep scratch and hook state out of commits. Use [`init`](subskills/overdrive-workspace-setup/SKILL.md#initialize) for workspace setup or [`migrate`](subskills/overdrive-migrate/SKILL.md) to adopt existing work. Other commands that write state create storage paths as needed. Read-only commands inspect existing paths.
+Use `.overdrive/scratch/` for temporary files and as the working directory for self-contained temporary commands. Run commands that operate on the repo from their appropriate repo directory. Use separate scratch subdirectories when concurrent tasks need them. Move or summarize evidence needed to resume or review a task into the durable record before relying on it. Use `.overdrive/guardrail.json` for active hook state. Keep scratch and hook state out of commits. Use [`init`](subskills/overdrive-workspace-setup/SKILL.md#initialize) to set up a workspace, [`migrate`](subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to bring an existing `.overdrive/` workspace up to the installed version, or [`migrate <task>`](subskills/overdrive-migrate/SKILL.md#adopt-existing-work) to adopt a task. Other commands that write state create storage paths as needed. Read-only commands inspect existing paths.
 
 Use the [Overdrive Review subskill](subskills/overdrive-review/SKILL.md) for roadmap, architecture, candidate, and progression reviews. Present one [workspace review UI](references/workspace-review.md) at `.overdrive/review/index.html`. Grooming and delivery refresh this page. Retain frozen snapshots under `.overdrive/evidence/` for gate verification, and keep the generated review directory out of Git.
 

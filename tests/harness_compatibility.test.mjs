@@ -72,6 +72,20 @@ test('a fresh project install includes the Overdrive entry point and its bundled
   }
 });
 
+test('the installed package migrates the selected linked worktree', () => {
+  const linked = join(scratch, 'linked worktree');
+  run('git', ['worktree', 'add', '--quiet', '--detach', linked, baseline]);
+  const workspace = join(linked, '.overdrive');
+  mkdirSync(join(workspace, 'review'), {recursive: true});
+  writeFileSync(join(workspace, 'review', 'index.html'), 'Older viewer');
+  const result = JSON.parse(run(process.execPath, [join(packagePath, 'scripts', 'workspace.mjs'), 'migrate'],
+    {cwd: workspace}));
+  assert.equal(result.workdir, linked);
+  assert.equal(result.review, join(workspace, 'review', 'index.html'));
+  assert.match(readFileSync(result.review, 'utf8'), /Hamon Overdrive Review/);
+  assert.ok(!existsSync(join(project, '.overdrive', 'review')));
+});
+
 function replayPreset(name, tool, input) {
   const config = JSON.parse(readFileSync(packageHook(name), 'utf8'));
   const group = config.hooks.PreToolUse.find(({ matcher }) => new RegExp(matcher).test(tool));

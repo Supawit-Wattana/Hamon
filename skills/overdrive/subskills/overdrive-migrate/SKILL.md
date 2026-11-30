@@ -1,13 +1,29 @@
 ---
 name: overdrive-migrate
-description: Use when adopting an existing task and its evidence into Overdrive.
+description: Use when upgrading an existing .overdrive workspace to the installed Overdrive version or adopting an existing task and its evidence.
 ---
 
 # Overdrive migrate
 
-Run this procedure for `$overdrive migrate [task]`. Read applicable workspace instructions and follow the parent [storage and handoff conventions](../../SKILL.md#workdir-storage). Delivery requires a separate request.
+Read applicable workspace instructions and follow the parent [storage and handoff conventions](../../SKILL.md#workdir-storage). Delivery requires a separate request.
+
+## Upgrade the workspace
+
+Use bare `$overdrive migrate` to bring an existing `.overdrive/` workspace up to the version of Overdrive loaded by the current harness.
+
+1. From the project worktree, run the helper in the same installed Overdrive package as this subskill. For a project that predates Git, run it from the project directory.
+
+   ```sh
+   node "<installed-overdrive>/scripts/workspace.mjs" migrate
+   ```
+
+2. Use the result to report the workspace path, storage, refreshed review link, and any already tracked generated paths. The helper creates missing storage directories, updates the ignore rules, and rebuilds `.overdrive/review/index.html` with the installed assets. It preserves task records, roadmap source, frozen evidence, approval receipts, recurrence history, and active guardrail state. The Git index and refs stay intact.
+3. Open the refreshed review or inspect its embedded data for evidence warnings. Keep affected records at their existing paths. For a checkpoint that needs reconciliation, report its task, missing proof, and owner and recommend `migrate <task>` for that task. An unreadable or missing proof remains unresolved.
+4. Report the next action with its owner. Use `status` to inspect an upgraded workspace, or open the shared review page. If `.overdrive/` is absent, recommend `init`. If the helper reports a conflicting path or other error, report the blocker and the safe action needed before retrying. Stop at the migration report.
 
 ## Adopt existing work
+
+Use `$overdrive migrate <task>` for task adoption.
 
 1. Identify the task from the explicit ID or name, the work already in context, or the only plausible existing task. Inspect existing Overdrive records first, then repo plans, issues or PR references, and Git state. If the task or worktree is ambiguous, list the plausible choices and ask the human to select one before writing. Once the target is clear, apply the workspace setup subskill's [storage preparation](../overdrive-workspace-setup/SKILL.md#prepare-storage). If storage is blocked, report the blocker and stop before writing the task record.
 2. Reconcile the selected task's intent, scope, acceptance criteria, roadmap, plan, and decisions against the actual worktree, branch, base, candidate, and any relevant uncommitted changes. Preserve original records and working changes. Disambiguate unrelated edits and mark uncertain ownership. Adopt by linking source records from the existing task record or, when none serves as its durable checkpoint, create one `.overdrive/tasks/<task-id>.md` with a stable filename-safe ID. Reuse the same record on repeat runs and preserve historical decisions.

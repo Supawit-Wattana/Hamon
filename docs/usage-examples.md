@@ -66,6 +66,16 @@ For a read-only audit of an existing candidate, use `review`. It reports finding
 $overdrive review REPORT-CSV
 ~~~
 
+## Upgrade an existing Overdrive workspace
+
+After [updating Overdrive](../README.md#update-from-github-main), use a project session that has loaded the updated skill.
+
+~~~text
+$overdrive migrate
+~~~
+
+Open `.overdrive/review/index.html` and check the Overview for evidence warnings. If you need to reconcile a particular task, use `$overdrive migrate <task>` with its ID. Otherwise, use `$overdrive status` to inspect the task queue. [Workspace migration](../skills/overdrive/subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace)
+
 ## Adopt work already in progress
 
 From the worktree with the existing change, give the agent a task ID or a name that uniquely identifies it.
@@ -74,7 +84,7 @@ From the worktree with the existing change, give the agent a task ID or a name t
 $overdrive migrate Fix stale report filters
 ~~~
 
-Overdrive links existing records, checks which approvals and verification evidence still apply, and reports where to continue. For example, missing evidence of a failing test before implementation remains an open gap. Follow the returned checkpoint and next action. [Migration](../skills/overdrive/subskills/overdrive-migrate/SKILL.md)
+Overdrive links existing records, checks which approvals and verification evidence still apply, and reports where to continue. For example, missing evidence of a failing test before implementation remains an open gap. Follow the returned checkpoint and next action. [Task adoption](../skills/overdrive/subskills/overdrive-migrate/SKILL.md#adopt-existing-work)
 
 ## Walk through a multi-task roadmap
 
@@ -99,3 +109,13 @@ $overdrive wizard setup codex
 ~~~
 
 If Codex reports pending trust, review the hook in `/hooks` and trust it if you approve. Then run `$overdrive wizard codex` to check registration and trust in that session. Follow the worktree policy instructions if you want required enforcement. [Overdrive Wizard](../skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Guardrail setup](../skills/overdrive/references/guardrail-hook.md)
+
+## Uninstall from one project
+
+Remove any Hamon registration that points to this project's copy. Use the current installer from a local Hamon checkout and pass the project directory explicitly. Replace the two example paths with your own. [Remove a harness registration](../skills/overdrive/references/guardrail-hook.md#remove-a-registration)
+
+~~~sh
+python3 /path/to/hamon/install.py --uninstall --project /path/to/reporting-project
+~~~
+
+The installer prints `Uninstalled Overdrive` when it removes the managed package. Running the same command again reports `Overdrive is not installed`. If the receipt is missing or the files have changed, move the existing package aside to keep your copy. [Account-wide and custom installs](../README.md#uninstall)
