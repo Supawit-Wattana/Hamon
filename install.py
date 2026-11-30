@@ -3,9 +3,11 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ import tempfile
 DEFAULT_REPOSITORY = 'https://github.com/Supawit-Wattana/hamon.git'
 PACKAGE = Path('skills/overdrive')
 IGNORE = shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store')
+RECEIPT = '.hamon-install.json'
 
 
 def parse_args():
@@ -29,6 +32,8 @@ def parse_args():
                         help=f'fetch from this Git repository (default: {DEFAULT_REPOSITORY})')
     parser.add_argument('--ref', metavar='BRANCH_OR_TAG',
                         help='use a Git branch or tag (default when fetching: main)')
+    parser.add_argument('--upgrade', action='store_true',
+                        help='replace an unchanged Hamon installation and keep a rollback backup')
     args = parser.parse_args()
     if args.local and (args.repo is not None or args.ref is not None):
         parser.error('--local cannot be used with --repo or --ref')
@@ -46,14 +51,17 @@ def skills_directory(args):
     return Path.home() / '.agents' / 'skills'
 
 
-def fingerprint(package):
+def fingerprint(package, *, installed=False):
     if package.is_symlink() or not package.is_dir():
         raise RuntimeError(f'Expected a skill directory: {package}')
+    if not installed and path_exists(package / RECEIPT):
+        raise RuntimeError(f'The source package contains the reserved installer receipt: {package / RECEIPT}')
 
-    files = {}
+    entries = {}
     for root, directories, names in os.walk(package, onerror=raise_walk_error):
         directory = Path(root)
-        ignored = IGNORE(root, directories + names)
+        ignored = () if installed else IGNORE(root, directories + names)
+        entries[directory.relative_to(package).as_posix()] = ['directory', stat.S_IMODE(directory.stat().st_mode)]
         directories[:] = [name for name in directories if name not in ignored]
         for name in directories:
             if (directory / name).is_symlink():
@@ -62,19 +70,89 @@ def fingerprint(package):
             if name in ignored:
                 continue
             path = directory / name
-            if path.is_symlink() or not path.is_file():
+            if installed and path == package / RECEIPT:
+                continue
+            mode = path.lstat().st_mode
+            if not stat.S_ISREG(mode):
                 raise RuntimeError(f'Expected a regular skill file: {path}')
-            files[path.relative_to(package)] = hashlib.sha256(path.read_bytes()).digest()
-    if Path('SKILL.md') not in files:
+            entries[path.relative_to(package).as_posix()] = [
+                'file', stat.S_IMODE(mode), hashlib.sha256(path.read_bytes()).hexdigest(),
+            ]
+    if entries.get('SKILL.md', [None])[0] != 'file':
         raise RuntimeError(f'Missing SKILL.md in {package}')
-    return files
+    serialized = json.dumps(entries, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
 
 
 def raise_walk_error(error):
     raise error
 
 
-def install_package(source, directory):
+def path_exists(path):
+    return path.exists() or path.is_symlink()
+
+
+def read_receipt(package):
+    path = package / RECEIPT
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    invalid = RuntimeError(f'Invalid Hamon install receipt at {path}. '
+                           'Move the installation aside before installing the new version.')
+    if not stat.S_ISREG(mode):
+        raise invalid
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError, RecursionError):
+        raise invalid from None
+    if not isinstance(data, dict) or data.get('format') != 'hamon-overdrive-v1':
+        raise invalid
+    identity = data.get('sha256')
+    if (not isinstance(identity, str) or len(identity) != 64
+            or any(char not in '0123456789abcdef' for char in identity)):
+        raise invalid
+    return identity
+
+
+def write_receipt(path, identity):
+    with path.open('x', encoding='utf-8') as file:
+        json.dump({'format': 'hamon-overdrive-v1', 'sha256': identity}, file)
+        file.write('\n')
+
+
+def matches_installation(target, identity):
+    try:
+        return fingerprint(target, installed=True) == identity
+    except (OSError, RuntimeError):
+        return False
+
+
+def replace_installation(staged, target, previous):
+    backup_dir = Path(tempfile.mkdtemp(prefix='.hamon-overdrive-backup-', dir=target.parent))
+    backup = backup_dir / target.name
+    try:
+        target.rename(backup)
+        if not matches_installation(backup, previous) or read_receipt(backup) != previous:
+            raise RuntimeError(f'The installation changed during upgrade: {target}')
+        if path_exists(target):
+            raise RuntimeError(f'The destination appeared during upgrade: {target}')
+        staged.rename(target)
+    except BaseException:
+        if path_exists(backup):
+            try:
+                if path_exists(target):
+                    raise OSError(f'The restore destination is occupied: {target}')
+                backup.rename(target)
+            except OSError as error:
+                raise RuntimeError(f'Automatic rollback failed. The previous installation is at {backup}. '
+                                   f'{error}') from error
+        backup_dir.rmdir()
+        raise
+    return backup
+
+
+def install_package(source, directory, *, upgrade=False):
     if source.parent.is_symlink():
         raise RuntimeError(f'Expected a direct skills directory: {source.parent}')
     expected = fingerprint(source)
@@ -87,30 +165,57 @@ def install_package(source, directory):
         raise RuntimeError(f'An Overdrive installation is already in progress at {directory}') from None
 
     try:
-        if target.exists() or target.is_symlink():
-            try:
-                identical = fingerprint(target) == expected
-            except RuntimeError:
-                identical = False
-            if not identical:
-                raise RuntimeError(f'A different installation exists at {target}. Choose another destination or move it aside.')
-            print(f'Already installed: {target}')
-            return
+        previous = None
+        if path_exists(target):
+            if not upgrade or target.is_symlink() or not target.is_dir():
+                if matches_installation(target, expected):
+                    print(f'Already installed: {target}')
+                    return
+                raise RuntimeError(f'A different installation exists at {target}. Choose another destination or move it aside. '
+                                   'Use --upgrade to replace an unchanged Hamon installation.')
+            if target.samefile(source):
+                raise RuntimeError(f'Cannot adopt the source checkout as an installation: {target}. Choose another destination.')
+            previous = read_receipt(target)
+            if previous is None:
+                if not matches_installation(target, expected):
+                    raise RuntimeError(f'Cannot verify the existing installation at {target}. '
+                                       'Rerun --upgrade with its exact original source to adopt it, '
+                                       'or move it aside before installing the new version.')
+                # Publish a complete receipt without replacing any file that appeared meanwhile.
+                receipt = lock / RECEIPT
+                try:
+                    write_receipt(receipt, expected)
+                    os.link(receipt, target / RECEIPT)
+                finally:
+                    receipt.unlink(missing_ok=True)
+                print(f'Adopted unchanged Overdrive installation: {target}')
+                return
+            if not matches_installation(target, previous):
+                raise RuntimeError(f'Cannot upgrade {target}: local changes prevent verifying the installed package. '
+                                   'Move it aside before installing the new version.')
+            if previous == expected:
+                print(f'Already installed: {target}')
+                return
 
         with tempfile.TemporaryDirectory(prefix='stage-', dir=lock) as temporary:
             staged = Path(temporary) / PACKAGE.name
             shutil.copytree(source, staged, symlinks=True, ignore=IGNORE)
-            if fingerprint(staged) != expected:
+            if fingerprint(staged, installed=True) != expected:
                 raise RuntimeError('The source package changed during installation. Run the installer again.')
-            if target.exists() or target.is_symlink():
-                raise RuntimeError(f'The destination appeared during installation: {target}')
-            staged.rename(target)
-        print(f'Installed Overdrive: {target}')
+            write_receipt(staged / RECEIPT, expected)
+            if previous is not None:
+                backup = replace_installation(staged, target, previous)
+                print(f'Upgraded Overdrive: {target}\nRollback backup: {backup}')
+            else:
+                if path_exists(target):
+                    raise RuntimeError(f'The destination appeared during installation: {target}')
+                staged.rename(target)
+                print(f'Installed Overdrive: {target}')
     finally:
         lock.rmdir()
 
 
-def fetch_and_install(repository, ref, directory):
+def fetch_and_install(repository, ref, directory, *, upgrade=False):
     git = shutil.which('git')
     if git is None:
         raise RuntimeError('Git is required when installing from a repository')
@@ -123,7 +228,7 @@ def fetch_and_install(repository, ref, directory):
         )
         if result.returncode:
             raise RuntimeError(f'Could not fetch Hamon at {ref!r}. Check that the ref exists and Git has access.')
-        install_package(checkout / PACKAGE, directory)
+        install_package(checkout / PACKAGE, directory, upgrade=upgrade)
 
 
 def main():
@@ -131,9 +236,10 @@ def main():
     try:
         directory = skills_directory(args)
         if args.local:
-            install_package(Path(__file__).resolve().parent / PACKAGE, directory)
+            install_package(Path(__file__).resolve().parent / PACKAGE, directory, upgrade=args.upgrade)
         else:
-            fetch_and_install(args.repo or DEFAULT_REPOSITORY, args.ref or 'main', directory)
+            fetch_and_install(args.repo or DEFAULT_REPOSITORY, args.ref or 'main', directory,
+                              upgrade=args.upgrade)
     except (OSError, RuntimeError) as error:
         print(f'Hamon: {error}', file=sys.stderr)
         return 1

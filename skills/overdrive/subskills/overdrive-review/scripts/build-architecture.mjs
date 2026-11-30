@@ -5,8 +5,9 @@ import { join, resolve } from 'node:path';
 import { gitBase, repoJson, repoPath, worktree } from '../../../scripts/evidence.mjs';
 import { checkedCandidate } from '../../../scripts/workflow.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
+import { saveWorkspaceSnapshot } from '../../../scripts/workspace-review.mjs';
 
-const template = new URL('../assets/viewer.html', import.meta.url);
+const template = new URL('../assets/architecture.html', import.meta.url);
 
 function requireText(record, fields, context = '') {
   for (const field of fields) {
@@ -165,7 +166,7 @@ async function candidateFor(root, model) {
 }
 
 async function main(args) {
-  if (args.length !== 2) throw new Error('Usage: node build.mjs <architecture.json> <index.html> | --check <index.html>');
+  if (args.length !== 2) throw new Error('Usage: node build-architecture.mjs <architecture.json> <index.html> | --check <index.html>');
   const [input, output] = args;
   const root = worktree();
   if (input === '--check') {
@@ -186,7 +187,10 @@ async function main(args) {
   const validated = validate(JSON.parse(await readFile(input, 'utf8')));
   const candidate = await candidateFor(root, validated);
   const {files, sourceLines, ...model} = validated;
-  const result = await renderReview(template, '<!-- ARCHITECTURE_DATA -->', {...model, candidate}, resolve(output));
+  const path = resolve(output);
+  const data = {...model, candidate};
+  const result = await saveWorkspaceSnapshot(root, 'architecture', data, path) ??
+    await renderReview(template, '<!-- ARCHITECTURE_DATA -->', data, path);
   console.log(result + ' ' + model.task + ' candidate ' + candidate.digest + ' at ' + resolve(output));
 }
 

@@ -8,6 +8,7 @@
 
 # Overdrive scratch data and active worktree state
 /.overdrive/scratch/
+/.overdrive/review/
 /.overdrive/guardrail.json
 
 # Generated code maps and indexes

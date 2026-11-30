@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const build = fileURLToPath(new URL('../scripts/build.mjs', import.meta.url));
+const build = fileURLToPath(new URL('../scripts/build-roadmap.mjs', import.meta.url));
 
 function fixture() {
   const rule = {

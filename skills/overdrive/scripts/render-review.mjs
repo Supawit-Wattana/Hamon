@@ -1,4 +1,4 @@
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 export async function renderReview(template, dataMarker, data, output) {
@@ -11,7 +11,7 @@ export async function renderReview(template, dataMarker, data, output) {
   const parts = new Map([
     ['<!-- REVIEW_STYLE -->', style],
     ['<!-- REVIEW_GRAPH -->', graph],
-    [dataMarker, JSON.stringify(data).replaceAll('<', '\\u003c')],
+    [dataMarker, reviewJson(data)],
   ]);
   const seen = new Set();
   const rendered = html.replace(/<!-- [A-Z_]+ -->/g, marker => {
@@ -21,19 +21,29 @@ export async function renderReview(template, dataMarker, data, output) {
     return parts.get(marker);
   });
   if (seen.size !== parts.size) throw new Error('Incomplete review template');
+  return writeReview(output, rendered);
+}
 
+export const reviewJson = data => JSON.stringify(data).replaceAll('<', '\\u003c');
+
+export async function writeReview(output, rendered, {replace = false, equivalent} = {}) {
   const parent = dirname(output);
   await mkdir(parent, {recursive: true});
   const temporary = await mkdtemp(join(parent, '.review-'));
   try {
     const file = join(temporary, 'index.html');
     await writeFile(file, rendered, 'utf8');
+    if (replace) {
+      await rename(file, output);
+      return 'Rendered';
+    }
     try {
       await link(file, output);
       return 'Rendered';
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      if (await readFile(output, 'utf8') === rendered) return 'Reused';
+      const existing = await readFile(output, 'utf8');
+      if (existing === rendered || equivalent?.(existing)) return 'Reused';
       throw new Error('A different snapshot already exists at ' + output + '. Choose a new review path.');
     }
   } finally {

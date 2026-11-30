@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en" data-theme="system-default">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hamon Overdrive Review</title>
+  <script>
+    (() => {
+      const key = 'hamon-overdrive-review-theme';
+      const page = document.documentElement;
+      try {
+        const saved = localStorage.getItem(key);
+        if (saved === 'light' || saved === 'dark') page.dataset.theme = saved;
+      } catch { /* Local file storage can be disabled. */ }
+
+      document.addEventListener('DOMContentLoaded', () => {
+        const select = document.getElementById('ov-review-theme');
+        select.value = page.dataset.theme;
+        select.addEventListener('change', () => {
+          page.dataset.theme = select.value;
+          try {
+            if (select.value === 'system-default') localStorage.removeItem(key);
+            else localStorage.setItem(key, select.value);
+          } catch { /* Theme changes still apply to this page. */ }
+        });
+      }, {once: true});
+    })();
+  </script>
+  <style>
+<!-- WORKSPACE_STYLE -->
+  </style>
+</head>
+<body>
+<div id="overdrive-review" class="ovh">
+  <header class="ov-top">
+    <div class="ov-brand-bar">
+      <div class="ov-brand">
+        <span class="ov-mark" aria-hidden="true"></span>
+        <span class="ov-wordmark">Hamon Overdrive</span>
+      </div>
+      <div class="ov-theme">
+        <label for="ov-review-theme">Theme</label>
+        <select id="ov-review-theme">
+          <option value="system-default" selected>System default</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </div>
+    <nav class="ov-modes" aria-label="Review navigation">
+      <button type="button" class="cursor-interaction" data-mode="overview" aria-pressed="true">Overview</button>
+      <button type="button" class="cursor-interaction" data-mode="roadmap" aria-pressed="false">Roadmap</button>
+      <button type="button" class="cursor-interaction" data-mode="design" aria-pressed="false">Design</button>
+      <button type="button" class="cursor-interaction" data-mode="architecture" aria-pressed="false">Architecture</button>
+      <button type="button" class="cursor-interaction" data-mode="infrastructure" aria-pressed="false">Infrastructure as Code</button>
+    </nav>
+  </header>
+  <main class="ov-inner" data-part="viewport">
+    <div class="ov-heading">
+      <div>
+        <h1 data-part="title">Review overview</h1>
+        <p class="ov-context" data-part="context"></p>
+      </div>
+      <nav class="ov-tab-group" data-part="design-tracks" aria-label="Design discipline" hidden>
+        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="frontend" aria-pressed="true">
+          <i class="ov-icon" data-lucide="panels-top-left" aria-hidden="true"></i><span>Frontend</span>
+        </button>
+        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="backend" aria-pressed="false">
+          <i class="ov-icon" data-lucide="server" aria-hidden="true"></i><span>Backend</span>
+        </button>
+      </nav>
+    </div>
+        <section class="ov-sources" data-part="sources" aria-label="Infrastructure evidence sources" hidden>
+          <div class="ov-source-chain" data-part="source-chain" aria-label="Source priority"></div>
+          <details class="ov-time" data-part="source-loader">
+            <summary class="cursor-interaction">Load local sources</summary>
+            <form class="ov-source-form" data-part="source-form">
+              <p>Choose files for one snapshot of the same stack and environment. Any source can be omitted.</p>
+              <div class="ov-source-fields">
+                <label>Stack and environment <input type="text" name="scope" maxlength="100" placeholder="reports-storage / staging" required></label>
+                <label>State JSON <input type="file" name="state" accept=".json,.tfstate,application/json"></label>
+                <label>Plan JSON <input type="file" name="plan" accept=".json,application/json"></label>
+                <label>IaC AST JSON <input type="file" name="ast" accept=".json,application/json"></label>
+              </div>
+              <p>Use a Terraform state file or state JSON export, a plan exported with <code>terraform show -json</code>, and a parsed code index. Each AST record in <code>resources</code> takes <code>address</code>, optional <code>file</code> and <code>line</code>, and optional <code>dependencies</code>.</p>
+              <div>
+                <button type="button" class="ov-button ov-icon-label cursor-interaction" data-part="load-snapshot">
+                  <i class="ov-icon" data-lucide="upload" aria-hidden="true"></i><span>Load snapshot</span>
+                </button>
+              </div>
+              <p class="ov-source-error" data-part="source-error" role="alert"></p>
+            </form>
+          </details>
+        </section>
+    <p class="ov-home-empty" data-part="empty" hidden></p>
+    <div class="ov-home" data-part="home"></div>
+    <div class="ov-grid" data-part="review" hidden>
+      <section class="ov-panel" data-part="history-panel" aria-labelledby="ov-review-history-heading">
+        <header class="ov-section"><h2 id="ov-review-history-heading" data-part="history-heading">Roadmap revisions</h2></header>
+        <div class="ov-history" data-part="history"></div>
+      </section>
+      <section class="ov-panel" data-part="workspace" aria-labelledby="ov-review-snapshot-heading">
+        <header class="ov-section ov-center-head">
+          <div>
+            <h2 class="ov-workspace-title" id="ov-review-snapshot-heading">
+              <span data-part="workspace-heading">Task map</span><span data-part="snapshot-heading"></span>
+            </h2>
+            <p class="ov-time" data-part="snapshot-note"></p>
+          </div>
+          <nav class="ov-side-actions ov-tab-group" aria-label="Snapshot view">
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="snapshot" aria-pressed="true">
+              <i class="ov-icon" data-lucide="app-window" aria-hidden="true"></i><span>Snapshot</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="flows" aria-pressed="false">
+              <i class="ov-icon" data-lucide="route" aria-hidden="true"></i><span>Flows</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="compare" aria-pressed="false">
+              <i class="ov-icon" data-lucide="git-compare" aria-hidden="true"></i><span>Compare</span>
+            </button>
+          </nav>
+        </header>
+        <section class="ov-plan-summary" data-part="plan-summary" aria-labelledby="ov-review-plan-heading" hidden>
+          <h3 id="ov-review-plan-heading" data-part="plan-heading">Plan summary</h3>
+          <div class="ov-plan-body" data-part="plan-body"></div>
+        </section>
+        <div class="ov-compare-controls" data-part="compare-controls" hidden>
+          <label for="ov-review-compare-base">Compare with</label>
+          <select id="ov-review-compare-base" data-part="compare-base"></select>
+        </div>
+        <section class="ov-flow-panel" data-part="flow-controls" aria-label="Flow playback" hidden>
+          <div class="ov-flow-bar">
+            <label data-part="flow-choice">Walkthrough
+              <select data-part="flow-select"></select>
+            </label>
+            <span class="ov-time" data-part="flow-label"></span>
+            <label data-part="flow-jump">Jump to step
+              <select data-part="flow-step-select"></select>
+            </label>
+            <div class="ov-side-actions">
+              <button type="button" class="ov-button ov-icon-label cursor-interaction" data-move="-1">
+                <i class="ov-icon" data-lucide="chevron-left" aria-hidden="true"></i><span>Previous</span>
+              </button>
+              <button type="button" class="ov-button ov-icon-label cursor-interaction" data-move="1">
+                <span>Next</span><i class="ov-icon" data-lucide="chevron-right" aria-hidden="true"></i>
+              </button>
+            </div>
+          </div>
+          <div class="ov-flow-story" aria-live="polite" aria-atomic="true">
+            <p class="ov-flow-progress" data-part="flow-progress"></p>
+            <h3 data-part="flow-title"></h3>
+            <p class="ov-flow-note" data-part="flow-note"></p>
+            <p class="ov-time" data-part="flow-next"></p>
+          </div>
+        </section>
+        <div data-part="snapshot-body"></div>
+        <p class="ov-caption" data-part="caption" aria-live="polite"></p>
+      </section>
+      <aside class="ov-panel ov-inspector" data-part="inspector-panel" aria-labelledby="ov-review-inspector-heading">
+        <header class="ov-section ov-inspector-head">
+          <h2 id="ov-review-inspector-heading" data-part="inspector-heading">Review details</h2>
+          <nav class="ov-side-actions ov-tab-group" aria-label="Inspector views">
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="overview" aria-pressed="true">
+              <i class="ov-icon" data-lucide="clipboard-check" aria-hidden="true"></i><span>Review</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="details" aria-pressed="false">
+              <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span data-part="detail-button-label">Task</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="decisions" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="circle-help" aria-hidden="true"></i><span>Decisions</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="gates" aria-pressed="false">
+              <i class="ov-icon" data-lucide="shield-check" aria-hidden="true"></i><span>Gates</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="tests" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="flask-conical" aria-hidden="true"></i><span>Test cases</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="evidence" aria-pressed="false">
+              <i class="ov-icon" data-lucide="file-search" aria-hidden="true"></i><span>Evidence</span>
+            </button>
+          </nav>
+        </header>
+        <div class="ov-side-body" data-part="inspector" aria-live="polite"></div>
+      </aside>
+    </div>
+  </main>
+</div>
+<script type="application/json" id="review-data"><!-- WORKSPACE_DATA --></script>
+<script>
+<!-- WORKSPACE_SCRIPT -->
+</script>
+</body>
+</html>

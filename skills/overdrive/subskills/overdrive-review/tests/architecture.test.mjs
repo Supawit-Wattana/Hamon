@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const build = fileURLToPath(new URL('../scripts/build.mjs', import.meta.url));
+const build = fileURLToPath(new URL('../scripts/build-architecture.mjs', import.meta.url));
+const roadmapBuild = fileURLToPath(new URL('../scripts/build-roadmap.mjs', import.meta.url));
+const refreshReview = fileURLToPath(new URL('../../../scripts/workspace-review.mjs', import.meta.url));
 
 async function fixture(t) {
   const cwd = await mkdtemp(join(tmpdir(), 'overdrive-architecture-'));
@@ -110,4 +113,58 @@ test('detects changed contextual evidence and preserves the earlier snapshot', a
   await assert.rejects(temp.check(), /stale/i);
   await assert.rejects(temp.render(), /already exists/i);
   assert.equal(await temp.html(), before);
+});
+
+test('roadmap and architecture builds update one review page and keep immutable evidence', async t => {
+  const {cwd, model, write} = await fixture(t);
+  const rule = {title: 'Check scope', applies: 'All tasks', pass: 'Meets criteria',
+    evidence: 'Task record', decider: 'Human', onFail: 'Revise'};
+  const task = {id: model.task, title: 'Build worker', summary: 'Run work', owner: 'Delivery',
+    priority: 'High', status: 'ready', dependencies: [], acceptance: ['Worker runs']};
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const source = {path: 'roadmap.md', sha256: digest('Schedule work')};
+  await write(source.path, 'Schedule work');
+  const roadmap = {title: 'Delivery roadmap', summary: 'Schedule work', version: 'R1',
+    state: 'proposed', source: source.path, sourceProof: source, scope: {in: ['Worker'], out: []},
+    git: {state: 'proposed', endpoint: 'Local commit'},
+    tasks: [task], gates: {approve: [rule], quality: [rule]}, decisions: []};
+  const output = '.overdrive/review/index.html';
+  const road = '.overdrive/evidence/roadmap-review/delivery/R1/index.html';
+  const map = '.overdrive/evidence/architecture-review/ARCH-MAP/first/index.html';
+  const read = path => readFile(join(cwd, path), 'utf8');
+  const cli = (script, ...args) => run(process.execPath, [script, ...args], {cwd});
+  const buildRoadmap = async (version, snapshot) => {
+    await write('roadmap.json', JSON.stringify({...roadmap, version}));
+    await cli(roadmapBuild, 'roadmap.json', snapshot);
+  };
+
+  await buildRoadmap('R1', road);
+  const frozenRoadmap = await read(road);
+  assert.match(await read(output), /Delivery roadmap/);
+  const artifact = {path: road, sha256: digest(frozenRoadmap)};
+  await mkdir(join(cwd, '.overdrive/evidence/workflow'));
+  await write('.overdrive/evidence/workflow/ARCH-MAP.json', JSON.stringify({task: model.task, roadmap: {
+    id: 'R1', source, artifact, approval: {by: 'Reviewer', reference: 'review decision',
+      sha256: source.sha256, artifactSha256: artifact.sha256},
+  }}));
+  await cli(refreshReview);
+  await write('architecture.json', JSON.stringify(model));
+  await cli(build, 'architecture.json', map);
+  const frozenArchitecture = await read(map);
+  await buildRoadmap('R2', road.replace('/R1/', '/R2/'));
+  const html = await read(output);
+  const data = JSON.parse(html.match(/id="review-data">([^]*?)<\/script>/)[1]);
+  assert.deepEqual(data.roadmap.map(item => item.label), ['Delivery roadmap', 'Delivery roadmap']);
+  assert.equal(data.roadmap.find(item => item.version === 'R1').status, 'Accepted');
+  assert.equal(data.roadmap.find(item => item.version === 'R2').status, 'Draft');
+  assert.equal(data.architecture[0].label, model.title);
+  assert.match(html, /Infrastructure as Code/);
+  for (const snapshot of [frozenRoadmap, frozenArchitecture]) {
+    assert.doesNotMatch(snapshot, /<script(?! type="application\/json")|<button\b/);
+  }
+  assert.equal(await read(road), frozenRoadmap);
+  assert.equal(await read(map), frozenArchitecture);
+  await cli(build, '--check', map);
+  await assert.rejects(cli(roadmapBuild, 'roadmap.json', output), /Choose an evidence path/);
+  assert.equal(await read(output), html);
 });

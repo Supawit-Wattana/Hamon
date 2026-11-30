@@ -1,0 +1,394 @@
+    :root { color-scheme: light dark; }
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    body { margin: 0; }
+    #overdrive-review {
+      --hamon-ink: #241b2e;
+      --hamon-gold: #f4c461;
+      --hamon-bolt: polygon(58% 0, 7% 57%, 43% 57%, 34% 100%, 94% 38%, 58% 38%);
+      --ov-page: light-dark(#f9f8fa, #18151c);
+      --ov-panel: light-dark(#ffffff, #231f27);
+      --ov-ink: light-dark(#27222d, #f3eef6);
+      --ov-primary: light-dark(#503963, #decceb);
+      --ov-primary-ink: light-dark(#ffffff, #2d2235);
+      --ov-accent: light-dark(#efedf2, #342e3b);
+      --ov-accent-ink: light-dark(#3a3045, #eee7f5);
+      --ov-muted: light-dark(#625a6b, #bfb5c8);
+      --ov-line: light-dark(#e5e0e9, #413949);
+      --ov-input: light-dark(#d5cddb, #584e60);
+      --ov-focus: light-dark(#795895, #b498cb);
+      --ov-danger: light-dark(oklch(.577 .245 27.325), oklch(.704 .191 22.216));
+      --ov-danger-ink: light-dark(color-mix(in oklch, var(--ov-danger) 83%, black), var(--ov-danger));
+      --ov-danger-tint: color-mix(in oklch, var(--ov-danger) 12%, transparent);
+      --ov-subtle: light-dark(#f6f4f7, #2a252f);
+      --ov-radius: .625rem;
+      --ov-radius-md: calc(var(--ov-radius) * .8);
+      --ov-radius-sm: calc(var(--ov-radius) * .6);
+      --ov-radius-xl: calc(var(--ov-radius) * 1.4);
+      --ov-shadow: 0 1px 2px oklch(0 0 0 / 5%);
+      color: var(--ov-ink);
+      background: var(--ov-page);
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      inline-size: 100%;
+      block-size: 100vh;
+      block-size: 100dvh;
+      overflow: hidden;
+      font: 14px/1.5 Geist, ui-sans-serif, system-ui, sans-serif;
+    }
+    #overdrive-review * { box-sizing: border-box; }
+    #overdrive-review [hidden] { display: none !important; }
+    #overdrive-review :is(h1, h2, h3, p, ul, dl, dd) { margin: 0; }
+    #overdrive-review :is(button, select, input) { font: inherit; color: inherit; }
+    #overdrive-review code { font-family: "Geist Mono", ui-monospace, monospace; }
+    #overdrive-review :is(button, select, input, summary, a):focus-visible {
+      outline: 2px solid color-mix(in oklch, var(--ov-focus) 72%, var(--ov-ink)); outline-offset: 2px;
+    }
+    #overdrive-review a { color: var(--ov-ink); text-underline-offset: 3px; }
+    #overdrive-review .ov-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px 20px;
+      flex-wrap: wrap; padding: 11px clamp(13px, 2.6vw, 26px);
+      background: var(--ov-panel); border-block-end: 1px solid var(--ov-line);
+      flex: none;
+    }
+    #overdrive-review .ov-brand { display: inline-flex; gap: 9px; align-items: center; min-width: 0; }
+    #overdrive-review .ov-brand-bar { display: flex; align-items: center; gap: clamp(8px, 2vw, 24px); min-width: 0; }
+    #overdrive-review .ov-theme { display: flex; align-items: center; gap: 6px; }
+    #overdrive-review .ov-theme label { color: var(--ov-muted); font-size: 12px; }
+    #overdrive-review .ov-mark {
+      position: relative; flex: none; inline-size: 30px; block-size: 30px;
+      border: 1px solid light-dark(var(--hamon-ink), #584960);
+      border-radius: 8px; background: var(--hamon-ink);
+    }
+    #overdrive-review .ov-mark::after {
+      content: ""; position: absolute; inset: 5px; background: var(--hamon-gold); clip-path: var(--hamon-bolt);
+    }
+    #overdrive-review .ov-wordmark {
+      font-size: 16px; font-weight: 700; line-height: 1.2; letter-spacing: -.025em;
+    }
+    #overdrive-review :is(.ov-modes, .ov-tab-group) {
+      display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; max-width: 100%;
+      padding: 3px; border-radius: var(--ov-radius); background: var(--ov-accent);
+    }
+    #overdrive-review :is(.ov-modes, .ov-tab-group) button {
+      border: 1px solid transparent; background: transparent; border-radius: var(--ov-radius-md); padding: 5px 9px;
+      color: var(--ov-muted); font-size: 13px; font-weight: 500;
+    }
+    #overdrive-review :is(.ov-modes, .ov-tab-group) button:hover { color: var(--ov-ink); }
+    #overdrive-review :is(.ov-modes, .ov-tab-group) button[aria-pressed="true"] {
+      background: var(--ov-panel); color: var(--ov-ink); box-shadow: var(--ov-shadow);
+      border-color: light-dark(transparent, var(--ov-input));
+    }
+    #overdrive-review .ov-inner {
+      flex: 1 1 auto;
+      min-block-size: 0;
+      padding: clamp(12px, 2.6vw, 26px);
+      overflow-y: auto;
+    }
+    #overdrive-review .ov-heading {
+      display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap;
+      gap: 8px 12px; margin-bottom: 17px;
+    }
+    #overdrive-review .ov-heading h1 { font-size: clamp(24px, 4vw, 37px); line-height: 1.1; letter-spacing: -.035em; font-weight: 700; }
+    #overdrive-review .ov-context { color: var(--ov-muted); font-size: 13px; margin-top: 5px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-grid {
+      display: grid; align-items: stretch; gap: 12px;
+      grid-template: "history history" "workspace inspector" / minmax(0, 1.5fr) minmax(245px, 1fr);
+    }
+    #overdrive-review [data-part="history-panel"] { grid-area: history; }
+    #overdrive-review [data-part="workspace"] {
+      grid-area: workspace; display: flex; flex-direction: column;
+    }
+    #overdrive-review [data-part="workspace"] > :not([data-part="snapshot-body"]) { flex: none; }
+    #overdrive-review [data-part="snapshot-body"] { display: grid; flex: 1 0 auto; }
+    #overdrive-review [data-part="inspector-panel"] { grid-area: inspector; }
+    #overdrive-review .ov-panel {
+      background: var(--ov-panel); border: 1px solid var(--ov-line); border-radius: var(--ov-radius-xl);
+      box-shadow: var(--ov-shadow); min-width: 0;
+    }
+    #overdrive-review .ov-section { padding: 11px 14px; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review h2 { font-size: 14px; font-weight: 600; }
+    #overdrive-review h3 { font-size: 13px; font-weight: 600; }
+    #overdrive-review .ov-history {
+      display: flex; flex-wrap: wrap;
+      gap: 6px; padding: 8px;
+    }
+    #overdrive-review .ov-revision { flex: 1 1 167px; min-width: 0; padding: 8px; text-align: left; border: 1px solid transparent; border-radius: var(--ov-radius-md); background: var(--ov-subtle); display: grid; gap: 4px; }
+    #overdrive-review .ov-revision:hover { background: var(--ov-accent); }
+    #overdrive-review .ov-revision[aria-pressed="true"] {
+      background: var(--ov-accent); color: var(--ov-accent-ink); border-color: var(--ov-focus);
+    }
+    #overdrive-review .ov-revision strong, #overdrive-review code { font-size: 12px; }
+    #overdrive-review .ov-revision-label { font-weight: 590; font-size: 13px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-time { color: var(--ov-muted); font-size: 11px; }
+    #overdrive-review .ov-pair { display: flex; justify-content: space-between; align-items: center; gap: 5px; flex-wrap: wrap; }
+    #overdrive-review .ov-badge {
+      display: inline-block; width: fit-content; max-width: 100%; overflow-wrap: anywhere; border-radius: 9999px;
+      border: 1px solid transparent; padding: 1px 7px; color: var(--ov-accent-ink); background: var(--ov-accent);
+      font-size: 11px; font-weight: 500;
+    }
+    #overdrive-review .ov-badge[data-kind="positive"] { background: var(--ov-primary); color: var(--ov-primary-ink); }
+    #overdrive-review .ov-badge[data-kind="attention"] { background: transparent; border-color: var(--ov-input); color: var(--ov-ink); }
+    #overdrive-review .ov-badge[data-kind="destructive"] { background: var(--ov-danger-tint); color: var(--ov-danger-ink); }
+    #overdrive-review .ov-center-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+    #overdrive-review .ov-workspace-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
+    #overdrive-review .ov-workspace-title [data-part="snapshot-heading"] { color: var(--ov-muted); }
+    #overdrive-review .ov-inspector-head { display: grid; gap: 7px; }
+    #overdrive-review .ov-inspector-head .ov-tab-group button { padding-inline: 6px; font-size: 12px; }
+    #overdrive-review .ov-button, #overdrive-review select {
+      padding: 5px 9px; border-radius: var(--ov-radius-md); border: 1px solid var(--ov-input);
+      background: var(--ov-panel); font-size: 13px; font-weight: 500;
+    }
+    #overdrive-review .ov-icon-label {
+      display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; text-align: start;
+    }
+    #overdrive-review .ov-button.ov-icon-label { justify-content: center; min-height: 32px; }
+    #overdrive-review .ov-button.ov-icon-label > span { overflow-wrap: anywhere; }
+    #overdrive-review .ov-icon {
+      display: block; width: 15px; height: 15px; flex: 0 0 auto; stroke-width: 1.8;
+    }
+    #overdrive-review i.ov-icon { display: none; }
+    #overdrive-review :is(.ov-node, .ov-revision) .ov-icon { color: var(--ov-muted); width: 13px; height: 13px; }
+    #overdrive-review .ov-node .ov-icon-label { align-items: start; }
+    #overdrive-review .ov-node .ov-icon { margin-top: 2px; }
+    #overdrive-review .ov-button:hover { background: var(--ov-accent); }
+    #overdrive-review .ov-button[aria-disabled="true"] { color: var(--ov-muted); background: var(--ov-subtle); }
+    #overdrive-review .ov-flow-panel { padding: 10px 12px; display: grid; gap: 9px; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review .ov-flow-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; }
+    #overdrive-review .ov-flow-bar label { color: var(--ov-muted); font-size: 12px; }
+    #overdrive-review .ov-flow-story { display: grid; gap: 3px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-flow-progress { color: var(--ov-ink); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    #overdrive-review .ov-flow-note { font-size: 13px; color: var(--ov-muted); }
+    #overdrive-review .ov-flow-bar label { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+    #overdrive-review .ov-flow-bar select { max-width: min(100%, 15rem); }
+    #overdrive-review .ov-flow-map { position: relative; isolation: isolate; }
+    #overdrive-review .ov-flow-map.ov-resource-grid { gap: 14px; }
+    #overdrive-review .ov-flow-map .ov-node { position: relative; z-index: 1; }
+    #overdrive-review .ov-flow-map .ov-node[aria-pressed="true"] { background: var(--ov-accent); }
+    #overdrive-review .ov-flow-map .ov-node[data-flow-role="next"] { border-color: var(--ov-focus); border-style: dashed; }
+    #overdrive-review .ov-flow-map .ov-arrow.ov-current-edge { visibility: hidden; }
+    #overdrive-review .ov-flow-connection {
+      position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none;
+    }
+    #overdrive-review .ov-flow-line { stroke: var(--ov-focus); stroke-width: 1.5; }
+    #overdrive-review .ov-flow-signal {
+      stroke: light-dark(#9c5700, var(--hamon-gold)); stroke-width: 3; stroke-linecap: round;
+      stroke-dasharray: .18 1.18; stroke-dashoffset: .18;
+      animation: ov-map-flow-signal 850ms ease-out both;
+    }
+    @keyframes ov-map-flow-signal { to { stroke-dashoffset: -1; } }
+    @media (prefers-reduced-motion: reduce) {
+      #overdrive-review .ov-flow-signal { display: none; }
+    }
+    #overdrive-review .ov-compare-controls { padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review .ov-compare-controls label { font-size: 12px; color: var(--ov-muted); }
+    #overdrive-review select { max-width: 100%; }
+    #overdrive-review .ov-canvas {
+      padding: 15px 11px; min-height: 161px; display: grid; align-content: center;
+      background: radial-gradient(var(--ov-line) 1px, transparent 1px) 0 0 / 16px 16px var(--ov-subtle);
+    }
+    #overdrive-review .ov-graph { display: flex; align-items: center; justify-content: center; gap: 5px; }
+    #overdrive-review .ov-node { flex: 1 1 0; min-width: 0; min-height: 75px; padding: 8px; display: grid; align-content: start; gap: 5px; border: 1px solid var(--ov-line); border-radius: var(--ov-radius); background: var(--ov-panel); text-align: left; box-shadow: var(--ov-shadow); }
+    #overdrive-review .ov-node:hover { border-color: var(--ov-focus); }
+    #overdrive-review .ov-node[aria-pressed="true"] { border-color: var(--ov-primary); }
+    #overdrive-review .ov-node code { color: var(--ov-muted); overflow-wrap: anywhere; }
+    #overdrive-review .ov-node strong { line-height: 1.25; font-size: 13px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-arrow { color: var(--ov-muted); font-size: 17px; flex: 0 0 auto; }
+    #overdrive-review .ov-caption { border-top: 1px solid var(--ov-line); padding: 8px 12px; color: var(--ov-muted); font-size: 12px; }
+    #overdrive-review .ov-side-actions:not(.ov-tab-group) { display: flex; gap: 4px; flex-wrap: wrap; }
+    #overdrive-review .ov-side-body { padding: 11px 12px; display: grid; gap: 9px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-side-body p, #overdrive-review .ov-side-body dd, #overdrive-review .ov-side-body li { font-size: 12px; }
+    #overdrive-review .ov-side-body ul { padding-left: 16px; }
+    #overdrive-review .ov-side-body dt { color: var(--ov-muted); font-size: 11px; }
+    #overdrive-review .ov-side-body dl { display: grid; gap: 7px; }
+    #overdrive-review .ov-review-section { display: grid; gap: 5px; padding-top: 9px; border-top: 1px solid var(--ov-line); }
+    #overdrive-review .ov-review-callout {
+      display: grid; gap: 5px; padding: 8px 9px; border-radius: var(--ov-radius-md); background: var(--ov-subtle);
+      border: 1px solid var(--ov-line);
+    }
+    #overdrive-review .ov-gate { border-top: 1px solid var(--ov-line); padding-top: 7px; }
+    #overdrive-review .ov-gate summary { font-weight: 680; font-size: 13px; }
+    #overdrive-review .ov-gate-title {
+      display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; vertical-align: middle;
+    }
+    #overdrive-review .ov-gate dl { margin-top: 6px; }
+    #overdrive-review .ov-side-body .ov-tests { list-style: none; padding: 0; }
+    #overdrive-review .ov-test-row {
+      display: grid; gap: 4px; padding: 9px 0; border-top: 1px solid var(--ov-line);
+    }
+    #overdrive-review .ov-test-row-head {
+      display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px;
+    }
+    #overdrive-review .ov-test-row-head strong { min-width: 0; }
+    #overdrive-review .ov-test-detail { color: var(--ov-muted); }
+    #overdrive-review .ov-screen-preview {
+      margin: 0; padding: 10px; display: grid; gap: 7px; background: var(--ov-subtle);
+      border: 1px solid var(--ov-line); border-radius: var(--ov-radius-md);
+    }
+    #overdrive-review .ov-screen-preview figcaption { color: var(--ov-muted); font-size: 11px; }
+    #overdrive-review .ov-screen-preview .ov-pair { justify-content: flex-start; }
+    #overdrive-review .ov-screen-action {
+      padding: 3px 7px; border-radius: var(--ov-radius-sm);
+      background: var(--ov-primary); color: var(--ov-primary-ink); font-size: 11px; font-weight: 500;
+    }
+    #overdrive-review .ov-screen-preview [data-kind="error"] { color: var(--ov-danger-ink); }
+    #overdrive-review .ov-task-link { padding: 0; border: 0; background: transparent; color: var(--ov-ink); font-size: 12px; text-decoration: underline; text-underline-offset: 2px; text-align: left; overflow-wrap: anywhere; }
+    #overdrive-review .ov-diff { display: grid; align-content: start; gap: 0; }
+    #overdrive-review .ov-diff-row { padding: 9px 12px; display: grid; gap: 5px; border-bottom: 1px solid var(--ov-line); overflow-wrap: anywhere; }
+    #overdrive-review .ov-diff-row:last-child { border-bottom: 0; }
+    #overdrive-review .ov-diff-value { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; font-size: 12px; }
+    #overdrive-review .ov-diff-value span { display: block; color: var(--ov-muted); font-size: 11px; }
+    #overdrive-review .ov-diff-note { padding: 8px 12px; background: var(--ov-accent); color: var(--ov-accent-ink); font-size: 12px; }
+    #overdrive-review .ov-sources { padding: 9px 12px; display: grid; gap: 7px; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review .ov-source-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--ov-muted); }
+    #overdrive-review .ov-source-form { display: grid; gap: 8px; margin-top: 8px; font-size: 12px; }
+    #overdrive-review .ov-source-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 8px; }
+    #overdrive-review .ov-source-fields label { display: grid; align-content: start; gap: 3px; min-width: 0; }
+    #overdrive-review .ov-source-fields input { width: 100%; min-width: 0; font: inherit; color: inherit; }
+    #overdrive-review .ov-source-fields input[type="text"] {
+      padding: 5px 8px; border: 1px solid var(--ov-input); border-radius: var(--ov-radius-md); background: var(--ov-panel);
+    }
+    #overdrive-review .ov-source-fields input::file-selector-button {
+      font: inherit; color: var(--ov-ink); background: var(--ov-accent); border: 0;
+      border-radius: var(--ov-radius-sm); padding: 4px 6px; margin-inline-end: 4px;
+    }
+    #overdrive-review .ov-source-form code { overflow-wrap: anywhere; }
+    #overdrive-review .ov-source-error { color: var(--ov-danger-ink); }
+    #overdrive-review .ov-resource-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
+    #overdrive-review .ov-plan-summary {
+      display: grid; gap: 8px; padding: 11px 14px; border-bottom: 1px solid var(--ov-line);
+    }
+    #overdrive-review .ov-plan-body { display: grid; gap: 8px; overflow-wrap: anywhere; }
+    #overdrive-review .ov-plan-body dl {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+    }
+    #overdrive-review .ov-plan-body dl > div { min-width: 0; }
+    #overdrive-review .ov-plan-body dl > div + div { border-inline-start: 1px solid var(--ov-line); padding-inline-start: 12px; }
+    #overdrive-review .ov-plan-body dt { color: var(--ov-muted); font-size: 12px; }
+    #overdrive-review .ov-plan-body dd { font-size: 13px; font-weight: 600; margin-top: 3px; }
+    #overdrive-review .ov-plan-body dl > div:first-child dd { font-variant-numeric: tabular-nums; }
+    #overdrive-review .ov-plan-impact { color: var(--ov-muted); font-size: 13px; }
+    #overdrive-review .ov-home {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
+    }
+    #overdrive-review .ov-home-section { display: grid; gap: 7px; min-width: 0; }
+    #overdrive-review .ov-home-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center; gap: 8px 14px; padding: 14px;
+    }
+    #overdrive-review .ov-home-row + .ov-home-row { border-top: 1px solid var(--ov-line); }
+    #overdrive-review .ov-home-row > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+    #overdrive-review .ov-home-row > .ov-home-category {
+      grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px;
+    }
+    #overdrive-review .ov-home-type { color: var(--ov-muted); font-size: 12px; font-weight: 650; }
+    #overdrive-review .ov-home-row h3 { font-size: 16px; line-height: 1.3; }
+    #overdrive-review .ov-home-evidence { font-size: 13px; color: var(--ov-muted); }
+    #overdrive-review .ov-home-empty { padding: 11px 14px; color: var(--ov-muted); font-size: 13px; }
+    #overdrive-review .ov-home-empty + .ov-home-row { border-top: 1px solid var(--ov-line); }
+    #overdrive-review .ov-home-feature .ov-panel {
+      background: var(--ov-subtle);
+    }
+    #overdrive-review .ov-home-feature .ov-home-row {
+      grid-template-columns: minmax(0, 1fr) auto; gap: 8px 14px; padding: clamp(13px, 1.8vw, 20px);
+    }
+    #overdrive-review .ov-home-feature .ov-home-row h3 {
+      font-size: clamp(22px, 3vw, 28px); line-height: 1.13; letter-spacing: -.03em;
+    }
+    #overdrive-review .ov-review-queue {
+      display: flex; flex-wrap: wrap; gap: 1px; background: var(--ov-line); overflow: hidden;
+    }
+    #overdrive-review .ov-review-queue > .ov-home-row {
+      flex: 1 1 213px; min-width: 0; background: var(--ov-panel); border-top: 0;
+      display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+    }
+    #overdrive-review .ov-review-queue .ov-home-category { justify-content: flex-start; }
+    #overdrive-review .ov-review-queue .ov-button { margin-top: auto; }
+    #overdrive-review .ov-review-queue .ov-home-empty { flex: 1 1 100%; background: var(--ov-panel); }
+    #overdrive-review .ov-open-columns {
+      display: grid; grid-template-columns: minmax(0, .83fr) minmax(0, 1.35fr);
+    }
+    #overdrive-review .ov-open-group { min-width: 0; }
+    #overdrive-review .ov-open-group + .ov-open-group { border-inline-start: 1px solid var(--ov-line); }
+    #overdrive-review .ov-open-group h3 { padding: 11px 14px; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review .ov-open-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 13px 14px;
+    }
+    #overdrive-review .ov-open-row + .ov-open-row { border-top: 1px solid var(--ov-line); }
+    #overdrive-review .ov-open-row > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+    #overdrive-review .ov-open-row .ov-pair { justify-content: flex-start; }
+    #overdrive-review .ov-open-row h4 { margin: 0; font-size: 14px; font-weight: 600; }
+    #overdrive-review .ov-open-decision { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+    #overdrive-review :is(.ov-home-feature, .ov-source-form) .ov-button {
+      background: var(--ov-primary); color: var(--ov-primary-ink); border-color: transparent;
+    }
+    #overdrive-review :is(.ov-home-feature, .ov-source-form) .ov-button:hover {
+      background: color-mix(in oklch, var(--ov-primary) 90%, var(--ov-page));
+    }
+    @media (min-width: 641px) and (min-height: 520px) {
+      #overdrive-review .ov-inner:has(.ov-grid:not([hidden])) {
+        display: flex;
+        flex-direction: column;
+      }
+      #overdrive-review .ov-heading { flex: none; }
+      #overdrive-review .ov-grid {
+        flex: 1 1 auto;
+        min-block-size: 0;
+        grid-template-rows: auto minmax(0, 1fr);
+        align-items: stretch;
+      }
+      #overdrive-review .ov-history {
+        max-block-size: min(21dvh, 11rem);
+        overflow-y: auto;
+      }
+      #overdrive-review :is([data-part="workspace"], [data-part="inspector-panel"]) {
+        min-block-size: 0;
+        overflow-y: auto;
+        scroll-padding-block-start: 6rem;
+      }
+      #overdrive-review :is([data-part="workspace"], [data-part="inspector-panel"]) > header {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 1;
+        background: var(--ov-panel);
+      }
+    }
+    @media (max-width: 640px) {
+      #overdrive-review .ov-open-columns { grid-template-columns: minmax(0, 1fr); }
+      #overdrive-review .ov-open-group + .ov-open-group { border-inline-start: 0; border-top: 1px solid var(--ov-line); }
+      #overdrive-review .ov-grid { grid-template: "history" "workspace" "inspector" / minmax(0, 1fr); }
+    }
+    @media (max-width: 430px) {
+      #overdrive-review .ov-brand-bar { flex-basis: 100%; justify-content: space-between; }
+      #overdrive-review .ov-theme { display: grid; gap: 2px; }
+      #overdrive-review .ov-home-feature .ov-home-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+      #overdrive-review .ov-open-row { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+      #overdrive-review .ov-plan-body dl { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+      #overdrive-review .ov-plan-body dl > div + div { border-inline-start: 0; padding-inline-start: 0; }
+      #overdrive-review .ov-node { padding: 6px; }
+    }
+    @media (max-width: 375px) {
+      #overdrive-review .ov-revision { flex-basis: 120px; }
+      #overdrive-review .ov-tab-group button { padding-inline: 6px; font-size: 12px; }
+      #overdrive-review .ov-graph:not(.ov-resource-grid) { flex-direction: column; align-items: stretch; }
+      #overdrive-review .ov-arrow { align-self: center; transform: rotate(90deg); }
+      #overdrive-review .ov-graph:not(.ov-resource-grid) .ov-node { flex: none; min-height: 44px; }
+    }
+    @media (pointer: coarse), (max-width: 430px) {
+      #overdrive-review :is(.ov-button.ov-icon-label, .ov-modes button, select, .ov-node, .ov-task-link, .ov-gate summary) { min-height: 44px; }
+    }
+    @media (max-height: 700px) {
+      #overdrive-review .ov-top { padding-block: 7px; }
+      #overdrive-review .ov-inner { padding-block: 12px; }
+      #overdrive-review .ov-heading { margin-bottom: 10px; }
+      #overdrive-review .ov-heading h1 { font-size: clamp(22px, 3.6vw, 30px); }
+      #overdrive-review .ov-grid { gap: 8px; }
+      #overdrive-review .ov-section { padding-block: 8px; }
+      #overdrive-review .ov-history { padding: 6px; gap: 4px; }
+      #overdrive-review .ov-revision { padding: 6px; gap: 2px; }
+    }
+
+    #overdrive-review .ov-sources { flex: none; margin-bottom: 8px; }
+    #overdrive-review .ov-diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    #overdrive-review dd { white-space: pre-wrap; overflow-wrap: anywhere; }

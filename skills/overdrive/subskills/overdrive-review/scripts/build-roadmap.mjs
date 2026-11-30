@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { verifyProof } from '../../../scripts/evidence.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
+import { saveWorkspaceSnapshot } from '../../../scripts/workspace-review.mjs';
 
 function object(value, path) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -122,11 +123,12 @@ function validate(roadmap) {
 }
 
 async function main(args) {
-  if (args.length !== 2) throw new Error('Usage: node build.mjs <roadmap.json> <output.html>');
+  if (args.length !== 2) throw new Error('Usage: node build-roadmap.mjs <roadmap.json> <output.html>');
   const [input, output] = args.map(path => resolve(path));
   const roadmap = validate(JSON.parse(await readFile(input, 'utf8')));
-  const template = new URL('../assets/viewer.html', import.meta.url);
-  const result = await renderReview(template, '<!-- ROADMAP_DATA -->', roadmap, output);
+  const template = new URL('../assets/roadmap.html', import.meta.url);
+  const result = await saveWorkspaceSnapshot(process.cwd(), 'roadmap', roadmap, output) ??
+    await renderReview(template, '<!-- ROADMAP_DATA -->', roadmap, output);
   console.log(result + ' ' + roadmap.tasks.length + ' tasks for ' + roadmap.version + ' at ' + output);
 }
 

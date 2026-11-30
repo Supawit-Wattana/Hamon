@@ -1,23 +1,18 @@
----
-name: overdrive-roadmap-review
-description: Use when Overdrive grooming presents a new or revised roadmap for human Roadmap Review.
----
+# Roadmap Review
 
-# Overdrive roadmap review
-
-Build an offline interactive snapshot of the roadmap version under review. The human can explore task dependencies, inspect both gate rules, and see decisions that still need an owner’s response.
+Add the exact roadmap version to the shared [workspace review](../../../references/workspace-review.md). The Roadmap tab shows task dependencies, both gate rules, and decisions that need an owner’s response.
 
 ## Build the interactive snapshot
 
-1. Read [Roadmap Review](../../references/grooming.md#roadmap-review). Use the exact roadmap section or shared roadmap being presented, including its version, dependencies, criteria, and proposed or approved gate rules. Preserve the inline Mermaid diagram in the source record.
-2. Project that version into the [viewer input](#viewer-input). Write the JSON in the active workdir’s `.overdrive/scratch/` and keep pending decisions and proposed gate rules faithful to the source. Generate a source proof for the reviewed section and include it in the input. Record the exact HTML digest with acceptance. [Roadmap evidence](../../references/workflow-evidence.md#roadmap-review-and-approve).
-3. From the active workdir, use the bundled Node renderer. Resolve the renderer path relative to this `SKILL.md`. Use filesystem-safe segments for the roadmap ID and review version.
+1. Read [Roadmap Review](../../../references/grooming.md#roadmap-review). Use the exact roadmap section or shared roadmap being presented, including its version, dependencies, criteria, and proposed or approved gate rules. Preserve the inline Mermaid diagram in the source record.
+2. Project that version into the [viewer input](#viewer-input). Write the JSON in the active workdir’s `.overdrive/scratch/` and keep pending decisions and proposed gate rules faithful to the source. Generate a source proof for the reviewed section and include it in the input. Record the exact HTML digest with acceptance. [Roadmap evidence](../../../references/workflow-evidence.md#roadmap-review-and-approve)
+3. From the active workdir, prepare [workspace storage](../../overdrive-workspace-setup/SKILL.md#prepare-storage) and use the bundled builder. Resolve `<review-skill>` to the `overdrive-review` directory. Use filesystem-safe segments for the roadmap ID and review version.
 
    ```shell
-   node "<subskill>/scripts/build.mjs" "<scratch>/roadmap.json" ".overdrive/evidence/roadmap-review/<roadmap-id>/<review-version>/index.html"
+   node "<review-skill>/scripts/build-roadmap.mjs" "<scratch>/roadmap.json" ".overdrive/evidence/roadmap-review/<roadmap-id>/<review-version>/index.html"
    ```
 
-4. Verify the build succeeded and the generated file corresponds to the roadmap revision, tasks, gate rules, and open decisions being presented. Link the file in the review message and in the existing roadmap or task record's review metadata, outside any content that is hashed to identify the version. Open it through the host’s local preview when available. Give the generated file link and report any preview limitation. If generation fails, surface the blocker and keep review open.
+4. Verify the requested revision in `.overdrive/review/index.html#roadmap`. Present that page and name the revision reviewers must select. Record the frozen evidence path and exact digest in the existing roadmap or task record's review metadata, outside the hashed source content. Open the shared page through the host’s preview when available. If generation fails, surface the blocker and keep review open.
 
 ## Walk the human through the roadmap
 
@@ -27,7 +22,7 @@ Use one short walkthrough in the Roadmap Review message. Lead with the version, 
 - **Gate rules.** Direct the reviewer to the Approve and Quality tabs. Call out proposed or changed rules that affect evidence, responsibility, failure routing, or the Git endpoint.
 - **Decisions and next action.** Identify open decisions, their owners, and which tasks they unblock. Ask the human to accept the exact roadmap version or request revisions. Name the next action and owner.
 
-Capture decisions and explicit acceptance in the source record. The HTML shows the state at export. When a proposal is revised, keep its earlier artifact and link the new version at a distinct path.
+Capture decisions and explicit acceptance in the source record. Save each revised proposal at a distinct frozen evidence path and present it in the same Roadmap tab. Keep earlier snapshots available in the revision history.
 
 ## Viewer input
 

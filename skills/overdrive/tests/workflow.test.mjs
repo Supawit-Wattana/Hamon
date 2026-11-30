@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-roadmap-review/scripts/build.mjs', import.meta.url));
-const architecture = fileURLToPath(new URL('../subskills/overdrive-architecture-map/scripts/build.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const architecture = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-architecture.mjs', import.meta.url));
 const guard = fileURLToPath(new URL('../hooks/guardrail.py', import.meta.url));
 const hashRule = {title: 'Verify', applies: 'All tasks', pass: 'Checks pass', evidence: 'Test result', decider: 'Owner', onFail: 'Revise'};
+const roadmapTask = (id, dependencies = []) => ({
+  id, title: id, summary: 'Fixture task', owner: 'Human', priority: 'normal',
+  status: 'ready', dependencies, acceptance: ['Verify the fixture change'],
+});
 
 function fixture(t) {
-  const cwd = mkdtempSync(join(tmpdir(), 'overdrive-workflow-'));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'overdrive-workflow-')));
   t.after(() => rmSync(cwd, {recursive: true, force: true}));
   function write(path, content) {
     mkdirSync(join(cwd, path, '..'), {recursive: true});
@@ -28,13 +32,13 @@ function fixture(t) {
   return {cwd, write, git, invoke, run, read};
 }
 
-function accepted(f, allowLegacyDisposition = false) {
+function accepted(f, allowLegacyDisposition = false, tasks = [roadmapTask('T1'), roadmapTask('T2')]) {
   f.write('roadmap.md', 'Before\n<!-- start -->scope and gate rules<!-- end -->\nAfter\n');
   const source = f.run('proof', 'roadmap.md', '<!-- start -->', '<!-- end -->');
   f.write('roadmap.json', {
     title: 'Fixture', summary: 'Fixture', scope: {in: ['src/main.js'], out: ['deployment']},
     version: 'R1', source: 'roadmap.md', sourceProof: source, state: 'proposed',
-    git: {endpoint: 'local commit', state: 'proposed'}, tasks: [],
+    git: {endpoint: 'local commit', state: 'proposed'}, tasks,
     gates: {approve: [hashRule], quality: [hashRule]},
     decisions: [{title: 'Review', question: 'Review draft', owner: 'Human', tasks: []}]
   });
@@ -59,6 +63,12 @@ function accepted(f, allowLegacyDisposition = false) {
   return record;
 }
 
+function saveChecks(f, candidate) {
+  const check = {id: 'tests', outcome: 'passed', candidate: candidate.digest, reference: 'test log'};
+  f.write('test-result.json', {...check, command: 'fixture tests', exitCode: 0, result: 'Fixture checks passed'});
+  f.write('checks.json', [{...check, source: f.run('proof', 'test-result.json')}]);
+}
+
 test('groom, approve, resume and hand off using the same evidence on an unborn branch', t => {
   const f = fixture(t);
   f.write('src/prior.js', 'preexisting user work');
@@ -70,7 +80,7 @@ test('groom, approve, resume and hand off using the same evidence on an unborn b
   assert.equal(f.run('approval', 'task.json').roadmap, 'R1');
   f.write('src/main.js', 'export {};\n');
   const candidate = f.run('candidate', 'task.json');
-  f.write('checks.json', [{id: 'tests', outcome: 'passed', candidate: candidate.digest, reference: 'test log'}]);
+  saveChecks(f, candidate);
   assert.throws(() => f.run('quality', 'task.json', 'checks.json', 'index'), /index|staged/i);
   f.git('add', 'src');
   assert.throws(() => f.run('quality', 'task.json', 'checks.json', 'index'), /preexisting/i);
@@ -90,23 +100,161 @@ test('groom, approve, resume and hand off using the same evidence on an unborn b
   assert.throws(() => f.run('approval', 'task.json'), /stale|changed/i);
 });
 
+test('workflow status runs through a symlinked installation path', t => {
+  const f = fixture(t);
+  const alias = join(f.cwd, 'workflow.mjs');
+  symlinkSync(workflow, alias);
+  assert.equal(JSON.parse(f.invoke(alias, 'status')).git, 'first-commit');
+});
+
+test('refuses to commit another author’s starting changes in the same file', t => {
+  const f = fixture(t);
+  f.write('src/main.js', 'export const heading = "original";\nexport const format = "text";\n');
+  f.git('add', 'src');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'base');
+  f.write('src/main.js', 'export const heading = "user draft";\nexport const format = "text";\n');
+  const record = accepted(f);
+  f.write('src/main.js', 'export const heading = "user draft";\nexport const format = "csv";\n');
+  f.git('add', 'src');
+  assert.throws(() => f.run('candidate', 'task.json', 'index'), /preexisting/i);
+
+  record.plan.adoptPreexisting = ['src/main.js'];
+  f.write('task.json', record);
+  assert.throws(() => f.run('candidate', 'task.json', 'index'), /stale approval/i);
+  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.write('task.json', record);
+  assert.equal(f.run('candidate', 'task.json', 'index').digest, f.run('candidate', 'task.json').digest);
+});
+
+test('approval checks task membership and dependency handoffs', t => {
+  const f = fixture(t);
+  accepted(f, false, [roadmapTask('T2')]);
+  assert.throws(() => f.run('approval', 'task.json'), /task.*roadmap/i);
+});
+
+test('an unsatisfied roadmap dependency blocks approval and activation', t => {
+  const f = fixture(t);
+  accepted(f, false, [roadmapTask('T1', ['T2']), roadmapTask('T2')]);
+  f.write('.overdrive/guardrail-policy.json', {
+    required: true, test_patterns: ['tests/*'], production_patterns: ['src/*'],
+  });
+  assert.throws(() => f.run('approval', 'task.json'), /prerequisite.*T2/i);
+  assert.throws(() => f.run('activate', 'task.json'), /prerequisite.*T2/i);
+});
+
+test('rechecks an exact historical candidate without moving HEAD', t => {
+  const f = fixture(t);
+  accepted(f);
+  f.write('src/main.js', 'export {};\n');
+  f.git('add', 'src');
+  const commit = message => f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
+  commit('handoff');
+  const delivered = f.run('candidate', 'task.json', 'commit');
+  saveChecks(f, delivered);
+  f.write('other.txt', 'Later unrelated work');
+  f.git('add', 'other.txt');
+  commit('unrelated');
+  const head = f.git('rev-parse', 'HEAD').toString().trim();
+  assert.deepEqual(f.run('candidate', 'task.json', 'commit', delivered.commit), delivered);
+  assert.equal(f.run('quality', 'task.json', 'checks.json', 'commit', delivered.commit).commit, delivered.commit);
+  assert.equal(f.git('rev-parse', 'HEAD').toString().trim(), head);
+});
+
+test('requires the approved hosted endpoint before unblocking a dependent task', t => {
+  const f = fixture(t);
+  const record = accepted(f, false, [roadmapTask('T1'), roadmapTask('T2', ['T1'])]);
+  const target = 'https://github.com/example/project#refs/heads/main';
+  Object.assign(record.plan, {endpoint: target, endpointKind: 'merge'});
+  f.write('prior-policy.json', {
+    required: false, test_patterns: ['tests/*'], production_patterns: ['service/*'],
+  });
+  record.quality.policy = f.run('proof', 'prior-policy.json');
+  f.write('task.json', record);
+  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.write('task.json', record);
+  f.write('src/main.js', 'export {};\n');
+  f.git('add', 'src');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'task');
+  const delivered = f.run('candidate', 'task.json', 'commit');
+  saveChecks(f, delivered);
+  const endpoint = {kind: 'merge', target, state: 'open', reference: 'https://github.com/example/project/pull/41',
+    commit: delivered.commit, candidate: delivered.digest};
+  const handoff = {workflow: 'task.json', checks: 'checks.json', commit: delivered.commit, candidate: delivered.digest};
+  function saveHandoff() {
+    f.write('endpoint.json', endpoint);
+    f.write('handoff.json', {...handoff, endpoint: f.run('proof', 'endpoint.json')});
+  }
+  saveHandoff();
+  assert.throws(() => f.run('handoff', 'handoff.json'), /merge.*unverified/i);
+  endpoint.state = 'merged';
+  endpoint.mergeCommit = 'a'.repeat(40);
+  saveHandoff();
+  assert.equal(f.run('handoff', 'handoff.json').reference, endpoint.reference);
+
+  f.write('plan-two.md', 'Plan for the dependent task');
+  const plan = f.run('proof', 'plan-two.md');
+  const second = {...record, task: 'T2', inventory: f.run('capture', 'scope.json'),
+    prerequisites: {T1: f.run('proof', 'handoff.json')},
+    plan: {id: 'P2', source: plan, scope: record.plan.scope, endpoint: 'local worktree', approval: {
+      by: 'Human', reference: 'chat/P2', sha256: plan.sha256, roadmapSha256: record.roadmap.source.sha256,
+    }},
+  };
+  f.write('dependent.json', second);
+  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  f.write('dependent.json', second);
+  f.write('.overdrive/guardrail-policy.json', {
+    required: true, test_patterns: ['tests/*'], production_patterns: ['src/*'],
+  });
+  assert.equal(f.run('activate', 'dependent.json').task, 'T2');
+  f.write('endpoint.json', {...endpoint, target: 'https://github.com/example/other#refs/heads/main'});
+  assert.throws(() => f.run('approval', 'dependent.json'), /stale source revision/i);
+  f.write('endpoint.json', endpoint);
+
+  f.write('revised-roadmap.md', 'Revised outcome and gate rules');
+  const revised = f.run('proof', 'revised-roadmap.md');
+  f.write('revised-roadmap.json', {...f.read('roadmap.json'), version: 'R2', source: 'revised-roadmap.md', sourceProof: revised});
+  f.invoke(roadmap, 'revised-roadmap.json', 'revised-roadmap.html');
+  const viewer = f.run('proof', 'revised-roadmap.html');
+  second.roadmap = {id: 'R2', source: revised, artifact: viewer,
+    approval: {by: 'Human', reference: 'chat/R2', sha256: revised.sha256, artifactSha256: viewer.sha256}};
+  second.plan.approval.roadmapSha256 = revised.sha256;
+  f.write('dependent.json', second);
+  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  f.write('dependent.json', second);
+  assert.throws(() => f.run('approval', 'dependent.json'), /prerequisite.*earlier roadmap/i);
+  second.plan.carryForwardPrerequisites = ['T1'];
+  f.write('dependent.json', second);
+  assert.throws(() => f.run('approval', 'dependent.json'), /stale approval/i);
+  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  f.write('dependent.json', second);
+  assert.equal(f.run('approval', 'dependent.json').task, 'T2');
+});
+
 test('rejects stale roadmap proof and checks legacy evidence without rewriting history', t => {
   const f = fixture(t);
   const record = accepted(f, true);
   f.write('roadmap.md', '<!-- start -->changed rules<!-- end -->');
   assert.throws(() => f.invoke(roadmap, 'roadmap.json', 'new.html'), /stale|changed/i);
   f.write('roadmap.md', '<!-- start -->scope and gate rules<!-- end -->');
-  f.write('legacy.md', 'Human-approved disposition for missing historical RED');
   f.write('src/main.js', 'export {};\n');
   const candidate = f.run('candidate', 'task.json');
-  f.write('checks.json', [{id: 'tests', outcome: 'passed', candidate: candidate.digest, reference: 'test log'}]);
+  saveChecks(f, candidate);
   record.legacy = {red: 'missing'};
   f.write('task.json', record);
   assert.throws(() => f.run('quality', 'task.json', 'checks.json'), /historical|legacy/i);
-  record.legacy.disposition = {decision: 'accept-gap', by: 'Human', reference: 'chat/legacy',
-    planSha256: record.plan.source.sha256, candidate: candidate.digest, source: f.run('proof', 'legacy.md')};
+  const decision = {decision: 'accept-gap', by: 'Human', reference: 'chat/legacy',
+    planSha256: record.plan.source.sha256, candidate: candidate.digest};
+  f.write('legacy.json', {...decision, termsSha256: record.plan.approval.termsSha256});
+  record.legacy.disposition = {...decision, source: f.run('proof', 'legacy.json')};
   f.write('task.json', record);
   assert.equal(f.run('quality', 'task.json', 'checks.json').historicalRed, 'missing');
+  f.write('src/main.js', 'export const updated = true;\n');
+  const updated = f.run('candidate', 'task.json');
+  saveChecks(f, updated);
+  record.legacy.disposition.candidate = updated.digest;
+  f.write('task.json', record);
+  assert.throws(() => f.run('quality', 'task.json', 'checks.json'), /legacy disposition evidence/i);
 });
 
 test('required guardrail stays closed without state and permits only one active task', t => {
@@ -125,11 +273,13 @@ test('required guardrail stays closed without state and permits only one active 
   assert.deepEqual(checkEdit(['tests/new.test.js']), {});
   assert.match(checkEdit(['src/main.js']).reason, /failing-test/i);
   f.write('tests/new.test.js', 'fixture test');
-  f.write('red.log', 'Expected test failure');
   const state = f.read('.overdrive/guardrail.json');
+  const testHashes = {'tests/new.test.js': f.run('proof', 'tests/new.test.js').sha256};
+  f.write('red.log', {base: state.baseline, command: 'fixture test command', outcome: 'failed', exitCode: 1,
+    result: 'Expected test failure', test_sha256: testHashes});
   state.red = {plan: 'P1', planSha256: state.approval.planSha256, termsSha256: state.approval.termsSha256,
     command: 'fixture test command', evidence: 'red.log', source: f.run('proof', 'red.log'),
-    test_sha256: {'tests/new.test.js': f.run('proof', 'tests/new.test.js').sha256}};
+    test_sha256: testHashes};
   f.write('.overdrive/guardrail.json', state);
   assert.deepEqual(checkEdit(['src/main.js']), {});
   f.write('red.log', 'Altered log');

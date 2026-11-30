@@ -1,9 +1,9 @@
 ---
 name: overdrive
-description: Use when setting up an Overdrive workspace, adopting existing work into Overdrive, or planning, delivering, or resuming a repository change under a human-reviewed roadmap with declared Approve and Quality gate rules.
+description: Use when setting up an Overdrive workspace or harness, adopting existing work, reviewing roadmap progress, or planning, delivering, or resuming a repository change under a human-reviewed roadmap with declared Approve and Quality gate rules.
 ---
 
-# Overdrive
+# Hamon Overdrive
 
 Run a repository change from human intent to a verified Git handoff. Keep one task record so a fresh session can recover what was approved, what has been verified, and what to do next.
 
@@ -21,6 +21,8 @@ Read [Overdrive subcommands](references/commands.md) before starting work. For a
 Use the active Git worktree root as the workdir. For work before Git exists, use the chosen project working directory. Store new Overdrive records and durable evidence under `.overdrive/` in that workdir. Use `.overdrive/tasks/<task-id>.md` for the task record, with a stable filename-safe ID. Keep the Mermaid diagram inline in the roadmap section. Use `.overdrive/roadmap.md` when multiple tasks need a new shared roadmap. Link existing records and resume checkpoints at their saved paths.
 
 Use `.overdrive/scratch/` for temporary files and as the working directory for self-contained temporary commands. Run commands that operate on the repo from their appropriate repo directory. Use separate scratch subdirectories when concurrent tasks need them. Move or summarize evidence needed to resume or review a task into the durable record before relying on it. Use `.overdrive/guardrail.json` for active hook state. Keep scratch and hook state out of commits. Use [`init`](subskills/overdrive-workspace-setup/SKILL.md#initialize) for workspace setup or [`migrate`](subskills/overdrive-migrate/SKILL.md) to adopt existing work. Other commands that write state create storage paths as needed. Read-only commands inspect existing paths.
+
+Use the [Overdrive Review subskill](subskills/overdrive-review/SKILL.md) for roadmap, architecture, candidate, and progression reviews. Present one [workspace review UI](references/workspace-review.md) at `.overdrive/review/index.html`. Grooming and delivery refresh this page. Retain frozen snapshots under `.overdrive/evidence/` for gate verification, and keep the generated review directory out of Git.
 
 Store companion outputs under `.overdrive/` when their destination is configurable. Link outputs from tools with fixed locations, including Floorplan’s native map, in the task record.
 

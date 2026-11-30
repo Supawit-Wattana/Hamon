@@ -61,8 +61,8 @@ export function proof(root, path, begin, end) {
 
 export function verifyProof(root, reference) {
   if (!digestPattern.test(reference?.sha256 ?? '')) throw new Error('Missing source revision digest');
-  const bytes = readRepoFile(root, reference.path);
-  if (sha256(sectionBytes(bytes, reference.begin, reference.end)) !== reference.sha256) {
+  const bytes = sectionBytes(readRepoFile(root, reference.path), reference.begin, reference.end);
+  if (sha256(bytes) !== reference.sha256) {
     throw new Error('Stale source revision: ' + reference.path);
   }
   return bytes;
@@ -102,6 +102,11 @@ export function gitBase(root) {
 
 export function normalizeScope(scope) {
   if (!Array.isArray(scope) || !scope.length) throw new Error('Specify task scope as repository-relative files or directories');
+  return normalizePaths(scope);
+}
+
+function normalizePaths(scope) {
+  if (!Array.isArray(scope)) throw new Error('Expected repository-relative paths');
   return [...new Set(scope.map(repoPath))].sort();
 }
 
@@ -146,19 +151,35 @@ function gitFiles(root, scope, entries, view) {
   return files;
 }
 
+function exactCommit(root, revision) {
+  if (!gitObject.test(revision ?? '')) throw new Error('Supply a full Git commit ID');
+  const commit = git(root, 'rev-parse', '--verify', revision + '^{commit}').toString().trim();
+  if (commit !== revision) throw new Error('The supplied revision must identify a commit');
+  return commit;
+}
+
 export function capture(root, scope, baseline) {
   scope = normalizeScope(scope);
   if (baseline === undefined) return {base: gitBase(root), scope, files: worktreeFiles(root, scope)};
-  if (!gitObject.test(baseline)) throw new Error('Supply the full original Git baseline commit ID');
-  const base = git(root, 'rev-parse', '--verify', baseline + '^{commit}').toString().trim();
-  if (base !== baseline) throw new Error('The supplied baseline must identify a commit');
+  const base = exactCommit(root, baseline);
   const entries = fields(git(root, 'ls-tree', '-r', '-z', base));
   return {base, scope, files: gitFiles(root, scope, entries, 'commit')};
 }
 
-export function candidate(root, inventory, view = 'worktree') {
+const sameFile = (a, b) => a?.sha256 === b?.sha256 && a?.mode === b?.mode;
+
+function wholeFileProof(reference, label) {
+  repoPath(reference?.path);
+  if (!digestPattern.test(reference.sha256 ?? '') || reference.begin !== undefined || reference.end !== undefined) {
+    throw new Error('Expected a whole-file proof for ' + label);
+  }
+  return {path: reference.path, sha256: reference.sha256};
+}
+
+export function candidate(root, inventory, view = 'worktree', {revision, adoptPreexisting = []} = {}) {
   if (!['worktree', 'index', 'commit'].includes(view)) throw new Error('Candidate view must be worktree, index or commit');
-  const head = gitBase(root);
+  if (revision !== undefined && view !== 'commit') throw new Error('A recorded revision requires commit view');
+  const head = revision === undefined ? gitBase(root) : exactCommit(root, revision);
   const base = inventory?.base;
   if (!Array.isArray(inventory?.files) || (base !== null && !gitObject.test(base ?? ''))) {
     throw new Error('Missing or invalid starting inventory for the Git base');
@@ -173,6 +194,8 @@ export function candidate(root, inventory, view = 'worktree') {
     throw new Error('Stale starting inventory for the Git base');
   }
   const scope = normalizeScope(inventory.scope);
+  const adopted = new Set(normalizePaths(adoptPreexisting));
+  if ([...adopted].some(path => !inScope(path, scope))) throw new Error('Adopted preexisting path is outside the approved scope');
   const before = new Map();
   for (const file of inventory.files) {
     if (!inScope(repoPath(file.path), scope) || before.has(file.path) ||
@@ -180,6 +203,13 @@ export function candidate(root, inventory, view = 'worktree') {
       throw new Error('Invalid starting inventory entry: ' + file.path);
     }
     before.set(file.path, file);
+  }
+  const original = view === 'worktree' && !adopted.size ? null : new Map(
+    (base === null ? [] : capture(root, scope, base).files).map(file => [file.path, file])
+  );
+  for (const path of adopted) {
+    if (original.has(path)) before.set(path, original.get(path));
+    else before.delete(path);
   }
   let items;
   let gitChanges = [];
@@ -193,6 +223,8 @@ export function candidate(root, inventory, view = 'worktree') {
     gitChanges = fields(git(root, ...changesCommand));
     const outside = gitChanges.filter(path => !inScope(path, scope));
     if (outside.length) throw new Error(view + ' contains changed paths outside the approved scope: ' + outside.join(', '));
+    const overlap = gitChanges.filter(path => !sameFile(before.get(path), original.get(path)));
+    if (overlap.length) throw new Error(view + ' includes preexisting changes without explicit adoption: ' + overlap.join(', '));
     items = gitFiles(root, scope, fields(git(root, ...entryCommand)), view);
   }
   const after = new Map(items.map(file => [file.path, file]));
@@ -201,7 +233,7 @@ export function candidate(root, inventory, view = 'worktree') {
   for (const path of [...new Set(paths)].sort()) {
     const old = before.get(path);
     const next = after.get(path);
-    if (old && next && old.sha256 === next.sha256 && old.mode === next.mode) continue;
+    if (sameFile(old, next)) continue;
     files.push({path, status: !next ? 'deleted' : old ? 'modified' : 'added',
       mode: next?.mode ?? null, sha256: next?.sha256 ?? null});
   }
@@ -218,6 +250,22 @@ function approval(decision, revision, label) {
   if (decision.sha256 !== revision.sha256) throw new Error('Stale ' + label + ' approval');
 }
 
+function approvedVerifiers(verifiers, checks) {
+  if (!verifiers || typeof verifiers !== 'object' || Array.isArray(verifiers) ||
+      Object.keys(verifiers).length !== checks.length) {
+    throw new Error('Declare one approved verifier per required Quality check');
+  }
+  return Object.fromEntries([...checks].sort().map(id => {
+    const verifier = Object.hasOwn(verifiers, id) ? verifiers[id] : null;
+    const fields = Object.keys(verifier ?? {});
+    if (fields.length !== 1 || !['command', 'job', 'reviewer'].includes(fields[0])) {
+      throw new Error('Declare the approved command, hosted job, or reviewer for ' + id);
+    }
+    const [field] = fields;
+    return [id, {[field]: assertText(verifier[field], 'approved verifier for ' + id)}];
+  }));
+}
+
 export function termsDigest(record) {
   const scope = normalizeScope(record.plan?.scope);
   const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
@@ -228,11 +276,41 @@ export function termsDigest(record) {
   if (!record.inventory || JSON.stringify(normalizeScope(record.inventory.scope)) !== JSON.stringify(scope)
       || !Array.isArray(record.inventory.files)) throw new Error('Capture the approved scope inventory before approval');
   const endpointKind = record.plan.endpointKind ?? 'worktree';
-  if (!['worktree', 'commit'].includes(endpointKind)) throw new Error('Invalid Git endpoint kind');
+  if (!['worktree', 'commit', 'push', 'pull-request', 'merge'].includes(endpointKind)) throw new Error('Invalid Git endpoint kind');
+  if (['push', 'pull-request', 'merge'].includes(endpointKind)) {
+    let target;
+    try { target = new URL(endpoint); } catch { /* Report the endpoint format below. */ }
+    if (target?.protocol !== 'https:' || target.username || target.password || target.search ||
+        target.pathname === '/' || !/^#refs\/heads\/.+/.test(target.hash)) {
+      throw new Error('A hosted Git endpoint needs an HTTPS repository URL followed by #refs/heads/BRANCH');
+    }
+  }
+  let prerequisites;
+  if (record.prerequisites !== undefined) {
+    if (!record.prerequisites || typeof record.prerequisites !== 'object' || Array.isArray(record.prerequisites)) {
+      throw new Error('Expected prerequisite task IDs and handoff proofs');
+    }
+    prerequisites = Object.fromEntries(Object.keys(record.prerequisites).sort().map(id => {
+      assertText(id, 'prerequisite task ID');
+      return [id, wholeFileProof(record.prerequisites[id], 'prerequisite handoff ' + id)];
+    }));
+  }
+  const carryForward = record.plan.carryForwardPrerequisites;
+  if (carryForward !== undefined && !Array.isArray(carryForward)) {
+    throw new Error('Expected prerequisite task IDs to carry forward');
+  }
   return sha256(JSON.stringify({task: assertText(record.task, 'task ID'),
     roadmap: assertText(record.roadmap?.id, 'roadmap version'), plan: assertText(record.plan?.id, 'plan version'),
     scope, endpoint, endpointKind, checks: checks.map(id => assertText(id, 'check ID')).sort(),
-    allowLegacyDisposition: record.quality.allowLegacyDisposition === true, inventory: record.inventory}));
+    allowLegacyDisposition: record.quality.allowLegacyDisposition === true, inventory: record.inventory,
+    ...(record.quality.verifiers === undefined ? {} : {verifiers: approvedVerifiers(record.quality.verifiers, checks)}),
+    ...(record.plan.adoptPreexisting === undefined ? {} : {adoptPreexisting: normalizePaths(record.plan.adoptPreexisting)}),
+    ...(record.quality.testPaths === undefined ? {} : {testPaths: normalizePaths(record.quality.testPaths)}),
+    ...(record.quality.productionPaths === undefined ? {} : {productionPaths: normalizePaths(record.quality.productionPaths)}),
+    ...(record.quality.policy === undefined ? {} : {policy: wholeFileProof(record.quality.policy, 'guardrail policy')}),
+    ...(carryForward === undefined ? {} : {carryForwardPrerequisites: [...new Set(carryForward.map(
+      id => assertText(id, 'prerequisite task ID to carry forward')))].sort()}),
+    ...(prerequisites === undefined ? {} : {prerequisites})}));
 }
 
 export function checkApprovals(root, record) {
@@ -249,11 +327,22 @@ export function checkApprovals(root, record) {
   }
   approval(roadmap.approval, roadmap.source, 'roadmap');
   if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
+  const entries = Array.isArray(reviewed.tasks) ? reviewed.tasks.filter(task => task?.id === record.task) : [];
+  if (entries.length !== 1) throw new Error('Approved task must appear exactly once in the accepted roadmap');
+  const dependencies = entries[0].dependencies;
+  if (!Array.isArray(dependencies) || dependencies.some(id =>
+    typeof id !== 'string' || id === record.task || !reviewed.tasks.some(task => task?.id === id)) ||
+    new Set(dependencies).size !== dependencies.length) {
+    throw new Error('Invalid prerequisite list in the accepted roadmap');
+  }
   verifyProof(root, plan.source);
   approval(plan.approval, plan.source, 'plan');
   if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
   if (plan.approval.termsSha256 !== termsDigest(record)) throw new Error('Stale approval for scope, checks or Git endpoint');
-  return {task: record.task, roadmap: roadmap.id, plan: plan.id,
+  if (plan.carryForwardPrerequisites?.some(id => !dependencies.includes(id))) {
+    throw new Error('A carried-forward task must be a prerequisite in the accepted roadmap');
+  }
+  return {task: record.task, roadmap: roadmap.id, plan: plan.id, dependencies,
     scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
     roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256};

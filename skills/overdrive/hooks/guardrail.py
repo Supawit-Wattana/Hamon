@@ -36,6 +36,12 @@ def matches(path, patterns):
     return any(fnmatchcase(path.casefold(), pattern.casefold()) for pattern in patterns)
 
 
+def classify_paths(paths, patterns, preexisting=()):
+    tests = {path for path in paths if path.casefold() in preexisting or matches(path, patterns['test_patterns'])}
+    production = {path for path in paths - tests if matches(path, patterns['production_patterns'])}
+    return tests, production
+
+
 def required_policy(root):
     path = root / POLICY_FILE
     if not path.exists() and not path.is_symlink():
@@ -120,6 +126,10 @@ def workflow_check(root, action, argument, context):
     return json.loads(result.stdout)
 
 
+def in_scope(path, scope):
+    return any(path == entry or path.startswith(entry + '/') for entry in scope)
+
+
 def check_bound_approval(root, state, paths):
     check_approval(state)
     receipt = state['approval']
@@ -129,7 +139,7 @@ def check_bound_approval(root, state, paths):
         raise Blocked('Active state does not match the verified task approval')
     if approved['base'] != state.get('baseline'):
         raise Blocked('Active state does not match the approved Git baseline')
-    if any(not any(path == entry or path.startswith(entry + '/') for entry in approved['scope']) for path in paths):
+    if any(not in_scope(path, approved['scope']) for path in paths):
         raise Blocked('Edit is outside the approved task scope')
     return approved
 
@@ -170,12 +180,16 @@ def check_red(root, state, approved=None):
     if approved:
         if any(red.get(key) != approved[key] for key in ('planSha256', 'termsSha256')):
             raise Blocked('Failing-test evidence does not match the approved revision')
-        workflow_check(root, 'verify-proof', json.dumps(red.get('source')), 'Verify failing-test evidence')
+        result = {'red': {key: red.get(key) for key in ('command', 'source', 'test_sha256')},
+                  'base': approved['base']}
+        workflow_check(root, 'verify-red', json.dumps(result), 'Verify failing-test evidence')
     snapshots = red.get('test_sha256')
     if not isinstance(snapshots, dict) or not snapshots:
         raise Blocked('Failing-test evidence needs a SHA-256 snapshot of the tests that established it')
     for path, digest in snapshots.items():
         relative = repo_path(root, root, path)
+        if approved and not in_scope(relative, approved['scope']):
+            raise Blocked('Failing-test evidence contains a test outside the approved scope')
         if (not matches(relative, state['test_patterns']) or not isinstance(digest, str)
                 or not SHA256.fullmatch(digest)):
             raise Blocked('Failing-test evidence must reference test paths with valid SHA-256 hashes')
@@ -207,8 +221,7 @@ def check_worktree(cwd, raw_paths, *, patch=False):
     preexisting = {repo_path(root, root, path).casefold()
                    for path in (state or {}).get('preexisting_tests', [])}
     patterns = policy or state
-    tests = {path for path in paths if path.casefold() in preexisting or matches(path, patterns['test_patterns'])}
-    production = any(matches(path, patterns['production_patterns']) for path in paths - tests)
+    tests, production = classify_paths(paths, patterns, preexisting)
     if not tests and not production:
         return
     if state is None:
@@ -227,6 +240,10 @@ def check_worktree(cwd, raw_paths, *, patch=False):
 
 
 def check(event, mode):
+    if mode == '--classify':
+        preexisting = {path.casefold() for path in event.get('preexisting', [])}
+        tests, production = classify_paths(set(event['paths']), event['policy'], preexisting)
+        return {'tests': sorted(tests), 'production': sorted(production)}
     if mode == '--paths':
         check_worktree(event.get('cwd'), event.get('paths'))
         return
@@ -244,21 +261,21 @@ def check(event, mode):
 
 def main():
     args = sys.argv[1:]
-    if args not in ([], ['--codex'], ['--claude'], ['--paths']):
-        sys.exit('Usage: guardrail.py [--codex | --claude | --paths]')
+    if args not in ([], ['--codex'], ['--claude'], ['--paths'], ['--classify']):
+        sys.exit('Usage: guardrail.py [--codex | --claude | --paths | --classify]')
     mode = args[0] if args else '--codex'
     try:
-        check(json.load(sys.stdin), mode)
+        result = check(json.load(sys.stdin), mode)
     except (Blocked, AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError,
             subprocess.TimeoutExpired) as error:
         reason = f'Overdrive: {error}'
-        decision = {'reason': reason} if mode == '--paths' else {'hookSpecificOutput': {
+        decision = {'reason': reason} if mode in ('--paths', '--classify') else {'hookSpecificOutput': {
             'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
             'permissionDecisionReason': reason,
         }}
         print(json.dumps(decision))
     else:
-        print('{}')
+        print(json.dumps(result or {}))
 
 
 if __name__ == '__main__':
