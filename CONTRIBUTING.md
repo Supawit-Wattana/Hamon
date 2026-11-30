@@ -24,6 +24,10 @@ node --test tests/harness_compatibility.test.mjs skills/overdrive/tests/*.test.m
 
 For reviewer-facing changes, open the generated Hamon Overdrive Review page and check the affected interactions. For appearance changes, preview desktop and narrow layouts in Light and Dark, and check that System default follows the system appearance. Use workflow scenarios to cover changes to approval, resume, migration, and handoff behavior. [Review workspace](skills/overdrive/references/workspace-review.md) · [Workflow tests](skills/overdrive/tests/workflow.test.mjs)
 
+The offline browser check runs on a generated review page in Chromium. To run it locally, set `OVERDRIVE_PLAYWRIGHT_PATH` to the module directory of a Playwright installation with Chromium, then run `node --test tests/review-browser.test.mjs`. [Browser test](tests/review-browser.test.mjs)
+
+To evaluate recurrence reporting in an agent, start in a disposable workspace with one saved task finding and its original evidence. In a fresh session, resume a second task paused on the same symptom after a distinct attempt. Check that the agent links both occurrences, names the next action and owner, and records the acknowledgment. In another fresh session, resume from the same evidence and check that the prior alert is reused. [Recurrence procedure](skills/overdrive/references/investigation.md#recurring-issues-and-rework) · [Executable recurrence scenarios](skills/overdrive/tests/recurrence.test.mjs)
+
 ## Harness compatibility checks
 
 The smoke suite installs Overdrive into a temporary Git project, checks the packaged skill and subskills, then submits a synthetic covered edit to each installed adapter. Every replay must deny the edit before approval and permit the same edit after approval. The suite runs offline with Git, Python 3, and Node.js 24 or later. [Smoke suite](tests/harness_compatibility.test.mjs)

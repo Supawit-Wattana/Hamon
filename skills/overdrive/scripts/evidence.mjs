@@ -4,6 +4,7 @@ import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+export const GIT_INVENTORY_FORMAT = 'git-blob-v2';
 const digestPattern = /^[0-9a-f]{64}$/;
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -116,7 +117,7 @@ export function inScope(path, scope) {
 
 const fields = bytes => bytes.toString().split('\0').filter(Boolean);
 
-function worktreeFiles(root, scope) {
+function worktreeFiles(root, scope, format) {
   const files = [];
   for (const path of [...new Set(fields(git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')))].sort()) {
     if (!inScope(path, scope)) continue;
@@ -130,12 +131,19 @@ function worktreeFiles(root, scope) {
     const stats = lstatSync(file);
     const symlink = stats.isSymbolicLink();
     const mode = symlink ? '120000' : ((stats.mode & 0o111) ? '100755' : '100644');
-    files.push({path, mode, sha256: sha256(symlink ? readlinkSync(file, {encoding: 'buffer'}) : readFileSync(file))});
+    const bytes = symlink ? readlinkSync(file, {encoding: 'buffer'}) : readFileSync(file);
+    const entry = {path, mode, sha256: sha256(bytes)};
+    // Git supplies the staged identity, while the raw hash remains available for test witnesses.
+    if (format === GIT_INVENTORY_FORMAT) {
+      entry.blob = execFileSync('git', ['hash-object', symlink ? '--no-filters' : '--path=' + path, '--stdin'],
+        {cwd: root, input: bytes, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']}).trim();
+    }
+    files.push(entry);
   }
   return files;
 }
 
-function gitFiles(root, scope, entries, view) {
+function gitFiles(root, scope, entries, view, format) {
   const files = [];
   for (const entry of entries) {
     const separator = entry.indexOf('\t');
@@ -146,7 +154,9 @@ function gitFiles(root, scope, entries, view) {
     if (stage !== '0' || !['100644', '100755', '120000'].includes(mode)) {
       throw new Error('Unmerged or unsupported ' + view + ' entry: ' + path);
     }
-    files.push({path: repoPath(path), mode, sha256: sha256(git(root, 'cat-file', 'blob', object))});
+    const entryInfo = {path: repoPath(path), mode, sha256: sha256(git(root, 'cat-file', 'blob', object))};
+    if (format === GIT_INVENTORY_FORMAT) entryInfo.blob = object;
+    files.push(entryInfo);
   }
   return files;
 }
@@ -158,15 +168,14 @@ function exactCommit(root, revision) {
   return commit;
 }
 
-export function capture(root, scope, baseline) {
+export function capture(root, scope, baseline, format) {
   scope = normalizeScope(scope);
-  if (baseline === undefined) return {base: gitBase(root), scope, files: worktreeFiles(root, scope)};
+  const version = format === undefined ? {} : {format};
+  if (baseline === undefined) return {...version, base: gitBase(root), scope, files: worktreeFiles(root, scope, format)};
   const base = exactCommit(root, baseline);
   const entries = fields(git(root, 'ls-tree', '-r', '-z', base));
-  return {base, scope, files: gitFiles(root, scope, entries, 'commit')};
+  return {...version, base, scope, files: gitFiles(root, scope, entries, 'commit', format)};
 }
-
-const sameFile = (a, b) => a?.sha256 === b?.sha256 && a?.mode === b?.mode;
 
 function wholeFileProof(reference, label) {
   repoPath(reference?.path);
@@ -184,6 +193,10 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
   if (!Array.isArray(inventory?.files) || (base !== null && !gitObject.test(base ?? ''))) {
     throw new Error('Missing or invalid starting inventory for the Git base');
   }
+  const format = inventory.format;
+  if (format !== undefined && format !== GIT_INVENTORY_FORMAT) throw new Error('Unsupported starting inventory format');
+  const identityField = format ? 'blob' : 'sha256';
+  const sameFile = (a, b) => a?.[identityField] === b?.[identityField] && a?.mode === b?.mode;
   if (view === 'commit') {
     if (!head) throw new Error('No handoff commit exists');
     const [, ...parents] = git(root, 'rev-list', '--parents', '-n', '1', head).toString().trim().split(' ');
@@ -199,13 +212,14 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
   const before = new Map();
   for (const file of inventory.files) {
     if (!inScope(repoPath(file.path), scope) || before.has(file.path) ||
-        !['100644', '100755', '120000'].includes(file.mode) || !digestPattern.test(file.sha256)) {
+        !['100644', '100755', '120000'].includes(file.mode) || !digestPattern.test(file.sha256) ||
+        (format && !gitObject.test(file.blob ?? ''))) {
       throw new Error('Invalid starting inventory entry: ' + file.path);
     }
     before.set(file.path, file);
   }
   const original = view === 'worktree' && !adopted.size ? null : new Map(
-    (base === null ? [] : capture(root, scope, base).files).map(file => [file.path, file])
+    (base === null ? [] : capture(root, scope, base, format).files).map(file => [file.path, file])
   );
   for (const path of adopted) {
     if (original.has(path)) before.set(path, original.get(path));
@@ -214,7 +228,7 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
   let items;
   let gitChanges = [];
   if (view === 'worktree') {
-    items = worktreeFiles(root, scope);
+    items = worktreeFiles(root, scope, format);
   } else {
     const entryCommand = view === 'index' ? ['ls-files', '--stage', '-z'] : ['ls-tree', '-r', '-z', head];
     const changesCommand = view === 'index' ? ['diff', '--cached', '--name-only', '--no-renames', '-z'] :
@@ -225,7 +239,7 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
     if (outside.length) throw new Error(view + ' contains changed paths outside the approved scope: ' + outside.join(', '));
     const overlap = gitChanges.filter(path => !sameFile(before.get(path), original.get(path)));
     if (overlap.length) throw new Error(view + ' includes preexisting changes without explicit adoption: ' + overlap.join(', '));
-    items = gitFiles(root, scope, fields(git(root, ...entryCommand)), view);
+    items = gitFiles(root, scope, fields(git(root, ...entryCommand)), view, format);
   }
   const after = new Map(items.map(file => [file.path, file]));
   const files = [];
@@ -235,12 +249,14 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
     const next = after.get(path);
     if (sameFile(old, next)) continue;
     files.push({path, status: !next ? 'deleted' : old ? 'modified' : 'added',
-      mode: next?.mode ?? null, sha256: next?.sha256 ?? null});
+      mode: next?.mode ?? null, sha256: next?.sha256 ?? null, ...(format ? {blob: next?.blob ?? null} : {})});
   }
   const taskPaths = new Set(files.map(file => file.path));
   const preexisting = gitChanges.filter(path => !taskPaths.has(path));
   if (preexisting.length) throw new Error(view + ' includes preexisting changes outside the reviewed task delta: ' + preexisting.join(', '));
-  return {base, files, digest: sha256(JSON.stringify({base, scope, files})),
+  const identity = format ? {format, base, scope, files: files.map(({path, status, mode, blob}) => (
+    {path, status, mode, blob}))} : {base, scope, files};
+  return {base, files, digest: sha256(JSON.stringify(identity)),
     ...(view === 'commit' ? {commit: head} : {})};
 }
 
@@ -267,6 +283,8 @@ function approvedVerifiers(verifiers, checks) {
 }
 
 export function termsDigest(record) {
+  if (record.schemaVersion !== undefined && record.schemaVersion !== 2) throw new Error('Unsupported workflow schemaVersion');
+  const current = record.schemaVersion === 2;
   const scope = normalizeScope(record.plan?.scope);
   const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
   const checks = record.quality?.checks;
@@ -275,6 +293,16 @@ export function termsDigest(record) {
   }
   if (!record.inventory || JSON.stringify(normalizeScope(record.inventory.scope)) !== JSON.stringify(scope)
       || !Array.isArray(record.inventory.files)) throw new Error('Capture the approved scope inventory before approval');
+  if (current && record.inventory.format !== GIT_INVENTORY_FORMAT) throw new Error('Capture a Git-normalized starting inventory');
+  const verifiers = current || record.quality.verifiers !== undefined ? approvedVerifiers(record.quality.verifiers, checks) : undefined;
+  const paths = {};
+  for (const key of ['testPaths', 'productionPaths', 'nonCodePaths']) {
+    if (current && key !== 'nonCodePaths' && !Array.isArray(record.quality[key])) throw new Error('Declare quality.' + key);
+    if (record.quality[key] === undefined) continue;
+    const entries = normalizePaths(record.quality[key]);
+    if (current && entries.some(path => !inScope(path, scope))) throw new Error('quality.' + key + ' exceeds the approved scope');
+    paths[key] = entries;
+  }
   const endpointKind = record.plan.endpointKind ?? 'worktree';
   if (!['worktree', 'commit', 'push', 'pull-request', 'merge'].includes(endpointKind)) throw new Error('Invalid Git endpoint kind');
   if (['push', 'pull-request', 'merge'].includes(endpointKind)) {
@@ -303,14 +331,14 @@ export function termsDigest(record) {
     roadmap: assertText(record.roadmap?.id, 'roadmap version'), plan: assertText(record.plan?.id, 'plan version'),
     scope, endpoint, endpointKind, checks: checks.map(id => assertText(id, 'check ID')).sort(),
     allowLegacyDisposition: record.quality.allowLegacyDisposition === true, inventory: record.inventory,
-    ...(record.quality.verifiers === undefined ? {} : {verifiers: approvedVerifiers(record.quality.verifiers, checks)}),
+    ...(verifiers === undefined ? {} : {verifiers}),
     ...(record.plan.adoptPreexisting === undefined ? {} : {adoptPreexisting: normalizePaths(record.plan.adoptPreexisting)}),
-    ...(record.quality.testPaths === undefined ? {} : {testPaths: normalizePaths(record.quality.testPaths)}),
-    ...(record.quality.productionPaths === undefined ? {} : {productionPaths: normalizePaths(record.quality.productionPaths)}),
+    ...paths,
     ...(record.quality.policy === undefined ? {} : {policy: wholeFileProof(record.quality.policy, 'guardrail policy')}),
     ...(carryForward === undefined ? {} : {carryForwardPrerequisites: [...new Set(carryForward.map(
       id => assertText(id, 'prerequisite task ID to carry forward')))].sort()}),
-    ...(prerequisites === undefined ? {} : {prerequisites})}));
+    ...(prerequisites === undefined ? {} : {prerequisites}),
+    ...(current ? {schemaVersion: 2} : {})}));
 }
 
 export function checkApprovals(root, record) {
@@ -345,5 +373,6 @@ export function checkApprovals(root, record) {
   return {task: record.task, roadmap: roadmap.id, plan: plan.id, dependencies,
     scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
-    roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256};
+    roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256,
+    ...(record.schemaVersion === undefined ? {} : {schemaVersion: record.schemaVersion})};
 }

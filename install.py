@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -30,8 +31,8 @@ def parse_args():
                         help='install from the checkout containing this script without fetching')
     parser.add_argument('--repo', metavar='URL_OR_PATH',
                         help=f'fetch from this Git repository (default: {DEFAULT_REPOSITORY})')
-    parser.add_argument('--ref', metavar='BRANCH_OR_TAG',
-                        help='use a Git branch or tag (default when fetching: main)')
+    parser.add_argument('--ref', metavar='BRANCH_TAG_OR_COMMIT',
+                        help='use a Git branch, tag, or full commit ID (default when fetching: main)')
     parser.add_argument('--upgrade', action='store_true',
                         help='replace an unchanged Hamon installation and keep a rollback backup')
     args = parser.parse_args()
@@ -219,15 +220,29 @@ def fetch_and_install(repository, ref, directory, *, upgrade=False):
     git = shutil.which('git')
     if git is None:
         raise RuntimeError('Git is required when installing from a repository')
+    fetch_error = f'Could not fetch Hamon at {ref!r}. Check that the ref exists and Git has access.'
     with tempfile.TemporaryDirectory(prefix='hamon-source-') as temporary:
         checkout = Path(temporary) / 'checkout'
-        result = subprocess.run(
-            [git, 'clone', '--quiet', '--depth', '1', '--single-branch', '--branch', ref,
-             '--', repository, str(checkout)],
-            capture_output=True,
-        )
-        if result.returncode:
-            raise RuntimeError(f'Could not fetch Hamon at {ref!r}. Check that the ref exists and Git has access.')
+
+        def run_git(*args):
+            result = subprocess.run([git, *args], capture_output=True)
+            if result.returncode:
+                raise RuntimeError(fetch_error)
+            return result.stdout
+
+        if re.fullmatch(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}', ref):
+            commit = ref.lower()
+            object_format = 'sha256' if len(commit) == 64 else 'sha1'
+            run_git('init', '--quiet', f'--object-format={object_format}', checkout)
+            run_git('--git-dir', checkout / '.git', 'fetch', '--quiet', '--depth', '1', '--no-tags',
+                    '--', repository, commit)
+            resolved = run_git('-C', checkout, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}').strip()
+            if resolved != commit.encode('ascii'):
+                raise RuntimeError(f'{fetch_error} The fetched object did not match the requested commit.')
+            run_git('-C', checkout, 'checkout', '--quiet', '--detach', commit, '--')
+        else:
+            run_git('clone', '--quiet', '--depth', '1', '--single-branch', '--branch', ref,
+                    '--', repository, checkout)
         install_package(checkout / PACKAGE, directory, upgrade=upgrade)
 
 

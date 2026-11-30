@@ -109,6 +109,80 @@ test('a passing receipt requires a matching source snapshot', t => {
   assert.equal(f.quality().status, 0);
 });
 
+test('new plan terms require explicit path classifications and approved verifiers', t => {
+  const f = fixture(t);
+  delete f.record.plan.approval.termsSha256;
+  f.save();
+  blocked(f.cli('terms', 'task.json'), /schemaVersion/i);
+  f.record.schemaVersion = 2;
+  f.write('scope.json', f.record.plan.scope);
+  f.record.inventory = f.run('capture', 'scope.json');
+  for (const quality of [
+    {checks: ['tests']},
+    {checks: ['tests'], verifiers: {tests: {command: 'node --test'}}},
+  ]) {
+    f.record.quality = quality;
+    f.save();
+    blocked(f.cli('terms', 'task.json'), /verifier|paths/i);
+  }
+  Object.assign(f.record.quality, {testPaths: ['tests'], productionPaths: []});
+  f.save();
+  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.save();
+  f.write('src/main.js', 'export const value = 2;\n');
+  f.checks(f.candidate());
+  blocked(f.quality(), /unclassified.*src\/main\.js/i);
+  f.write('src/main.js', 'export const value = 1;\n');
+  f.record.quality.nonCodePaths = ['src/usage.md'];
+  f.save();
+  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.save();
+  f.write('src/usage.md', 'Documentation for the task\n');
+  f.checks(f.candidate());
+  assert.equal(f.quality().status, 0);
+});
+
+test('Git-normalized candidates preserve exact test witnesses across worktree, index and commit', t => {
+  const f = fixture(t);
+  f.write('.gitattributes', '*.js text eol=crlf\n');
+  f.git('add', '.gitattributes');
+  f.commit();
+  rmSync(join(f.cwd, 'src/main.js'));
+  f.git('checkout', '--', 'src/main.js');
+  assert.match(readFileSync(join(f.cwd, 'src/main.js'), 'utf8'), /\r\n/);
+  assert.equal(f.git('diff', '--name-only'), '');
+  f.record.schemaVersion = 2;
+  f.write('scope.json', f.record.plan.scope);
+  f.record.inventory = f.run('capture', 'scope.json');
+  f.record.quality = {checks: ['tests'], verifiers: {tests: {command: 'node --test'}},
+    testPaths: ['tests'], productionPaths: ['src']};
+  f.save();
+  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.write('tests/new.js', '// expected behavior\r\n');
+  f.write('witness.json', ['tests/new.js']);
+  const witness = f.run('capture', 'witness.json').files[0];
+  assert.equal(witness.sha256, f.source('tests/new.js').sha256);
+  const test_blobs = {'tests/new.js': witness.blob};
+  f.record.red = {...f.red('tests/new.js', {test_blobs}), test_blobs};
+  f.save();
+  f.write('src/main.js', 'export const value = 2;\r\n');
+  const worktree = f.candidate();
+  f.checks(worktree);
+  f.write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['tests/*'], production_patterns: ['src/*']});
+  const active = f.run('activate', 'task.json');
+  f.write('.overdrive/guardrail.json', {...active, red: f.record.red});
+  assert.deepEqual(f.checkEdit('src/main.js'), {});
+  f.git('add', 'src', 'tests');
+  assert.equal(f.candidate('index').digest, worktree.digest);
+  assert.equal(f.quality('index').status, 0, f.quality('index').stderr);
+  f.write('tests/new.js', '// expected behavior\n');
+  blocked(f.quality('index'), /failing-test evidence/i);
+  f.write('tests/new.js', '// expected behavior\r\n');
+  f.commit();
+  assert.equal(f.candidate('commit').digest, worktree.digest);
+  assert.equal(f.quality('commit').status, 0, f.quality('commit').stderr);
+});
+
 test('Quality evidence must use the verifier in the approved terms', t => {
   const f = fixture(t, {quality: {verifiers: {tests: {command: 'node --test'}}}});
   f.write('src/main.js', 'export const value = 2;\n');

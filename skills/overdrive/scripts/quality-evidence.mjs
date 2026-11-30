@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assertText, candidate, capture, git, inScope, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { assertText, candidate, capture, git, GIT_INVENTORY_FORMAT, inScope, repoPath, sha256, verifyProof } from './evidence.mjs';
 
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -81,7 +81,7 @@ export function verifyQualityEvidence(root, record, current, receipts) {
   }
 }
 
-export function verifyRedResult(root, red, base) {
+export function verifyRedResult(root, red, base, normalized = false) {
   const label = 'failing-test evidence';
   assertText(red?.command, 'verifier command for ' + label);
   const data = snapshot(root, red.source, label);
@@ -102,6 +102,17 @@ export function verifyRedResult(root, red, base) {
     throw new Error('Failing-test evidence does not match the saved test SHA-256 snapshots');
   }
   for (const [path] of tests) repoPath(path);
+  if (normalized) {
+    const blobs = red.test_blobs;
+    const savedBlobs = data.test_blobs;
+    if (!blobs || typeof blobs !== 'object' || Array.isArray(blobs) ||
+        !savedBlobs || typeof savedBlobs !== 'object' || Array.isArray(savedBlobs) ||
+        Object.keys(blobs).length !== tests.length ||
+        Object.keys(savedBlobs).length !== tests.length || tests.some(([path]) =>
+          typeof blobs[path] !== 'string' || !gitObject.test(blobs[path]) || savedBlobs[path] !== blobs[path])) {
+      throw new Error('Failing-test evidence needs matching Git blob IDs for all test witnesses');
+    }
+  }
 }
 
 function policyPaths(root, policy, paths, preexisting) {
@@ -132,11 +143,13 @@ function testAtIndex(root, path) {
   const entry = entries.find(line => line.slice(line.indexOf('\t') + 1) === path);
   const [mode, object, stage] = entry?.split('\t', 1)[0].split(' ') ?? [];
   if (stage === '0' && ['100644', '100755'].includes(mode)) {
-    return {mode, sha256: sha256(git(root, 'cat-file', 'blob', object))};
+    return {mode, blob: object, sha256: sha256(git(root, 'cat-file', 'blob', object))};
   }
 }
 
 export function verifyTestIntegrity(root, record, current, policy = null, evidence = {}) {
+  const format = record.inventory.format;
+  const normalized = format === GIT_INVENTORY_FORMAT;
   const red = record.red ?? evidence?.red;
   const corrections = record.test_corrections ?? evidence?.test_corrections;
   const knownTests = record.quality.testPaths ?? [];
@@ -150,13 +163,18 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   const classified = policyPaths(root, policy, paths, preexisting);
   const isTest = path => classified.tests.has(path) || inScope(path, knownTests);
   const isProduction = path => !isTest(path) && (classified.production.has(path) || inScope(path, knownProduction));
+  if (record.schemaVersion === 2) {
+    const nonCode = record.quality.nonCodePaths ?? [];
+    const unclassified = current.files.filter(({path}) => !isTest(path) && !isProduction(path) && !inScope(path, nonCode));
+    if (unclassified.length) throw new Error('Unclassified candidate paths: ' + unclassified.map(file => file.path).join(', '));
+  }
   const changedTests = current.files.filter(file => isTest(file.path));
   const addedTests = changedTests.filter(file => file.status === 'added');
   const baselineTests = current.base && addedTests.length ?
-    new Set(capture(root, addedTests.map(file => file.path), current.base).files.map(file => file.path)) : new Set();
-  for (const {path, status, sha256: hash, mode} of changedTests) {
+    new Set(capture(root, addedTests.map(file => file.path), current.base, format).files.map(file => file.path)) : new Set();
+  for (const {path, status, sha256: hash, mode, blob} of changedTests) {
     const starting = before.get(path);
-    if (starting?.sha256 === hash && starting?.mode === mode) continue;
+    if ((normalized ? starting?.blob === blob : starting?.sha256 === hash) && starting?.mode === mode) continue;
     if (status !== 'added' || starting || baselineTests.has(path)) {
       verifyCorrection(root, record, current, path, corrections?.[path]);
     }
@@ -171,10 +189,12 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
     throw new Error('Missing or stale failing-test evidence for the approved plan');
   }
   assertText(red.evidence, 'failing-test evidence reference');
-  verifyRedResult(root, red, current.base);
+  verifyRedResult(root, red, current.base, normalized);
   const unchanged = witnesses.map(([path]) => path).filter(path => !changed.has(path));
   const committed = current.commit && unchanged.length ?
-    new Map(capture(root, unchanged, current.commit).files.map(file => [file.path, file])) : new Map();
+    new Map(capture(root, unchanged, current.commit, format).files.map(file => [file.path, file])) : new Map();
+  const rawWitnesses = normalized && !current.commit ? new Map(capture(root,
+    witnesses.map(([path]) => path), undefined, format).files.map(file => [file.path, file])) : null;
   for (const [path, digest] of witnesses) {
     if (!inScope(path, record.inventory.scope) || isProduction(path) || (testsClassified && !isTest(path))) {
       throw new Error('Failing-test evidence needs valid test hashes within the approved scope: ' + path);
@@ -183,9 +203,11 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
     if (!file) {
       if (current.commit) file = committed.get(path);
       else if (current.view === 'index') file = testAtIndex(root, path);
-      else file = before.get(path);
+      else file = rawWitnesses?.get(path) ?? before.get(path);
     }
-    if (file?.sha256 !== digest || !['100644', '100755'].includes(file.mode)) {
+    const identityMatches = normalized ? file?.blob === red.test_blobs[path] &&
+      (!rawWitnesses || rawWitnesses.get(path)?.sha256 === digest) : file?.sha256 === digest;
+    if (!identityMatches || !['100644', '100755'].includes(file?.mode)) {
       throw new Error('Refresh failing-test evidence because ' + path + ' is missing or changed');
     }
   }

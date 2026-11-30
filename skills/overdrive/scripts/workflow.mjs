@@ -3,7 +3,7 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertText, candidate, capture, checkApprovals, gitBase, proof,
+  assertText, candidate, capture, checkApprovals, gitBase, GIT_INVENTORY_FORMAT, proof,
   repoJson, termsDigest, verifyProof, worktree,
 } from './evidence.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
@@ -56,7 +56,7 @@ export function checkedCandidate(root, record, view, revision, lineage) {
   return candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
 }
 
-function quality(root, record, receipts, view = 'worktree', revision, lineage) {
+export function quality(root, record, receipts, view = 'worktree', revision, lineage) {
   if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
@@ -237,22 +237,28 @@ function main([command, ...args]) {
   if (command === 'proof' && [1, 3].includes(args.length)) return proof(process.cwd(), ...args);
   const root = worktree();
   if (command === 'capture' && [1, 2].includes(args.length)) {
-    return capture(root, repoJson(root, args[0]), args[1]);
+    return capture(root, repoJson(root, args[0]), args[1], GIT_INVENTORY_FORMAT);
   }
   if (command === 'verify-proof' && args.length === 1) {
     verifyProof(root, JSON.parse(args[0]));
     return {verified: true};
   }
   if (command === 'verify-red' && args.length === 1) {
-    const {red, base} = JSON.parse(args[0]);
-    verifyRedResult(root, red, base);
+    const {red, base, schemaVersion} = JSON.parse(args[0]);
+    verifyRedResult(root, red, base, schemaVersion === 2);
     return {verified: true};
   }
   if (command === 'handoff' && args.length === 1) return checkHandoff(root, repoJson(root, args[0]));
   const [path, evidence, view, revision] = args;
   if (!path) throw new Error('Supply the task evidence record path');
   const record = repoJson(root, path);
-  if (command === 'terms' && args.length === 1) return {sha256: termsDigest(record)};
+  if (command === 'terms' && args.length === 1) {
+    const digest = termsDigest(record);
+    if (record.schemaVersion !== 2 && record.plan.approval?.termsSha256 !== digest) {
+      throw new Error('New or revised plan terms require workflow schemaVersion 2');
+    }
+    return {sha256: digest};
+  }
   if (command === 'approval' && args.length === 1) {
     const approved = checkedApproval(root, record);
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');

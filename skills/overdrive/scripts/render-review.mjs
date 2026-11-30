@@ -1,5 +1,34 @@
-import { link, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { repoPath } from './evidence.mjs';
+
+export async function directories(root, path, create = false) {
+  let current = root;
+  for (const segment of repoPath(path).split('/')) {
+    current = join(current, segment);
+    if (create) await mkdir(current).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    const stat = await lstat(current).catch(error => {
+      if (!create && error.code === 'ENOENT') return null;
+      throw error;
+    });
+    if (!stat) return null;
+    if (!stat.isDirectory()) throw new Error('Expected a direct workspace directory: ' + current);
+  }
+  return current;
+}
+
+export async function entries(path) {
+  return path ? readdir(path, {withFileTypes: true}) : [];
+}
+
+export async function directFile(path) {
+  const stat = await lstat(path).catch(error => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (stat && !stat.isFile()) throw new Error('Expected a direct review file: ' + path);
+  return stat;
+}
 
 export async function renderReview(template, dataMarker, data, output) {
   const [html, style, graph] = await Promise.all([

@@ -33,17 +33,22 @@ class InstallerTest(unittest.TestCase):
                 if path.is_file() and path.suffix != '.pyc'
                 and path.name != '.DS_Store' and path != root / RECEIPT}
 
-    def make_git_source(self):
+    def make_git_source(self, *, object_format=None):
         source = self.root / 'source'
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(source)], check=True)
+        options = [] if object_format is None else [f'--object-format={object_format}']
+        subprocess.run(['git', 'init', '-q', '-b', 'main', *options, str(source)], check=True)
         skill = source / 'skills' / 'overdrive'
         shutil.copytree(PACKAGE, skill)
         (skill / 'SKILL.md').write_text('# Overdrive from the Git fixture\n')
+        self.commit_source(source)
+        return source
+
+    def commit_source(self, source):
         git = ['git', '-C', str(source)]
         subprocess.run([*git, 'add', 'skills'], check=True)
         subprocess.run([*git, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
                         '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], check=True)
-        return source
+        return subprocess.check_output([*git, 'rev-parse', 'HEAD'], text=True).strip()
 
     @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
     def test_installs_from_public_git_source_by_default_even_in_a_checkout(self):
@@ -236,6 +241,71 @@ class InstallerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Could not fetch Hamon', result.stderr)
         self.assertFalse(failed_destination.exists())
+
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
+    def test_exact_older_commit_can_adopt_a_legacy_install_before_upgrading(self):
+        source = self.make_git_source()
+        base = self.root / 'downloaded'
+        skill = base / 'overdrive'
+        repository = source.name
+        installed = self.install('--repo', repository, '--dest', base)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        (skill / RECEIPT).unlink()
+        original = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+        (source / 'skills' / 'overdrive' / 'SKILL.md').write_text('# New Head\n')
+        self.commit_source(source)
+
+        adopted = self.install('--repo', repository, '--ref', original.upper(), '--upgrade', '--dest', base)
+        self.assertEqual(adopted.returncode, 0, adopted.stderr)
+        self.assertIn('Adopted', adopted.stdout)
+        self.assertEqual((skill / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
+
+        upgraded = self.install('--repo', repository, '--upgrade', '--dest', base)
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertEqual((skill / 'SKILL.md').read_text(), '# New Head\n')
+        (backup,) = base.glob('.hamon-overdrive-backup-*/overdrive')
+        self.assertEqual((backup / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
+
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
+    def test_full_commit_selection_rejects_a_matching_tag_name_with_a_different_commit(self):
+        source = self.make_git_source()
+        base = self.root / 'downloaded'
+        nonexistent = 'a3' * 20
+        subprocess.run(['git', '-C', str(source), '-c', 'tag.gpgsign=false', 'tag', nonexistent], check=True)
+
+        result = self.install('--repo', source.as_uri(), '--ref', nonexistent, '--dest', base)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Could not fetch Hamon', result.stderr)
+        self.assertFalse(base.exists())
+
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
+    def test_full_commit_selection_supports_a_sha256_git_source(self):
+        probe = subprocess.run(['git', 'init', '-q', '--object-format=sha256', str(self.root / 'probe')],
+                               capture_output=True, text=True)
+        if probe.returncode:
+            self.skipTest('Git SHA-256 repositories are unavailable')
+        source = self.make_git_source(object_format='sha256')
+        commit = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
+        base = self.root / 'downloaded'
+
+        self.assertEqual(len(commit), 64)
+        result = self.install('--repo', source.as_uri(), '--ref', commit, '--dest', base)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((base / 'overdrive' / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
+
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
+    def test_full_commit_selection_does_not_peel_an_annotated_tag_object(self):
+        source = self.make_git_source()
+        git = ['git', '-C', str(source)]
+        subprocess.run([*git, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                        '-c', 'tag.gpgsign=false', 'tag', '-a', 'v1', '-m', 'fixture tag'], check=True)
+        tag_object = subprocess.check_output([*git, 'rev-parse', 'refs/tags/v1'], text=True).strip()
+        base = self.root / 'downloaded'
+
+        result = self.install('--repo', source.as_uri(), '--ref', tag_object, '--dest', base)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('did not match the requested commit', result.stderr)
+        self.assertFalse(base.exists())
 
     def test_local_rejects_git_source_arguments(self):
         for option, value in (('--repo', 'remote'), ('--ref', 'main')):

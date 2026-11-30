@@ -22,14 +22,36 @@ Use these playbooks locally or alongside the relevant method from the [companion
 
 ## Recurring issues and rework
 
-1. At a gate, stage change, pause, or handoff, record each new material issue or instance of unplanned rework in the active task record or its existing finding. Capture the stage or affected check, symptom, impact, and a link to the evidence or decision. Keep the first occurrence so it can be matched later.
-2. Compare the new observation with relevant entries in the same task and related `.overdrive/tasks/` records or their linked handoffs. Match on the same failure mechanism or the same unmet condition in comparable circumstances. Flag a pattern after two evidenced, distinct occurrences. A failure that returns after a fix or after a distinct corrective attempt can qualify. Duplicate reports, a retry of the same unresolved check, expected TDD failures, and approved scope changes alone do not count. Describe a recurring symptom as such when its cause is still unknown.
-3. Surface a new pattern in the current conversation at the next progress update, pause, or handoff, whichever comes first. Notify the user immediately if the pattern needs their decision or blocks progress. Include what repeated, the number of observed occurrences and their evidence links, the impact on the current task, and the recommended next action and owner.
-4. Record the alert with its evidence in the existing task record and use linked prior alerts to avoid repeating it across sessions or tasks. Add subsequent occurrences to the evidence. Alert again if a mitigation fails, the issue reopens, or the impact or next action changes materially. Use the existing [Technical RCA](#technical-rca) criteria to route diagnosis. Link an existing prevention task or propose it for grooming under the ordinary review path. A recurrence alert leaves approved scope, gate decisions, and delivery authorization with their existing owners.
+1. At a gate, stage change, pause, or handoff, record each new material issue or instance of unplanned rework in the active task record or its existing finding. Capture the stage or affected check, symptom, impact, and a link to the evidence or decision. Preserve each observation's evidence in a separate file under `.overdrive/evidence/`.
+2. Compare the observation with entries in the same task and related `.overdrive/tasks/` records or their linked handoffs. Reuse a stable pattern key for the same failure mechanism or unmet condition in comparable circumstances. Describe a recurring symptom as such when its cause is still unknown. Give each distinct episode a stable occurrence ID and reuse it when resuming or repeating a report. A failure that returns after a fix or a distinct corrective attempt can qualify. Duplicate reports, a retry of the same unresolved check, expected TDD failures, and approved scope changes alone do not count.
+3. Run the helper at the task update. When it reports `pending: true` after two verified occurrences, surface the pattern in the current conversation at the next progress update, pause, or handoff, whichever comes first. Notify the user immediately if the pattern needs their decision or blocks progress. Include what repeated, the count and evidence links, the impact on the current task, and the recommended next action and owner.
+4. After reporting the pattern, acknowledge it and link the returned alert receipt from the task record. Record later occurrences against the same pattern. Supply a stable `change` ID when a mitigation fails, the issue reopens, or impact or next action changes materially after an acknowledged alert. Use the [Technical RCA](#technical-rca) criteria to route diagnosis. Link an existing prevention task or propose it for grooming under the ordinary review path. A recurrence alert leaves approved scope, gate decisions, and delivery authorization with their existing owners.
+
+Run the commands from the Git worktree. The example uses a project skill installation and an already saved evidence file.
+
+~~~shell
+recurrence=.agents/skills/overdrive/scripts/recurrence.mjs
+node "$recurrence" record '{
+  "pattern": "quality-run-uses-old-candidate",
+  "occurrence": "T2/quality-run-57",
+  "task": "T2",
+  "stage": "Quality",
+  "symptom": "Hosted run 57 tested the previous candidate.",
+  "impact": "The current candidate needs a new verifier run.",
+  "evidence": ".overdrive/evidence/T2/quality-run-57.json"
+}'
+node "$recurrence" inspect quality-run-uses-old-candidate
+# After reporting a pending alert in the conversation:
+node "$recurrence" acknowledge quality-run-uses-old-candidate
+~~~
+
+The helper compares occurrence IDs and evidence digests for the supplied pattern. Save evidence that identifies each attempt so a copied report cannot produce a second occurrence. If a previous finding has durable evidence, record it once using its original occurrence ID. Omit excluded observations or pass `classification` as `retry`, `expected-red`, or `approved-scope-change`. Link the returned observation path from the finding. Repair or restore evidence listed in `unavailableEvidence` before relying on those observations.
+
+For a material change without a new occurrence, set `classification` to `material-change` and record evidence for the change. For a new occurrence that also changes the situation materially, use the ordinary classification. Pass the recorded `change` ID as the final argument to `inspect` or `acknowledge` for that alert. Receipts persist under `.overdrive/evidence/recurrence/`, so later sessions can recover or deduplicate alerts. Carry the receipts and their source evidence with the task records when moving to a different worktree. `inspect` is read-only and can be used during status or review.
 
 ### Turn recurrence into a regression scenario
 
-When the human authorizes prevention work, add a reproducible scenario to the workflow evaluation. Use a sanitized or synthetic fixture. Capture starting task state, triggering action, expected checkpoint and owner, and the evidence that would show the old failure. Put executable transition cases alongside [workflow scenarios](../tests/workflow.test.mjs). For agent decisions that need a human evaluation, record the same inputs and expected observable decision in the improvement task.
+When the human authorizes prevention work, add a reproducible scenario to the workflow evaluation. Use a sanitized or synthetic fixture. Capture starting task state, triggering action, expected checkpoint and owner, and the evidence that would show the old failure. Put executable transition cases alongside the [workflow scenarios](../tests/workflow.test.mjs). The [recurrence tests](../tests/recurrence.test.mjs) exercise independent checkpoint processes, evidence deduplication, and saved alerts. For agent decisions that need a human evaluation, record the same inputs and expected observable decision in the improvement task.
 
 Run the scenario on the current baseline before revising the workflow. If the task uses Autoresearch, compare baseline and trials against the same scenarios, scoring, and regression checks from the approved plan. Attach outcomes to the task and apply the ordinary roadmap, plan, and Quality rules to any proposed change. [Bounded experiments](experiments.md).
 

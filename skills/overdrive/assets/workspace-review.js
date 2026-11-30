@@ -51,245 +51,10 @@
         flowName: 'Resource dependencies and plan evidence',
         evidenceStep: {id: 'Plan evidence', name: 'Plan and policy results'},
         snapshots: evidence.infrastructure || [],
-        rows: {decision: 'Quality decision', source: 'Candidate and base', artifact: 'Terraform plan', handoff: 'Git endpoint'},
+        rows: {decision: 'Quality decision', source: 'Candidate and base', artifact: 'Saved evidence', handoff: 'Git endpoint'},
       },
     };
-    const sourceLabels = {state: 'State file', plan: 'Plan file', ast: 'IaC AST'};
-
-    function object(value) {
-      return value !== null && typeof value === 'object' && !Array.isArray(value);
-    }
-    function list(value) {
-      return Array.isArray(value) ? value : [];
-    }
-    function address(value) {
-      return typeof value === 'string' && value.trim() ? value : undefined;
-    }
-    function dependencies(value) {
-      return Array.isArray(value) ? [...new Set(value.filter(address))] : undefined;
-    }
-    function declaration(id) {
-      return id.replace(/ \(deposed [^)]+\)$/, '').replace(/\[(?:"(?:\\.|[^"\\])*"|\d+)\]/g, '');
-    }
-    function resourceObjectId(id, deposed) {
-      return address(deposed) ? id + ' (deposed ' + deposed + ')' : id;
-    }
-    function moduleResources(rootModule) {
-      const resources = [];
-      const pending = [rootModule];
-      while (pending.length) {
-        const module = pending.pop();
-        if (!object(module)) continue;
-        resources.push(...list(module.resources));
-        pending.push(...list(module.child_modules));
-      }
-      return resources.filter(resource => address(resource?.address));
-    }
-    function readState(document) {
-      if (document?.version === 4 && Array.isArray(document.resources)) {
-        const entries = new Map();
-        for (const resource of document.resources) {
-          if (!address(resource?.type) || !address(resource?.name) || !['managed', 'data'].includes(resource.mode)) continue;
-          const prefix = address(resource.module) ? resource.module + '.' : '';
-          const base = prefix + (resource.mode === 'data' ? 'data.' : '') + resource.type + '.' + resource.name;
-          for (const instance of list(resource.instances)) {
-            if (!object(instance)) continue;
-            const key = instance.index_key;
-            const indexed = typeof key === 'string' || Number.isInteger(key);
-            const id = base + (indexed ? '[' + JSON.stringify(key) + ']' : '');
-            entries.set(resourceObjectId(id, instance.deposed), {
-              dependencies: dependencies(instance.dependencies),
-            });
-          }
-        }
-        return entries;
-      }
-      if (typeof document?.format_version === 'string' && object(document.values)) {
-        return new Map(moduleResources(document.values.root_module).map(resource => [
-          resource.address, {dependencies: dependencies(resource.depends_on)},
-        ]));
-      }
-      throw new Error('Use a Terraform v4 state file or a Terraform state JSON export.');
-    }
-    function actionLabel(actions) {
-      const labels = {'no-op': 'Unchanged', create: 'Create', update: 'Update in place',
-        delete: 'Destroy', read: 'Read', forget: 'Remove from state'};
-      if (actions.includes('create') && actions.includes('delete')) return 'Replace';
-      return actions.map(action => Object.hasOwn(labels, action) ? labels[action] : 'Other action').join(' → ');
-    }
-    function planDeclarations(rootModule) {
-      const result = new Map();
-      const pending = [{module: rootModule, prefix: ''}];
-      while (pending.length) {
-        const {module, prefix} = pending.pop();
-        if (!object(module)) continue;
-        for (const resource of list(module.resources)) {
-          if (!address(resource?.address)) continue;
-          const id = prefix + resource.address;
-          result.set(id, {prefix, explicit: dependencies(resource.depends_on), expressions: resource.expressions});
-        }
-        for (const [name, call] of Object.entries(module.module_calls || {})) {
-          if (call?.module) pending.push({module: call.module, prefix: prefix + 'module.' + name + '.'});
-        }
-      }
-      for (const [id, resource] of result) {
-        const links = new Set(resource.explicit || []);
-        const expressions = Object.values(resource.expressions || {});
-        for (const expression of expressions) {
-          for (const reference of list(expression?.references).filter(address)) {
-            const parts = declaration(resource.prefix + reference).split('.');
-            while (parts.length >= 2) {
-              const dependency = parts.join('.');
-              if (result.has(dependency)) {
-                if (dependency !== id) links.add(dependency);
-                break;
-              }
-              parts.pop();
-            }
-          }
-        }
-        resource.dependencies = links.size || resource.explicit ? [...links] : undefined;
-      }
-      return result;
-    }
-    function readPlanChecks(groups) {
-      const statuses = {pass: 'Passed', fail: 'Failed', error: 'Error', unknown: 'Unknown'};
-      return list(groups).flatMap(group => {
-        const instances = list(group?.instances).filter(item => address(item?.address?.to_display));
-        return (instances.length ? instances : [group]).flatMap(check => {
-          const name = address(check?.address?.to_display);
-          if (!name) return [];
-          const status = typeof check.status === 'string' && Object.hasOwn(statuses, check.status)
-            ? statuses[check.status] : 'Not recorded';
-          const problems = list(check.problems).length;
-          let detail = '';
-          if (!instances.length) detail = 'Object-level status. No instance results were included.';
-          else if (status === 'Unknown') detail = 'Terraform could not determine the result at plan time.';
-          else if (problems) detail = problems + (problems === 1 ? ' reported problem' : ' reported problems');
-          return [{name, status, detail}];
-        });
-      });
-    }
-    function plannedAttributes(change) {
-      const attributes = new Map();
-      const container = value => object(value) || Array.isArray(value);
-      const parts = value => container(value) ? Object.keys(value) : [];
-      const at = (value, key) => container(value) && Object.hasOwn(value, key) ? value[key] : undefined;
-      function read(path, before, after, unknown, beforeSensitive, afterSensitive) {
-        const field = path || '(value)';
-        if (beforeSensitive === true || afterSensitive === true) {
-          attributes.set(field, null);
-          return;
-        }
-        if (unknown === true) {
-          attributes.set(field, 'unknown');
-          return;
-        }
-        const keys = new Set([...parts(before), ...parts(after), ...parts(unknown)]);
-        if (keys.size) {
-          const array = Array.isArray(before) || Array.isArray(after);
-          for (const key of keys) {
-            const child = array ? path + '[' + key + ']'
-              : /^[A-Za-z_][\w-]*$/.test(key) ? (path ? path + '.' : '') + key
-                : path + '[' + JSON.stringify(key) + ']';
-            read(child, at(before, key), at(after, key), at(unknown, key),
-              at(beforeSensitive, key), at(afterSensitive, key));
-          }
-        } else if (JSON.stringify(before) !== JSON.stringify(after)) {
-          // Keep comparisons local and never render or persist these value signatures.
-          attributes.set(field, JSON.stringify([typeof before, before, typeof after, after]));
-        }
-      }
-      read('', change.before, change.after, change.after_unknown, change.before_sensitive, change.after_sensitive);
-      return attributes;
-    }
-    function readPlan(document) {
-      if (typeof document?.format_version !== 'string' ||
-          (!Array.isArray(document.resource_changes) && !object(document.planned_values))) {
-        throw new Error('Use a Terraform plan exported with terraform show -json.');
-      }
-      const declarations = planDeclarations(document.configuration?.root_module);
-      const entries = new Map();
-      const changes = list(document.resource_changes).filter(item => address(item?.address));
-      const outputChanges = Object.entries(object(document.output_changes) ? document.output_changes : {})
-        .map(([name, change]) => ({name, action: actionLabel(list(change?.actions)), change}))
-        .filter(output => output.action && output.action !== 'Unchanged');
-      const resources = [
-        ...moduleResources(document.prior_state?.values?.root_module),
-        ...moduleResources(document.planned_values?.root_module),
-        ...changes,
-      ];
-      for (const resource of resources) {
-        const id = resourceObjectId(resource.address, resource.deposed);
-        const actions = list(resource.change?.actions).filter(action => typeof action === 'string');
-        let planned = actionLabel(actions);
-        if (actions.length === 1 && actions[0] === 'no-op' && resource.change.importing) planned = 'Import';
-        if (actions.length === 1 && actions[0] === 'no-op' && address(resource.previous_address)) planned = 'Move';
-        entries.set(id, {
-          dependencies: dependencies(resource.depends_on) ?? entries.get(id)?.dependencies ?? declarations.get(declaration(resource.address))?.dependencies,
-          planned: planned || undefined,
-        });
-      }
-      const actions = changes.flatMap(item => list(item.change?.actions));
-      const count = action => actions.filter(value => value === action).length;
-      const summary = Array.isArray(document.resource_changes)
-        ? [count('create') + ' to add', count('update') + ' to change', count('delete') + ' to destroy']
-        : ['Resource actions unavailable'];
-      if (count('forget')) summary.push(count('forget') + ' to remove from state');
-      if (count('read')) summary.push(count('read') + ' to read');
-      if (outputChanges.length) summary.push(outputChanges.length + (outputChanges.length === 1 ? ' output change' : ' output changes'));
-      const planAttributes = new Map();
-      for (const item of changes) {
-        const id = resourceObjectId(item.address, item.deposed);
-        const planned = entries.get(id)?.planned;
-        if (planned && planned !== 'Unchanged') planAttributes.set(id, plannedAttributes(item.change));
-      }
-      for (const output of outputChanges) planAttributes.set('output.' + output.name, plannedAttributes(output.change));
-      const errored = document.errored === true;
-      return {
-        entries,
-        summary: errored ? 'Terraform plan errored. Changes may be incomplete.' : summary.join(', '),
-        verification: errored ? 'Terraform marked this plan as errored.' : 'Plan loaded. Policy results were not imported.',
-        testCases: readPlanChecks(document.checks),
-        errored,
-        outputs: outputChanges.map(({name, action}) => [name, action]),
-        planAttributes,
-      };
-    }
-    function readAst(document) {
-      if (!Array.isArray(document?.resources) || document.resources.some(resource => !address(resource?.address))) {
-        throw new Error('Use an IaC AST index with a resources array and a resource address in each record.');
-      }
-      return new Map(document.resources.map(resource => {
-        const file = address(resource.file);
-        const path = file && Number.isInteger(resource.line) && resource.line > 0 ? file + ':' + resource.line : file;
-        return [resource.address, {path, dependencies: dependencies(resource.dependencies)}];
-      }));
-    }
-    function resolveResources(documents) {
-      const {state, plan, ast} = documents;
-      const instances = new Set([...state.keys(), ...plan.keys()]);
-      const deployedDeclarations = new Set([...instances].map(declaration));
-      const ids = [...instances, ...[...ast.keys()].filter(id => !deployedDeclarations.has(id) && !instances.has(id))];
-      return ids.map(id => {
-        const records = {state: state.get(id), plan: plan.get(id), ast: ast.get(id) ?? ast.get(declaration(id))};
-        const inventory = Object.keys(sourceLabels).find(source => records[source]);
-        const dependencySource = Object.keys(sourceLabels).find(source => records[source]?.dependencies !== undefined);
-        const pathSource = Object.keys(sourceLabels).find(source => records[source]?.path !== undefined);
-        const planned = records.plan?.planned;
-        return {
-          id,
-          name: records.plan?.name || id,
-          state: planned ?? (records.state ? 'Recorded in state' : sourceLabels[inventory]),
-          planned,
-          kind: ['Replace', 'Destroy', 'Remove from state'].includes(planned) ? 'destructive' : 'neutral',
-          checks: records.plan?.checks || [],
-          path: records[pathSource]?.path,
-          dependencies: records[dependencySource]?.dependencies,
-          provenance: {inventory, dependencySource, pathSource},
-        };
-      });
-    }
+    const {sourceLabels, readSources, makeSnapshot} = infrastructureReview;
 
     function snapshotForTrack(snapshot, track = 'frontend') {
       return snapshot?.frontend ? {...snapshot, ...snapshot[track]} : snapshot;
@@ -459,8 +224,21 @@
       const detail = element('div');
       detail.append(element('h3', '', title), element('p', 'ov-time', context),
         element('p', 'ov-home-evidence', evidence));
-      row.append(category, detail, overviewAction(item));
+      if (item.facts?.length) detail.append(facts(item.facts));
+      if (item.file) {
+        const link = element('a', 'ov-task-link ov-icon-label', 'Read task record');
+        link.href = '../tasks/' + encodeURIComponent(item.file.split('/').at(-1));
+        detail.append(link);
+      }
+      row.append(category, detail);
+      if (item.tab) row.append(overviewAction(item));
       return row;
+    }
+    function qualityKind(status) {
+      if (['Passed', 'Approved', 'Checks verified'].includes(status)) return 'positive';
+      if (['Failed', 'Changes requested'].includes(status)) return 'destructive';
+      if (['Pending', 'Unverified', 'Stale evidence'].includes(status)) return 'attention';
+      return 'neutral';
     }
     function openItemGroup(title, items, empty, decisionGroup = false) {
       const group = element('div', 'ov-open-group');
@@ -508,9 +286,15 @@
           evidence: architecture.source, status: 'Not recorded', kind: 'attention', tab: 'architecture', revision: architecture.id,
           inspector: 'gates', action: 'View gates', actionIcon: 'shield-check'});
       }
+      if (architecture?.approval && !['Approved', 'Checks verified'].includes(architecture.qualityStatus)) {
+        issues.push({title: 'Quality needs attention', context: architecture.task + ' · ' + architecture.version,
+          evidence: architecture.fields.Verification || architecture.readiness, status: architecture.qualityStatus,
+          kind: qualityKind(architecture.qualityStatus), tab: 'architecture', revision: architecture.id,
+          inspector: 'gates', action: 'View gates', actionIcon: 'shield-check'});
+      }
       for (const plan of plans) {
         if (plan.planErrored) {
-          issues.push({title: 'Terraform plan errored', context: 'IaC ' + plan.id + ' · ' + plan.scope,
+          issues.push({title: 'Terraform plan errored', context: 'IaC ' + (plan.version || plan.id) + ' · ' + plan.scope,
             evidence: plan.fields.Verification, status: 'Errored', kind: 'destructive',
             tab: 'infrastructure', revision: plan.id, inspector: 'evidence', action: 'View evidence', actionIcon: 'file-search'});
         }
@@ -519,7 +303,7 @@
         const failed = checks.some(test => test.status === 'Failed' || test.status === 'Error');
         const only = checks.length === 1 ? checks[0] : null;
         issues.push({title: only?.name || checks.length + ' checks need attention',
-          context: 'IaC ' + plan.id + ' · ' + (plan.scope),
+          context: 'IaC ' + (plan.version || plan.id) + ' · ' + (plan.scope),
           evidence: only?.detail, status: only?.status || (failed ? 'Check failures' : 'Pending'),
           kind: failed ? 'destructive' : 'attention', tab: 'infrastructure', revision: plan.id,
           inspector: 'tests', action: 'View test cases', actionIcon: 'flask-conical'});
@@ -534,13 +318,33 @@
       panel.append(element('h2', '', 'Open decisions & issues'), columns);
       return panel;
     }
+    function currentTaskRow(checkpoint, roadmap, architecture) {
+      if (!checkpoint) return element('p', 'ov-home-empty', 'No current workspace task recorded.');
+      const task = roadmap?.nodes.find(node => node.id === checkpoint.id);
+      const statuses = {pending: 'Pending', 'in-progress': 'In progress', blocked: 'Blocked', paused: 'Paused', done: 'Done (recorded)'};
+      const stages = {groom: 'Groom', plan: 'Plan', implementation: 'Implementation', review: 'Review',
+        quality: 'Quality', handoff: 'Handoff', done: 'Done'};
+      const status = statuses[checkpoint.status] || (task ? task.state + ' in ' + roadmap.version : 'Status not recorded');
+      const action = architecture ? {tab: 'architecture', revision: architecture.id, inspector: 'gates', action: 'View candidate gates'} :
+        task ? {tab: 'roadmap', revision: roadmap.id, node: task.id, action: 'Open task'} : {};
+      const details = [
+        ['Stage', stages[checkpoint.stage]], ['Owner', checkpoint.owner || task?.owner], ['Blocker', checkpoint.blocker],
+        ['Next action', checkpoint.next], ['Quality', architecture?.qualityStatus],
+        ['Git handoff', architecture?.handoff || architecture?.handoffStatus],
+        ['Architecture', checkpoint.candidate && !architecture ? 'No saved brief matches this checkpoint candidate.' : undefined],
+      ].filter(([, value]) => value);
+      return overviewRow({type: checkpoint.path ? 'Task checkpoint' : checkpoint.guarded ? 'Active task' : 'Roadmap',
+        title: task?.name || checkpoint.id, context: [checkpoint.id, task && 'Governing roadmap ' + roadmap.version].filter(Boolean).join(' · '),
+        evidence: task?.summary, status, kind: status.startsWith('Blocked') ? 'destructive' : status === 'Paused' ? 'attention' : 'neutral',
+        facts: details, file: checkpoint.path, ...action});
+    }
     function showOverview() {
       const roadmap = states.roadmap;
       const current = roadmap.snapshots.find(item => item.id === evidence.governingRoadmap);
-      const task = current?.nodes.find(node => node.id === evidence.currentTask?.id);
+      const checkpoint = evidence.currentTask;
       const design = states.design.snapshots.find(item => item.status === 'In review');
-      const activeCandidates = states.architecture.snapshots.filter(item => item.task === task?.id);
-      const architecture = activeCandidates[0] || states.architecture.snapshots[0];
+      const activeCandidate = states.architecture.snapshots.find(item => item.id === checkpoint?.architecture);
+      const architecture = activeCandidate || states.architecture.snapshots.find(item => !item.handoff);
       const snapshots = states.infrastructure.snapshots;
       const local = snapshots.filter(item => item.scope);
       const latestPlans = new Map();
@@ -553,11 +357,7 @@
       part('context').textContent = local.length ? 'Saved workspace evidence and local IaC snapshots' : 'Saved workspace evidence';
       const currentSection = element('section', 'ov-home-section ov-home-feature');
       const currentPanel = element('div', 'ov-panel');
-      currentPanel.append(task ? overviewRow({
-        type: 'Roadmap', title: task.name, context: task.id + ' · Governing roadmap ' + current.version,
-        evidence: task.summary, status: task.state + ' in ' + current.version, kind: task.state === 'Blocked' ? 'destructive' : 'neutral',
-        tab: 'roadmap', revision: current.id, node: task.id, action: 'Open task',
-      }) : element('p', 'ov-home-empty', 'No current roadmap task recorded.'));
+      currentPanel.append(currentTaskRow(checkpoint, current, activeCandidate));
       currentSection.append(element('h2', '', 'Current task'), currentPanel);
 
       const pending = element('section', 'ov-home-section');
@@ -577,14 +377,15 @@
       if (architecture && !architecture.handoff) {
         pendingPanel.append(overviewRow({
           type: 'Architecture', title: architecture.label, context: architecture.version + ' · ' + architecture.task,
-          evidence: architecture.fields.Verification, status: architecture.status, kind: architecture.kind,
+          evidence: architecture.fields.Verification, status: architecture.qualityStatus || architecture.status,
+          kind: qualityKind(architecture.qualityStatus),
           tab: 'architecture', revision: architecture.id, action: 'Review architecture',
         }));
       }
       for (const item of infrastructure) {
         pendingPanel.append(overviewRow({
           type: 'Infrastructure as Code', title: 'Review Terraform changes',
-          context: item.id + ' · ' + item.scope,
+          context: (item.version || item.id) + ' · ' + item.scope,
           evidence: item.fields['Planned changes'],
           status: item.planErrored ? 'Plan errored' : 'Review status unknown',
           kind: item.planErrored ? 'destructive' : 'attention',
@@ -648,7 +449,7 @@
       disclosure.open = open;
       const heading = element('summary', 'cursor-interaction');
       if (status) {
-        const kind = {Passed: 'positive', Pending: 'attention', 'Changes requested': 'destructive'}[status];
+        const kind = qualityKind(status);
         const title = element('span', 'ov-gate-title');
         title.append(element('span', '', name), badge(status, kind));
         heading.append(title);
@@ -682,17 +483,25 @@
       if (snapshot.plan) approve.push(['Task plan', snapshot.plan]);
       approve.push(...declaredGateFacts(rules.approve));
 
-      const quality = [['Decision', (snapshot.qualityStatus && snapshot.decision) || 'No Quality decision recorded']];
+      const human = snapshot.qualityDecision;
+      const decision = human ? (human.outcome === 'approved' ? 'Approved' : 'Changes requested') + ' · ' +
+        human.by + ' · ' + human.reference : snapshot.qualityDecisionIssue || 'No human Quality decision verified';
+      const quality = [['Decision', snapshot.sources ? snapshot.decision || 'No Quality decision recorded' : decision]];
       if (!reviewingDesign && snapshot.source) quality.push(['Candidate and base', snapshot.source]);
+      if (snapshot.qualityCandidate) quality.push(['Workflow candidate', snapshot.qualityCandidate]);
       if (reviewingDesign) quality.push(['Implementation evidence', 'No implementation candidate linked']);
-      else quality.push(['Verification evidence', snapshot.fields.Verification]);
+      else quality.push(['Check results', snapshot.fields.Verification]);
+      if (snapshot.readiness) quality.push(['Gate verification', snapshot.readiness]);
       if (snapshot.sources) {
         quality.push(
-          ['Terraform plan', snapshot.artifact || snapshot.sources.plan || 'Unavailable'],
+          ['Terraform plan', snapshot.sources.plan || 'Unavailable'],
           ['Apply record', snapshot.fields['Apply status']],
         );
+        if (snapshot.artifact) quality.push(['Saved evidence', snapshot.artifact]);
       }
-      if (snapshot.handoff) quality.push(['Git handoff', snapshot.handoff]);
+      if (snapshot.handoff || snapshot.handoffStatus) {
+        quality.push(['Git handoff', snapshot.handoff ? 'Verified · ' + snapshot.handoff : snapshot.handoffStatus]);
+      }
       quality.push(...declaredGateFacts(rules.quality));
       pane.append(
         gateDisclosure('Approve', approve, reviewingDesign, snapshot.approval ? 'Passed' : 'Not recorded'),
@@ -732,13 +541,14 @@
         return;
       }
       const source = mode === 'architecture' ? 'Recorded candidate check results' : 'Plan-time checks · ' + snapshot.sources.plan;
-      const counts = ['Passed', 'Failed', 'Error', 'Pending', 'Unknown', 'Not recorded']
+      const counts = ['Passed', 'Failed', 'Error', 'Pending', 'Stale', 'Unverified', 'Unknown', 'Not recorded']
         .map(status => [status, cases.filter(item => item.status === status).length])
         .filter(([, count]) => count)
         .map(([status, count]) => count + ' ' + status.toLowerCase());
       pane.append(element('p', 'ov-time', source), element('p', '', counts.join(' · ')));
       const rows = element('ul', 'ov-tests');
-      const badgeKinds = {Passed: 'positive', Failed: 'destructive', Error: 'destructive', Pending: 'attention', Unknown: 'attention'};
+      const badgeKinds = {Passed: 'positive', Failed: 'destructive', Error: 'destructive', Pending: 'attention',
+        Stale: 'attention', Unverified: 'attention', Unknown: 'attention'};
       for (const test of cases) {
         const row = element('li', 'ov-test-row');
         const head = element('div', 'ov-test-row-head');
@@ -1007,6 +817,9 @@
       if (mode === 'architecture' && (snapshot.base !== prior.base || snapshot.plan !== prior.plan)) {
         diff.append(element('p', 'ov-diff-note', 'Different plan or Git base. Comparing saved review details.'));
       }
+      if (mode === 'infrastructure' && snapshot.artifact) {
+        diff.append(element('p', 'ov-diff-note', 'Comparing saved metadata. Redacted instance numbers are assigned independently in each revision.'));
+      }
       let changed = 0;
       for (const key of new Set([...Object.keys(snapshot.fields), ...Object.keys(prior.fields)])) {
         const before = prior.fields[key];
@@ -1063,7 +876,8 @@
       const flows = snapshot ? walkthroughs(profile, snapshot) : [];
       const playing = selection.view === 'flows' && flows.length;
       part('title').textContent = data.title;
-      part('context').textContent = snapshot?.scope ? 'Local files · Terraform · ' + snapshot.scope : snapshot?.label || '';
+      part('context').textContent = snapshot?.scope ?
+        (snapshot.artifact ? 'Workspace evidence' : 'Local files') + ' · Terraform · ' + snapshot.scope : snapshot?.label || '';
       part('source-chain').hidden = !snapshot?.sources;
       if (!snapshot) {
         review.hidden = true;
@@ -1305,42 +1119,23 @@
         error.textContent = 'Enter the stack and environment for these files.';
         return;
       }
-      const files = Object.keys(sourceLabels).map(source => sourceForm.elements[source].files[0]);
-      if (!files.some(Boolean)) {
+      const files = Object.keys(sourceLabels).map(source => [source, sourceForm.elements[source].files[0]])
+        .filter(([, file]) => file);
+      if (!files.length) {
         error.textContent = 'Choose at least one source file.';
         return;
       }
       loadButton.disabled = true;
       try {
-        const [stateDoc, planDoc, astDoc] = await Promise.all(files.map((file, index) =>
-          readSource(file, Object.values(sourceLabels)[index])));
-        const state = files[0] ? readState(stateDoc) : new Map();
-        const plan = files[1] ? readPlan(planDoc) : null;
-        const ast = files[2] ? readAst(astDoc) : new Map();
-        const nodes = resolveResources({state, plan: plan?.entries || new Map(), ast});
-        const sources = Object.fromEntries(Object.keys(sourceLabels).map((source, index) => [source, files[index]?.name]));
+        const sources = Object.fromEntries(files.map(([source, file]) => [source, file.name]));
+        const documents = Object.fromEntries(await Promise.all(files.map(async ([source, file]) =>
+          [source, await readSource(file, sourceLabels[source])])));
+        const projection = readSources(sources, documents, {transientAttributes: true});
         const id = 'Local ' + ++localCount;
-        const applyStatus = 'No apply evidence imported';
-        const changed = nodes.filter(node => node.planned && node.planned !== 'Unchanged');
-        const outputs = plan?.outputs || [];
-        const planErrored = plan?.errored || false;
-        const snapshot = {
-          id, scope, label: scope, status: planErrored ? 'Plan errored' : 'Imported',
-          kind: planErrored ? 'destructive' : 'neutral', note: 'Local source snapshot',
-          sources, nodes, hasChanges: changed.length > 0 || outputs.length > 0, testCases: plan?.testCases || [],
-          outputs, planErrored, planAttributes: plan?.planAttributes,
-          fields: {
-            'State resource count': files[0] ? String(state.size) : 'State file unavailable',
-            'Planned changes': plan?.summary || 'Plan file unavailable',
-            'Resource actions': changed.map(node => node.id + ' · ' + node.planned).join('; ') || 'No changed resource actions recorded',
-            'Output actions': outputs.map(([name, action]) => name + ' · ' + action).join('; ') || 'No changed output actions recorded',
-            'Verification': plan?.verification || 'Plan and policy results unavailable.',
-            'Apply status': applyStatus,
-          },
-        };
+        const snapshot = makeSnapshot(projection, {id, scope});
         states.infrastructure.snapshots.unshift(snapshot);
         Object.assign(selections.infrastructure, {id, comparison: null, view: 'snapshot', flow: 0, step: 0,
-          flowInspector: null, node: nodes[0]?.id, inspector: 'details'});
+          flowInspector: null, node: snapshot.nodes[0]?.id, inspector: 'details'});
         sourceForm.reset();
         sourceForm.elements.scope.value = scope;
         part('source-loader').open = false;

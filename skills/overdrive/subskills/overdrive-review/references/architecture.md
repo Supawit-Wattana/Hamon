@@ -29,7 +29,8 @@ Supply the worktree-relative workflow receipt. The builder checks the declared c
 |---|---|
 | `task`, `plan`, `title`, `summary` | Task ID, approved plan reference, heading, and what the reviewer needs to understand |
 | `workflow` | Worktree-relative JSON receipt for the approved task. Older inputs can still build maps from their listed paths. |
-| `candidateView` | Optional `commit` for an adopted local handoff commit. Defaults to `worktree`. |
+| `candidateView` | Use `commit` for an immutable review of a delivered or adopted commit. Defaults to `worktree` for a live candidate. |
+| `revision` | Optional full Git commit ID with `candidateView: "commit"`. Omit it to build from `HEAD`. The saved snapshot holds the exact commit used by `--check`. |
 | `changes` | Task-owned `{path, status}` entries with `added`, `modified`, or `deleted` relative to the saved starting state |
 | `nodes` | `{id, kind, title, summary}` with kind `component` or `file`. File nodes also give `path` and the owning `component` ID. |
 | `edges` | `{from, to, label, confidence, source}`. Use `confirmed` with a source `path` and positive `line`, or `unverified` when proof is missing. |

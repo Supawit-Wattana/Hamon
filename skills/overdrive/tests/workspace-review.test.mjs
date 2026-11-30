@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { capture, git, proof, termsDigest } from '../scripts/evidence.mjs';
+import { checkedCandidate } from '../scripts/workflow.mjs';
+import { refreshWorkspaceReview } from '../scripts/workspace-review.mjs';
+
+const roadPath = '.overdrive/evidence/roadmap-review/project/R1/index.html';
+const mapPath = '.overdrive/evidence/architecture-review/T1/M1/index.html';
+const taskPath = '.overdrive/tasks/T1.md';
+const workflow = '.overdrive/evidence/workflow/T1.json';
+const checks = '.overdrive/evidence/workflow/T1-checks.json';
+const rule = {title: 'Gate', applies: 'Delivery', pass: 'Requirements met', evidence: 'Results', decider: 'Human', onFail: 'Revise'};
+const roadmap = {title: 'Test roadmap', summary: 'Prepare launch', version: 'R1', state: 'proposed',
+  source: '.overdrive/roadmap.md', scope: {in: ['Feature'], out: []}, git: {state: 'agreed', endpoint: 'worktree'},
+  tasks: [{id: 'T1', title: 'Launch feature', summary: 'Prepare the feature', status: 'ready', owner: 'Team',
+    priority: 'Normal', dependencies: [], acceptance: ['Feature works']}],
+  layers: [['T1']], decisions: [], gates: {approve: [rule], quality: [rule]}};
+const architecture = {task: 'T1', plan: 'P1', title: 'Feature source', summary: 'Map candidate',
+  nodes: [{id: 'app', kind: 'component', title: 'Application', summary: 'Hosts the feature'}], edges: [],
+  changes: [{path: 'app.js', status: 'added'}], entryPoints: ['app'], coverage: [],
+  candidate: {digest: 'a'.repeat(64), base: null, files: []}};
+
+function fixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'overdrive-review-')));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  git(root, 'init', '-q');
+  function write(path, contents) {
+    const filename = join(root, path);
+    mkdirSync(dirname(filename), {recursive: true});
+    writeFileSync(filename, typeof contents === 'string' ? contents : JSON.stringify(contents));
+  }
+  const snapshot = (path, kind, model) => write(path, '<script type="application/json" id="' + kind +
+    '-data">' + JSON.stringify(model) + '</script>');
+  const refresh = async () => JSON.parse(readFileSync(await refreshWorkspaceReview(root), 'utf8')
+    .match(/id="review-data">([^]*?)<\/script>/)[1]);
+  return {root, write, snapshot, refresh};
+}
+
+function checkpoint(f, values, path = taskPath) {
+  f.write(path, '# Task record\n\n<!-- plan:start -->\nApproved plan\n<!-- plan:end -->\n\n' +
+    '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'quality', status: 'in-progress', ...values}) + '\n```\n');
+}
+
+function approvedCandidate(f) {
+  f.write(roadmap.source, 'Approved roadmap');
+  const source = proof(f.root, roadmap.source);
+  f.snapshot(roadPath, 'roadmap', {...roadmap, sourceProof: source});
+  checkpoint(f, {});
+  const artifact = proof(f.root, roadPath);
+  const plan = proof(f.root, taskPath, '<!-- plan:start -->', '<!-- plan:end -->');
+  const record = {task: 'T1', roadmap: {id: 'R1', source, artifact, approval: {by: 'Planner',
+    reference: 'review/roadmap', sha256: source.sha256, artifactSha256: artifact.sha256}},
+  plan: {id: 'P1', source: plan, scope: ['app.js'], endpoint: 'local worktree', approval: {by: 'Planner',
+    reference: 'review/plan', sha256: plan.sha256, roadmapSha256: source.sha256}},
+  inventory: capture(f.root, ['app.js']), quality: {checks: ['unit', 'smoke'],
+    verifiers: {unit: {command: 'unit tests'}, smoke: {command: 'smoke tests'}}}};
+  record.plan.approval.termsSha256 = termsDigest(record);
+  f.write(workflow, record);
+  f.write('app.js', 'export const enabled = true;');
+  const current = checkedCandidate(f.root, record, 'worktree');
+  const map = {...architecture, workflow, candidate: {...architecture.candidate, qualityDigest: current.digest}};
+  f.snapshot(mapPath, 'architecture', map);
+  checkpoint(f, {workflow, candidate: current.digest});
+  return {record, current, map};
+}
+
+function savedCheck(f, id, candidate, outcome = 'passed', command = id + ' tests') {
+  const receipt = {id, candidate, outcome, reference: 'run/' + id};
+  const path = '.overdrive/evidence/' + id + '.json';
+  f.write(path, {...receipt, command, exitCode: outcome === 'passed' ? 0 : 1, result: 'Observed ' + outcome});
+  return {...receipt, source: proof(f.root, path)};
+}
+
+test('quarantines malformed historical snapshots without losing either review history', async t => {
+  const f = fixture(t);
+  f.snapshot(roadPath, 'roadmap', roadmap);
+  f.snapshot(mapPath, 'architecture', architecture);
+  const badRoad = roadPath.replace('/R1/', '/R2/');
+  const badRule = roadPath.replace('/R1/', '/R3/');
+  const badMap = mapPath.replace('/M1/', '/M2/');
+  f.snapshot(badRoad, 'roadmap', {...roadmap, version: 'R2', layers: [['UNKNOWN']]});
+  f.snapshot(badRule, 'roadmap', {...roadmap, version: 'R3', gates: {approve: [], quality: {}}});
+  f.snapshot(badMap, 'architecture', {...architecture, changes: [{status: 'added'}], coverage: null});
+  const data = await f.refresh();
+  assert.deepEqual(data.roadmap.map(item => item.id), [roadPath]);
+  assert.deepEqual(data.architecture.map(item => item.id), [mapPath]);
+  for (const path of [badRoad, badRule, badMap]) assert.ok(data.warnings.some(warning => warning.includes(path)));
+});
+
+test('projects the current structured task checkpoint before a roadmap or architecture snapshot exists', async t => {
+  const f = fixture(t);
+  checkpoint(f, {stage: 'implementation', status: 'blocked', owner: 'Mina', next: 'Restore fixture', blocker: 'Fixture is down'});
+  f.write('.overdrive/tasks/T2.md', '# Only prose\nQuality passed');
+  const {currentTask} = await f.refresh();
+  assert.equal(currentTask.id, 'T1');
+  assert.equal(currentTask.path, taskPath);
+  assert.equal(currentTask.stage, 'implementation');
+  assert.equal(currentTask.status, 'blocked');
+  assert.equal(currentTask.owner, 'Mina');
+  assert.equal(currentTask.next, 'Restore fixture');
+  assert.equal(currentTask.blocker, 'Fixture is down');
+  assert.equal(currentTask.revision, undefined);
+});
+
+test('does not guess between active checkpoints or interpret prose as a persisted decision', async t => {
+  const f = fixture(t);
+  checkpoint(f, {});
+  checkpoint(f, {}, '.overdrive/tasks/T2.md');
+  f.write('.overdrive/tasks/T3.md', '# Prose only\nQuality approved');
+  const {currentTask, warnings} = await f.refresh();
+  assert.equal(currentTask, null);
+  assert.ok(warnings.some(warning => warning.includes('T1') && warning.includes('T2')));
+  f.write('.overdrive/guardrail.json', {task: 'T2'});
+  assert.equal((await f.refresh()).currentTask.id, 'T2');
+});
+
+test('shows missing, failed and unverified check results before handoff', async t => {
+  const f = fixture(t);
+  const {current} = approvedCandidate(f);
+  let [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Pending');
+  assert.deepEqual(snapshot.testCases.map(item => [item.name, item.status]), [['unit', 'Pending'], ['smoke', 'Pending']]);
+
+  f.write(checks, [savedCheck(f, 'unit', current.digest, 'failed'), savedCheck(f, 'smoke', current.digest, 'passed', 'another command')]);
+  [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Failed');
+  assert.deepEqual(snapshot.testCases.map(item => [item.name, item.status]), [['unit', 'Failed'], ['smoke', 'Unverified']]);
+  assert.equal(snapshot.qualityDecision, undefined);
+  assert.equal(snapshot.handoff, undefined);
+});
+
+test('separates verified checks, an explicit human Quality decision, and the Git handoff', async t => {
+  const f = fixture(t);
+  const {record, current} = approvedCandidate(f);
+  f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
+  let [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.qualityDecision, undefined);
+  assert.deepEqual(snapshot.testCases.map(item => item.status), ['Passed', 'Passed']);
+
+  const path = '.overdrive/evidence/workflow/T1-quality-decision.json';
+  const decision = {task: 'T1', workflow, candidate: current.digest, termsSha256: record.plan.approval.termsSha256,
+    planSha256: record.plan.source.sha256, outcome: 'approved', by: 'Mina', reference: 'review/quality'};
+  f.write(path, {...decision, termsSha256: 'b'.repeat(64)});
+  checkpoint(f, {workflow, candidate: current.digest, status: 'done', qualityDecision: proof(f.root, path)});
+  [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.qualityDecision, undefined);
+
+  f.write(path, {...decision, planSha256: 'b'.repeat(64)});
+  checkpoint(f, {workflow, candidate: current.digest, qualityDecision: proof(f.root, path)});
+  [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.qualityDecision, undefined);
+
+  f.write(path, decision);
+  checkpoint(f, {workflow, candidate: current.digest, qualityDecision: proof(f.root, path)});
+  [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Approved');
+  assert.deepEqual(snapshot.qualityDecision, {outcome: 'approved', by: 'Mina', reference: 'review/quality'});
+  assert.equal(snapshot.handoff, undefined);
+
+  f.write('.overdrive/evidence/workflow/T1-handoff.json', {workflow, checks, candidate: current.digest});
+  [snapshot] = (await f.refresh()).architecture;
+  assert.equal(snapshot.qualityStatus, 'Approved');
+  assert.equal(snapshot.handoff, 'local worktree');
+});
+
+test('marks verified checks as stale for a changed candidate rather than inheriting a pass', async t => {
+  const f = fixture(t);
+  const {current} = approvedCandidate(f);
+  f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
+  f.write('app.js', 'export const enabled = false;');
+  const data = await f.refresh();
+  const [snapshot] = data.architecture;
+  assert.equal(snapshot.qualityStatus, 'Stale evidence');
+  assert.deepEqual(snapshot.testCases.map(item => item.status), ['Stale', 'Stale']);
+  assert.equal(snapshot.handoff, undefined);
+});

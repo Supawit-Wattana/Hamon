@@ -71,11 +71,54 @@ Run this from the Hamon checkout to install its copy of Overdrive at `~/.agents/
 python3 install.py --local
 ~~~
 
-Use `--dest DIR` for a custom skills directory. For Git installs, use `--ref BRANCH_OR_TAG` to select a ref or `--repo URL_OR_PATH` to use a different Git source. Add `--help` to the `python3` line for all options.
+Use `--dest DIR` for a custom skills directory. For Git installs, use `--ref BRANCH_TAG_OR_COMMIT` to select a branch, tag, or full commit ID. Use `--repo URL_OR_PATH` to select a different Git source. Add `--help` to the `python3` line for all options.
 
-Re-running the installer reuses a matching installation. To upgrade an unchanged managed copy, add `--upgrade` to the `python3` line and use the same destination. The installer prints the previous version's rollback path. To restore it, move the newer `overdrive` directory aside and move the backup back to that location.
+### Update from GitHub `main`
 
-For an installation made before upgrade support, run the updated installer with `--upgrade` against the exact original package first, then repeat against the desired version. If the original package is unavailable or the local copy contains changes, move the existing directory aside before installing and carry your changes forward manually.
+Download the current installer and run it with `--upgrade` against the same destination you used to install Overdrive. The installer fetches `main` by default and reports `Already installed` when your copy matches it.
+
+**Update your account-wide install** from any directory.
+
+~~~sh
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer" --upgrade
+)
+~~~
+
+**Update a project-local install** from that project's root.
+
+~~~sh
+(
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer" --upgrade --project .
+)
+~~~
+
+For a custom installation, add `--dest DIR` with the same skills directory you used for the original install. To upgrade from a local checkout, run `python3 install.py --local --upgrade` from that checkout and add the original destination flags as needed.
+
+### Older installs and rollback
+
+If your installation predates upgrade support and you know the original Hamon commit, use its full commit ID to adopt your unchanged copy before upgrading it to `main`.
+
+~~~sh
+(
+  hamon_original_commit=PASTE_FULL_ORIGINAL_COMMIT_ID
+  hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
+  trap 'rm -f -- "$hamon_installer"' EXIT
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/main/install.py &&
+    python3 "$hamon_installer" --upgrade --ref "$hamon_original_commit" &&
+    python3 "$hamon_installer" --upgrade
+)
+~~~
+
+For a project-local or custom install, pass the same `--project PATH` or `--dest DIR` to both invocations. If you installed from a different Git source, pass `--repo URL_OR_PATH` to the adoption invocation. A branch or tag that still points to the original commit also works. If the original source is unavailable or you edited the installed files, move the existing `overdrive` directory aside, install from `main`, and carry your edits forward manually.
+
+When the installer replaces a managed copy, it prints a `Rollback backup` path. To restore that version, move the newer `overdrive` directory aside and return the backup `overdrive` directory to its original location.
 
 ## Quickstart
 

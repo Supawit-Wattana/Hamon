@@ -180,8 +180,8 @@ def check_red(root, state, approved=None):
     if approved:
         if any(red.get(key) != approved[key] for key in ('planSha256', 'termsSha256')):
             raise Blocked('Failing-test evidence does not match the approved revision')
-        result = {'red': {key: red.get(key) for key in ('command', 'source', 'test_sha256')},
-                  'base': approved['base']}
+        result = {'red': {key: red.get(key) for key in ('command', 'source', 'test_sha256', 'test_blobs')},
+                  'base': approved['base'], 'schemaVersion': approved.get('schemaVersion')}
         workflow_check(root, 'verify-red', json.dumps(result), 'Verify failing-test evidence')
     snapshots = red.get('test_sha256')
     if not isinstance(snapshots, dict) or not snapshots:

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { gitBase, repoJson, repoPath, worktree } from '../../../scripts/evidence.mjs';
+import { git, gitBase, repoJson, repoPath, sha256, worktree } from '../../../scripts/evidence.mjs';
 import { checkedCandidate } from '../../../scripts/workflow.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
 import { saveWorkspaceSnapshot } from '../../../scripts/workspace-review.mjs';
@@ -85,13 +85,17 @@ function validate(model) {
     if (typeof note !== 'string' || !note.trim()) throw new Error('Coverage notes must be nonempty text');
   }
 
-  const {task, plan, title, summary, workflow, candidateView} = model;
+  const {task, plan, title, summary, workflow, candidateView, revision} = model;
   if (workflow !== undefined) repoPath(workflow);
   if (candidateView !== undefined && (workflow === undefined || !['worktree', 'commit'].includes(candidateView))) {
     throw new Error('Candidate view requires a workflow receipt and worktree or commit');
   }
+  if (revision !== undefined && (candidateView !== 'commit' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(revision))) {
+    throw new Error('A saved revision requires commit view and a full Git commit ID');
+  }
   return {task, plan, title, summary, ...(workflow === undefined ? {} : {workflow}),
-    ...(candidateView === undefined ? {} : {candidateView}), changes, nodes: entries, edges, entryPoints, coverage, files, sourceLines};
+    ...(candidateView === undefined ? {} : {candidateView}), ...(revision === undefined ? {} : {revision}),
+    changes, nodes: entries, edges, entryPoints, coverage, files, sourceLines};
 }
 
 async function fileDigest(root, path, status, requiredLine = 0) {
@@ -130,7 +134,24 @@ async function fileDigest(root, path, status, requiredLine = 0) {
   return {sha256: hash.digest('hex'), mode: (stats.mode & 0o111) ? '100755' : '100644'};
 }
 
-async function candidateFor(root, model) {
+function committedFile(root, commit, path, status, requiredLine = 0) {
+  const entry = git(root, '--literal-pathspecs', 'ls-tree', '-z', '--full-tree', commit, '--', path).toString().split('\0')[0];
+  if (!entry && status === 'deleted') return {sha256: null, mode: null};
+  const [mode, kind, object] = entry.slice(0, entry.indexOf('\t')).split(' ');
+  if (!entry || kind !== 'blob' || status === 'deleted' ||
+      (!['100644', '100755'].includes(mode) && !(mode === '120000' && status !== 'context' && !requiredLine))) {
+    throw new Error('Committed source does not match the reviewed path: ' + path);
+  }
+  const bytes = git(root, 'cat-file', 'blob', object);
+  if (requiredLine) {
+    let lines = bytes.length && bytes.at(-1) !== 10 ? 1 : 0;
+    for (const byte of bytes) if (byte === 10) lines += 1;
+    if (lines < requiredLine) throw new Error('Source line ' + requiredLine + ' does not exist in ' + path);
+  }
+  return {sha256: sha256(bytes), mode};
+}
+
+async function candidateFor(root, model, revision = model.revision) {
   let base = gitBase(root);
   let commit;
   let qualityDigest;
@@ -138,7 +159,7 @@ async function candidateFor(root, model) {
   if (model.workflow) {
     const record = repoJson(root, model.workflow);
     if (record.task !== model.task || record.plan?.id !== model.plan) throw new Error('Architecture model points to the wrong task or plan');
-    const inspected = checkedCandidate(root, record, model.candidateView);
+    const inspected = checkedCandidate(root, record, model.candidateView, revision);
     const declared = new Map(model.changes.map(change => [change.path, change.status]));
     if (declared.size !== inspected.files.length ||
         inspected.files.some(file => declared.get(file.path) !== file.status)) {
@@ -152,7 +173,9 @@ async function candidateFor(root, model) {
   const manifest = [];
   for (const path of [...model.files.keys()].sort()) {
     const status = model.files.get(path);
-    manifest.push({path, status, ...await fileDigest(root, path, status, model.sourceLines.get(path))});
+    const requiredLine = model.sourceLines.get(path);
+    const file = commit ? committedFile(root, commit, path, status, requiredLine) : await fileDigest(root, path, status, requiredLine);
+    manifest.push({path, status, ...file});
   }
   const mappedFiles = new Map(manifest.map(file => [file.path, file]));
   if (taskFiles?.some(file => file.mode !== mappedFiles.get(file.path).mode ||
@@ -175,7 +198,7 @@ async function main(args) {
     if (!embedded) throw new Error('Missing architecture snapshot data');
     const previous = JSON.parse(embedded[1]);
     try {
-      const current = await candidateFor(root, validate(previous));
+      const current = await candidateFor(root, validate(previous), previous.candidate?.commit);
       if (JSON.stringify(previous.candidate) !== JSON.stringify(current)) throw new Error('Candidate digest changed');
       console.log('Verified ' + previous.task + ' candidate ' + current.digest);
     } catch (error) {

@@ -34,14 +34,14 @@ Use the [workflow evidence](references/workflow-evidence.md) helper to bind revi
 
 ## Keep handoff state
 
-Update the task record at a gate, stage change, pause, or handoff. Include:
+Update the task record at a gate, stage change, pause, or handoff. Keep its [review checkpoint](references/workspace-review.md#task-checkpoints) current so the shared page can show the next action. Include:
 
 - Task and intent, roadmap section or link, approved gate-rule version, task-plan version, and approval evidence.
 - Current stage and status, worktree or branch, candidate revision or relevant working-tree diff, and any uncommitted work the receiver needs.
 - Links to test runs, reviews, finding dispositions, decision records, or experiment results that affect the next action.
 - Blocker and unblock condition when paused, next action and owner, and final Git reference when done.
 
-When an active task encounters a material issue or unplanned rework, [check for recurrence and notify the user](references/investigation.md#recurring-issues-and-rework) as part of the existing task update and report. Read-only commands may mention relevant recorded patterns as context and leave alert history untouched.
+When an active task encounters a material issue or unplanned rework, run the [recurrence check](references/investigation.md#recurring-issues-and-rework) at the next gate, stage change, pause, or handoff. Report a pending pattern in the current conversation and link the acknowledgment from the task record. Read-only commands may inspect recorded patterns as context and leave alert history untouched.
 
 Resume at the saved stage once unblocked. Other ready tasks may proceed within the authorized scope. Record when the human closes or supersedes a task. Preserve lasting design decisions in the repo’s established docs and reviewed standing instructions in its agent guidance. Keep proposals labeled until approved. Store links or sanitized excerpts for evidence that contains sensitive data.
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { capture, termsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
@@ -54,11 +55,11 @@ function accepted(f, allowLegacyDisposition = false, tasks = [roadmapTask('T1'),
     plan: {id: 'P1', source: planProof, scope: ['src', 'tests'], endpoint: 'local worktree', approval: {
       by: 'Human', reference: 'chat/P1', sha256: planProof.sha256, roadmapSha256: source.sha256
     }},
-    inventory: f.run('capture', 'scope.json'),
+    inventory: capture(f.cwd, f.read('scope.json')),
     quality: {checks: ['tests'], allowLegacyDisposition}
   };
   f.write('task.json', record);
-  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  record.plan.approval.termsSha256 = termsDigest(record);
   f.write('task.json', record);
   return record;
 }
@@ -121,7 +122,7 @@ test('refuses to commit another author’s starting changes in the same file', t
   record.plan.adoptPreexisting = ['src/main.js'];
   f.write('task.json', record);
   assert.throws(() => f.run('candidate', 'task.json', 'index'), /stale approval/i);
-  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  record.plan.approval.termsSha256 = termsDigest(record);
   f.write('task.json', record);
   assert.equal(f.run('candidate', 'task.json', 'index').digest, f.run('candidate', 'task.json').digest);
 });
@@ -171,7 +172,7 @@ test('requires the approved hosted endpoint before unblocking a dependent task',
   });
   record.quality.policy = f.run('proof', 'prior-policy.json');
   f.write('task.json', record);
-  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  record.plan.approval.termsSha256 = termsDigest(record);
   f.write('task.json', record);
   f.write('src/main.js', 'export {};\n');
   f.git('add', 'src');
@@ -194,14 +195,14 @@ test('requires the approved hosted endpoint before unblocking a dependent task',
 
   f.write('plan-two.md', 'Plan for the dependent task');
   const plan = f.run('proof', 'plan-two.md');
-  const second = {...record, task: 'T2', inventory: f.run('capture', 'scope.json'),
+  const second = {...record, task: 'T2', inventory: capture(f.cwd, f.read('scope.json')),
     prerequisites: {T1: f.run('proof', 'handoff.json')},
     plan: {id: 'P2', source: plan, scope: record.plan.scope, endpoint: 'local worktree', approval: {
       by: 'Human', reference: 'chat/P2', sha256: plan.sha256, roadmapSha256: record.roadmap.source.sha256,
     }},
   };
   f.write('dependent.json', second);
-  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  second.plan.approval.termsSha256 = termsDigest(second);
   f.write('dependent.json', second);
   f.write('.overdrive/guardrail-policy.json', {
     required: true, test_patterns: ['tests/*'], production_patterns: ['src/*'],
@@ -220,13 +221,13 @@ test('requires the approved hosted endpoint before unblocking a dependent task',
     approval: {by: 'Human', reference: 'chat/R2', sha256: revised.sha256, artifactSha256: viewer.sha256}};
   second.plan.approval.roadmapSha256 = revised.sha256;
   f.write('dependent.json', second);
-  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  second.plan.approval.termsSha256 = termsDigest(second);
   f.write('dependent.json', second);
   assert.throws(() => f.run('approval', 'dependent.json'), /prerequisite.*earlier roadmap/i);
   second.plan.carryForwardPrerequisites = ['T1'];
   f.write('dependent.json', second);
   assert.throws(() => f.run('approval', 'dependent.json'), /stale approval/i);
-  second.plan.approval.termsSha256 = f.run('terms', 'dependent.json').sha256;
+  second.plan.approval.termsSha256 = termsDigest(second);
   f.write('dependent.json', second);
   assert.equal(f.run('approval', 'dependent.json').task, 'T2');
 });
@@ -286,7 +287,7 @@ test('required guardrail stays closed without state and permits only one active 
   assert.match(checkEdit(['src/main.js']).reason, /stale source/i);
   f.write('other.json', {...record, task: 'T2'});
   const other = f.read('other.json');
-  other.plan.approval.termsSha256 = f.run('terms', 'other.json').sha256;
+  other.plan.approval.termsSha256 = termsDigest(other);
   f.write('other.json', other);
   assert.throws(() => f.run('activate', 'other.json'), /active|owns/i);
   assert.equal(f.run('status', 'ready', 'trusted').guardrail.task, 'T1');
@@ -317,17 +318,18 @@ test('adopts a committed legacy change from its original baseline', t => {
   const commit = message => f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
     '-c', 'commit.gpgsign=false', 'commit', '-qm', message);
   f.write('src/main.js', 'export const value = 1;\n');
-  f.git('add', 'src/main.js');
+  f.write('src/context.js', 'export const context = true;\n');
+  f.git('add', 'src');
   commit('original baseline');
   const base = f.git('rev-parse', 'HEAD').toString().trim();
   f.write('src/main.js', 'export const value = 2;\n');
   f.git('add', 'src/main.js');
   commit('existing legacy change');
   const record = accepted(f, true);
-  record.inventory = f.run('capture', 'scope.json', base);
+  record.inventory = capture(f.cwd, f.read('scope.json'), base);
   record.plan.endpointKind = 'commit';
   f.write('task.json', record);
-  record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  record.plan.approval.termsSha256 = termsDigest(record);
   f.write('task.json', record);
   const current = f.run('candidate', 'task.json', 'commit');
   assert.equal(current.base, base);
@@ -335,11 +337,17 @@ test('adopts a committed legacy change from its original baseline', t => {
   f.write('architecture.json', {
     task: 'T1', plan: 'P1', title: 'Legacy candidate', summary: 'Review adopted commit',
     workflow: 'task.json', candidateView: 'commit', changes: [{path: 'src/main.js', status: 'modified'}],
-    nodes: [{id: 'code', kind: 'component', title: 'Code', summary: 'Review the source'}],
-    edges: [], entryPoints: ['code'], coverage: []
+    nodes: [{id: 'code', kind: 'component', title: 'Code', summary: 'Review the source'},
+      {id: 'context', kind: 'file', component: 'code', path: 'src/context.js', title: 'Context', summary: 'Source context'}],
+    edges: [{from: 'code', to: 'context', label: 'Context', confidence: 'confirmed', source: {path: 'src/context.js', line: 1}}],
+    entryPoints: ['code'], coverage: []
   });
   f.invoke(architecture, 'architecture.json', 'architecture.html');
   f.invoke(architecture, '--check', 'architecture.html');
   f.write('src/main.js', 'export const value = 3;\n');
-  assert.throws(() => f.invoke(architecture, '--check', 'architecture.html'), /stale/i);
+  f.write('src/context.js', '');
+  f.write('unrelated.txt', 'Later work');
+  f.git('add', 'unrelated.txt');
+  commit('unrelated follow-up');
+  assert.match(f.invoke(architecture, '--check', 'architecture.html'), /Verified T1/);
 });

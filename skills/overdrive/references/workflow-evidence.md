@@ -6,7 +6,7 @@ Run the Node.js helper from the project or Git worktree root. Its path below ass
 workflow=.agents/skills/overdrive/scripts/workflow.mjs
 ~~~
 
-Keep the roadmap, plan, decisions, and handoff in the existing task record. Keep one JSON receipt next to durable task evidence, for example .overdrive/evidence/workflow/T1.json. The receipt binds decisions to their inputs. The human decision reference still comes from the actual review conversation or approval record.
+Keep the roadmap, plan, decisions, and handoff in the existing task record. Keep one JSON receipt next to durable task evidence, for example .overdrive/evidence/workflow/T1.json. Use `schemaVersion: 2` when authoring a receipt or revising its approved terms. Previously approved unversioned receipts remain verifiable with their original inventory and digest. The human decision reference comes from the actual review conversation or approval record.
 
 ## Roadmap review and Approve
 
@@ -23,7 +23,7 @@ Keep the roadmap, plan, decisions, and handoff in the existing task record. Keep
    node "$workflow" status ready trusted
    ~~~
 
-4. Write the proposed scope as a JSON array of worktree-relative files or directories. Run capture before presenting the plan. Preserve its output as inventory in the receipt. Include the planned test and production paths and the verifier for each required Quality check. Use empty lists for path categories that are out of scope. For each dependency in the accepted roadmap, attach a proof of its verified handoff to the plan. Git-visible tracked and untracked files are included in capture. An empty Git history yields a null base. Initialize Git before presenting a plan that requires Git handoff.
+4. Write the proposed scope as a JSON array of worktree-relative files or directories. Run capture before presenting the plan. Preserve its output as `inventory` in the receipt. Declare the test and production paths and the verifier for each required Quality check. Use empty lists for those categories when they are out of scope, and declare approved documentation or other non-code changes under `nonCodePaths`. Quality reports any changed path left unclassified. For each dependency in the accepted roadmap, attach a proof of its verified handoff to the plan. Git-visible tracked and untracked files are included in capture. An empty Git history yields a null base. Initialize Git before presenting a plan that requires Git handoff.
 
    ~~~shell
    node "$workflow" capture .overdrive/scratch/T1-scope.json
@@ -41,11 +41,12 @@ The receipt uses these fields. Each proof is the JSON object printed by proof. T
 
 | Field | Content |
 |---|---|
+| schemaVersion | `2` for new or revised terms |
 | task | Stable task ID |
 | roadmap | id, source proof, artifact proof for the whole HTML, and approval with by, reference, sha256 for the source, and artifactSha256 |
 | plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
 | inventory | Unchanged output of capture for plan.scope |
-| quality | checks array of required check IDs, verifiers mapping each ID to an object with one of command, job, or reviewer, testPaths and productionPaths with worktree-relative files or directories, optional policy proof, and optional allowLegacyDisposition boolean |
+| quality | `checks` array of required check IDs, `verifiers` mapping each ID to one `command`, `job`, or `reviewer`, required `testPaths` and `productionPaths`, optional `nonCodePaths`, optional `policy` proof, and optional `allowLegacyDisposition` boolean. Path lists contain approved worktree-relative files or directories. |
 | prerequisites | Map from each required task ID to a whole-file proof of its handoff receipt |
 | red, test_corrections | Saved test-first and correction evidence, as described below |
 | legacy | Optional adoption status and disposition described below |
@@ -60,7 +61,7 @@ Verify dependencies from the same accepted roadmap revision. To reuse an earlier
 
 ## Candidate and Quality
 
-Use candidate for the task-owned diff relative to the approved starting inventory. The manifest includes paths, added/modified/deleted status, file content, executable mode, relevant parent commit, and a digest. Compare it again after interruptions and after fixes. Use the same receipt as the workflow input to Architecture Review. Evidence checks refer to the candidate digest that was actually tested.
+Use candidate for the task-owned diff relative to the approved starting inventory. The manifest includes paths, added/modified/deleted status, executable mode, relevant parent commit, and a digest. For version 2, the candidate digest uses Git blob IDs so standard line-ending and clean filters agree across the worktree, index, and commit. The manifest also includes the SHA-256 of the bytes read from each view. Compare the candidate again after interruptions and fixes. Use the same receipt as the workflow input to Architecture Review. Evidence checks refer to the candidate digest that was actually tested.
 
 ~~~shell
 node "$workflow" candidate .overdrive/evidence/workflow/T1.json
@@ -103,6 +104,8 @@ node "$workflow" release .overdrive/evidence/workflow/T1.json
 ~~~
 
 On a tool-supported edit, the hook verifies the approved revisions and task scope. Record RED from the observed failing test. Save its JSON result with command, base, outcome `failed`, a nonzero exitCode, result describing the observed behavior failure, and the exact map of test_sha256 hashes. In red, keep the plan ID, planSha256, termsSha256, command, evidence reference, source proof of that JSON, and the same test_sha256 map. Preserve this record in the durable workflow receipt before handoff. Rerun RED when the witnesses or result change.
+
+For version 2, run `capture` on a scratch JSON array containing the exact witness test paths. Use each returned file’s `sha256` in `test_sha256` and `blob` in `test_blobs`. Include both maps in the saved RED result and receipt. Worktree and index checks still verify the exact local witness bytes. The commit check verifies the recorded Git blob after normalization.
 
 For an existing-test correction, keep the exact path's test_corrections record with plan, requirement, conflict, and source proof. The saved correction JSON also includes path, candidate, planSha256, and termsSha256 for the candidate being reviewed. Review the requirement conflict before editing and attach the candidate-bound proof at Quality. Include active preexisting_tests overrides in the approved testPaths for durable verification. Final candidate checks apply test integrity rules to classified paths, including work edited through other tools. Project-local registration, trust, and tool coverage determine when the live hook runs.
 
