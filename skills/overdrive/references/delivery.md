@@ -8,6 +8,8 @@ Inspect the current branch, Git base, and staged, unstaged, and untracked files 
 
 ## Plan and Approve gate
 
+If planning or delivery reveals that the remaining approved outcome takes more than 60 minutes of active work, return to [grooming to split the work](grooming.md#split-tasks-that-exceed-one-hour). Keep the current checkpoint and use Roadmap Review to accept the split before acting on it.
+
 Put the plan in the existing task record and link or reference the approved roadmap rule version. Specify required behavior, affected scope, proposed tests, exact checks and expected results, reviewer, and Git endpoint. A short checklist is enough when it covers these fields. Perform the read-only readiness check while planning and surface any missing prerequisite before asking for approval. Capture the approved scope inventory and include the plan and terms digests in the approval request. [Planning evidence](workflow-evidence.md#roadmap-review-and-approve). Default to a local commit in the plan. If the agreed endpoint is a pushed branch, open PR, or merged PR, record its target and any prerequisites. Working through Overdrive gives no independent authorization to push, open a PR, or merge.
 
 If the roadmap requires Design approval, [freeze the design revision](workspace-review.md#design-snapshots), present it in the Design tab, and obtain the roadmap's designated reviewer's approval. Attach both proofs before generating the plan terms digest. A request for changes returns to Design Review with a new revision.
@@ -31,7 +33,7 @@ Preserve prior Floorplan artifacts as historical evidence. If an already accepte
 ## Test-first implementation
 
 1. Check the approved test design after building the pre-edit map. Confirm the expected outcomes, test layers, and planned verifier for the behavior being changed. [Resolve gaps through the owning review](test-design.md#freeze-the-denominators-before-approve).
-2. Write the approved tests first and run them on the baseline before the corresponding production edit. Put new coverage in new test files. Save [RED for the approved assertion](test-design.md#record-named-test-results). Fix setup errors in scope and rerun. If a baseline test already proves the requirement, record the evidence and leave that behavior alone.
+2. Write the approved tests first, starting with any missing happy-path coverage. Run them on the baseline before the corresponding production edit. Put new coverage in new test files. Save [RED for the approved assertion](test-design.md#record-named-test-results). Fix setup errors in scope and rerun. If a baseline test already proves the requirement, record the evidence and leave that behavior alone.
 3. After verifying RED, [choose the implementation](#choose-the-implementation) and make the approved tests pass. Keep the behavior easy to exercise through the approved test layer. Run the new tests and affected existing checks, then rerun them after any in-scope refactor. Run the approved feature checks when user-visible behavior spans components. Record the passing results for the current candidate.
 
 If the hook is enabled, record the failing run and the test file hashes before the production edit. Submit test and production changes as separate tool calls. Refresh the failing-test evidence if the proof tests change.

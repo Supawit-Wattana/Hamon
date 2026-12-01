@@ -6,6 +6,7 @@ Each workflow stage links to the relevant Overdrive procedure. Read only the one
 |---|---|
 | Trace requirements against existing code or logs | [Read-only Investigation](investigation.md#read-only-investigation) |
 | Resolve decisions that need the human | [Grillme](grooming.md#grillme) |
+| Split work estimated at more than one hour | [Task breakdown](grooming.md#split-tasks-that-exceed-one-hour) |
 | Isolate overlapping work | [Task workspace](delivery.md#task-workspace) |
 | Map existing code or plan new components before editing | [Implementation map](delivery.md#implementation-map) |
 | Implement approved behavior and protect existing tests | [Test-first implementation](delivery.md#test-first-implementation) |

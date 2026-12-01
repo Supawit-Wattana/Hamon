@@ -1,10 +1,16 @@
 # Design and count tests
 
-Design required coverage during `plan`. Put the case and scenario list inside the versioned plan section of the existing task record so approval binds the list, counts, and expected outcomes. At implementation entry, check the list against the approved requirements and the [pre-edit implementation map](delivery.md#implementation-map). Use the accepted roadmap to determine which results are required and when.
+Design the minimum suite coverage needed to prove the approved requirements and scope during `plan`. Put the suites, case and scenario list, and verifiers inside the versioned plan section of the existing task record so approval binds the list, counts, and expected outcomes. At implementation entry, check the list against the approved requirements and the [pre-edit implementation map](delivery.md#implementation-map). Use the accepted roadmap to determine which results are required and when.
+
+## Design the repository suites
+
+A **test suite** groups related tests under a shared setup and verifier. Inspect the repository's relevant suite boundaries, existing tests and fixtures, and local and CI commands. Use the existing suite that owns the behavior or interface and reuse its coverage and fixtures when they fit. Add a suite only when a required behavior needs a test layer or execution setup the existing suites cannot provide.
+
+In the plan, record each affected suite, the in-scope requirements it verifies, relevant shared fixtures, and the commands and enforcement points for local and CI runs. Follow the repository's mandatory checks. When proposing suite organization for the whole repository, apply the same design to the agreed scope and record it in the repository's existing test documentation.
 
 ## Derive coverage from the requirements
 
-1. List the approved requirements, user journeys, and affected boundaries. Identify the common success path, distinct outcomes, and plausible regressions. Clarify uncertain outcomes or input precision during grooming or plan review.
+1. List the approved requirements, user journeys, and affected boundaries. **Design the happy path first.** Start with one representative successful scenario for the main in-scope journey and the cases needed to prove it. For an isolated rule, start with its normal valid case. Reuse any existing test that already proves the result. Add cases or scenarios for distinct required outcomes, relevant boundaries, and regressions indicated by the change. Keep an approved failure outcome in scope even when success is already covered. Clarify uncertain outcomes or input precision during grooming or plan review.
 2. Select techniques that expose a difference in behavior. Combine techniques when a rule has both thresholds and interactions.
 
    | Technique | How to select cases |
@@ -15,7 +21,7 @@ Design required coverage during `plan`. Put the case and scenario list inside th
    | State transition testing | Exercise required transitions and meaningful blocked transitions. Specify the starting state, action, and expected state or result. |
    | Error guessing | Use past failures and known failure modes to select realistic cases with an approved expected outcome. |
 
-3. Choose the fastest repeatable layer that can prove each result. Use unit tests for isolated rules, integration or contract tests for boundaries, and feature tests for user-visible behavior across components. Reuse existing checks that prove the required behavior and record their verifier. If an approved condition cannot be exercised reliably in scope, return to plan review.
+3. Choose the fastest repeatable layer that can prove each result. Use unit tests for isolated rules, integration or contract tests for boundaries, and feature tests for user-visible behavior across components. Add a test at a second layer only if it proves a different required behavior or boundary. If an approved condition cannot be exercised reliably in scope, return to plan review.
 
 A **test case** has a setup, input or action, condition under test, and independently observable expected result. A **test scenario** follows a user or business journey by combining relevant rules, inputs, or actions. Include the setup and final outcome of the journey and link the rule-level cases where that helps explain the coverage. Use realistic fixtures and control dependencies that would make results vary between runs. [Business rules and scenarios](https://sutthinaiseangsai.medium.com/53796a25bee4) · [Test design techniques](https://www.swpark.or.th/course-detail?cid=557) · [Testability and test layers](https://www.somkiat.cc/art-of-testing/)
 
@@ -41,7 +47,7 @@ Use the approved runner or an adapter to capture the observed test IDs, outcomes
 
 ### Example for a delivery eligibility task
 
-Assume the scope covers membership, the free-delivery threshold, and the distance limit. Hold the other eligibility conditions valid in each rule-level case.
+Assume the scope covers membership, the free-delivery threshold, and the distance limit. Start with a valid member placing an in-range order and receiving the expected delivery option. Reuse the owning rule suite for the remaining cases and hold the other eligibility conditions valid in each one.
 
 | Rule | Required case IDs and coverage | Count |
 |---|---|---:|

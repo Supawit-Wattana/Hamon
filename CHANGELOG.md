@@ -6,6 +6,8 @@
 - Context-only exploration and document-reading requests stop at a read-only summary, including when invoked through `$overdrive groom`.
 - Live delivery and covered edit hooks require an eligible roadmap task and follow the current checkpoint's workflow receipt. Saved handoffs still verify against their recorded receipt.
 - Task-scoped Design approval rules bind the approved Design revision and the designated reviewer's decision to the plan.
+- Grooming splits tasks estimated at more than one hour of active work into verifiable subtasks using bounded research and Grillme.
+- Test planning starts with the happy path and designs the minimum repository suite, scenario, and case coverage needed for the approved scope.
 
 ## v0.1.2-beta
 

@@ -32,9 +32,17 @@ Route other human decisions through the relevant roadmap or plan review step.
 
 ## Draft the roadmap
 
-Assign each new task a [stable ID](task-state.md#naming) before presenting the roadmap. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
+[Size the delivery tasks](#split-tasks-that-exceed-one-hour), then assign each a [stable ID](task-state.md#naming) before presenting the roadmap. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
 
 Record the outcome, scope, priority, dependencies, verifiable acceptance criteria, and proposed gate rules. For one task, a short roadmap section in the task record is enough. For coordinated work, reuse the shared roadmap and link the task entries. Include an inline `mermaid` flowchart in the roadmap every time `groom` presents it, including for a single task. Show task order and dependencies, the Approve and Quality gates, and the agreed Git endpoint or proposed endpoint if it is still open. Include any failure routes declared in the roadmap. Reuse and update the diagram in the existing record as the roadmap changes. Cite relevant code or architectural facts in the decision they support.
+
+### Split tasks that exceed one hour
+
+Estimate active work from planning through the agreed handoff, including implementation, test design and execution, verification, and review preparation. Exclude time spent waiting for reviewers or unattended checks. **Split any task estimated at more than 60 minutes into subtasks.** Keep a cohesive task that fits within 60 minutes together.
+
+1. Use an Autoresearch-inspired loop. Propose a split by verifiable outcome or necessary prerequisite. Check the proposed subtasks against repo evidence, the same 60-minute budget, and the original acceptance criteria. Use a bounded read-only investigation if an unknown dominates the estimate. Revise the split until each subtask fits and the set still covers the requirement.
+2. Use [Grillme](#grillme) for unresolved human decisions about the split, such as what can ship separately or which tradeoff is acceptable. Ask prerequisite questions first. If no viable split is established, keep the affected work blocked and bring the options to Roadmap Review.
+3. Record each subtask as a roadmap task with its own estimate, scope, acceptance criteria, and dependencies. Link each to the original requirement. Put the estimates in the task summaries, show the dependency order in Mermaid and Roadmap Review, and apply the normal plan and gates to each subtask.
 
 ## Quality Gate metrics
 
