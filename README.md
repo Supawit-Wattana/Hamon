@@ -2,7 +2,7 @@
 
 Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan approval, test-first implementation, and verified Git handoff.
 
-**v0.1.1-beta** · [Release notes](CHANGELOG.md#v011-beta) · [Pinned installation](#install-the-beta)
+**v0.1.2-beta** · [Release notes](CHANGELOG.md#v012-beta) · [Pinned installation](#install-the-beta)
 
 - Groom a roadmap with an inline Mermaid diagram and quantitative gate rules. Approve the task scope, test cases and scenarios, and Git endpoint before editing.
 - Build a pre-edit implementation map, verify RED, and protect existing tests. Check the exact candidate and its review before Git handoff.
@@ -42,14 +42,14 @@ The installer fetches `main` over HTTPS by default and works without GitHub cred
 
 ### Install the beta
 
-For a pinned install, download the installer from `v0.1.1-beta` and pass the same tag to `--ref`. This example installs into the current project for Codex. This version includes the implementation map and workflow playbooks. [Beta release notes](CHANGELOG.md#v011-beta)
+For a pinned install, download the installer from `v0.1.2-beta` and pass the same tag to `--ref`. This example installs into the current project for Codex. This version includes the implementation map and workflow playbooks. [Beta release notes](CHANGELOG.md#v012-beta)
 
 ~~~sh
 (
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
-  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/v0.1.1-beta/install.py &&
-    python3 "$hamon_installer" --ref v0.1.1-beta --agent codex --project .
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/v0.1.2-beta/install.py &&
+    python3 "$hamon_installer" --ref v0.1.2-beta --agent codex --project .
 )
 ~~~
 

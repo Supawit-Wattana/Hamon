@@ -1,5 +1,11 @@
 # Hamon Overdrive changelog
 
+## v0.1.2-beta
+
+- Added a square Hamon repository icon and a 1280 × 640 GitHub social preview. Both use the gold lightning mark and plum palette. [Repository icon](docs/assets/hamon-repository-icon.png) · [Social preview](docs/assets/hamon-social-preview.png)
+
+This pre-release also includes the [workflow and review updates documented for v0.1.1-beta](#v011-beta).
+
 ## v0.1.1-beta
 
 - Bundled the implementation map and workflow playbooks. The current package runs without separate companion skill installations.
