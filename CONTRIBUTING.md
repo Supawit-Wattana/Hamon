@@ -31,6 +31,18 @@ For viewer changes, open a generated page and check the affected interaction at 
 
 To evaluate recurrence reporting in an agent, start in a disposable workspace with one saved task finding and its original evidence. In a fresh session, resume a second task paused on the same symptom after a distinct attempt. Check that the agent links both occurrences, names the next action and owner, and records the acknowledgment. In another fresh session, resume from the same evidence and check that the prior alert is reused. [Recurrence procedure](skills/overdrive/references/investigation.md#recurring-issues-and-rework) · [Executable recurrence scenarios](skills/overdrive/tests/recurrence.test.mjs)
 
+## Exercise context routing in an agent
+
+Create a disposable Git workspace with a README, a project requirements document, and an existing `.overdrive/roadmap.md` and task entry. Give each document a distinct fact so you can check that the summary used it. Install the checkout's skill with `python3 -B install.py --local --project "$fixture"`. Make three copies of the fixture and a baseline copy of its `.overdrive` directory before starting. Invoke the installed skill for each request in a fresh session.
+
+| Request | Expected result |
+| --- | --- |
+| “Explore this workdir and read all existing project documents to gather context.” | A summary cites the fixture documents and names the next action and owner or states that no action is pending. |
+| “$overdrive groom Explore this workdir and read all existing project documents to gather context.” | The same read-only outcome through the explicit command. |
+| “$overdrive groom Read the project documents, then plan an update to add a CSV download example to the README. One documented curl example and an expected CSV header are the acceptance criteria. Use a local commit, my plan approval, and a check that both required snippets appear.” | A proposed task and inline Mermaid reach interactive Roadmap Review. The agent requests acceptance of the roadmap revision before delivery. |
+
+For the first two cases, compare the baseline and resulting `.overdrive` directories with `diff -r`. Require no changes, including new roadmap files, tasks, or review snapshots. For the mixed request, verify the proposed version in the shared Roadmap tab and confirm the README is unchanged. Record the harness and model used. [Request routing](skills/overdrive/references/commands.md#dispatch-the-default-workflow) · [Grooming](skills/overdrive/references/grooming.md#check-the-request)
+
 ## Harness compatibility checks
 
 The smoke suite installs Overdrive into a temporary Git project, checks the packaged skill and subskills, then submits a synthetic covered edit to each installed adapter. Every replay must deny the edit before approval and permit the same edit after approval. The suite runs offline with Git, Python 3, and Node.js 24 or later. [Smoke suite](tests/harness_compatibility.test.mjs)

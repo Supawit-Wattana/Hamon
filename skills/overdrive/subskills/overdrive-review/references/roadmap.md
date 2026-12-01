@@ -39,6 +39,8 @@ Provide a JSON object with these required fields. Use plain text for user-visibl
 | `gates.approve`, `gates.quality` | Rules with `title`, `applies`, `pass`, `evidence`, `decider`, and `onFail`. Each new Quality rule adds an `id`, a `tasks` array (empty for all tasks), and `enforceAt` set to `test-first`, `implementation-exit`, or `quality-gate`. A `test-first` rule requires `guardrail` set to `red-evidence` or `protected-tests`. Add `testTargets` for named test counts and `decisionBy` on final Quality rules requiring a human decision. [Numeric targets](../../../references/grooming.md#quality-gate-metrics) · [Named test targets](../../../references/test-design.md#record-named-test-results) |
 | `decisions` | Open decision objects with `title`, `question`, `owner`, relevant task IDs in `tasks`, and optional `recommendation`. Use an empty array if there are no open decisions. |
 
+For required Design approval, add `id`, `tasks` (empty for all tasks), and `designApproval: true` to the corresponding Approve rule. Its `decider` names the required Design reviewer. Link each open decision to every task it blocks.
+
 Task `status` is `proposed`, `ready`, `blocked`, `in-progress`, or `done`. `dependencies` lists prerequisite task IDs and `acceptance` lists verifiable criteria. Use an empty dependency list for a task that has none. A blocked or proposed task may have an empty acceptance list while criteria are pending. A proposal whose open decisions prevent any task from being defined can have an empty task list. Include each in-scope prerequisite as a task or record an external prerequisite as an open decision or blocker in the affected task’s summary.
 
 ## Worked example

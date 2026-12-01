@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { roadmapTestTargets, testEvidenceTerms } from './test-evidence-contract.mjs';
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+export const reviewJson = data => JSON.stringify(data).replaceAll('<', '\\u003c');
 export const GIT_INVENTORY_FORMAT = 'git-blob-v2';
 const digestPattern = /^[0-9a-f]{64}$/;
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -324,7 +325,77 @@ export function qualitySchedule(roadmap) {
   return rules;
 }
 
-export function termsDigest(record, qualityRoadmapDigest) {
+export function designReviewers(roadmap) {
+  const rules = (roadmap.gates?.approve ?? []).filter(rule => rule?.designApproval !== undefined);
+  const reviewers = new Map();
+  if (!rules.length) return reviewers;
+  const tasks = new Set(roadmap.tasks.map(task => task.id));
+  const ids = new Set();
+  for (const rule of rules) {
+    const id = assertText(rule.id, 'Design approval rule ID');
+    if (ids.has(id)) throw new Error('Duplicate Design approval rule ID: ' + id);
+    ids.add(id);
+    if (rule.designApproval !== true) throw new Error('Design approval rule must declare designApproval: true');
+    if (!Array.isArray(rule.tasks) || new Set(rule.tasks).size !== rule.tasks.length) {
+      throw new Error('Declare distinct task IDs for Design approval rule ' + id);
+    }
+    const reviewer = assertText(rule.decider, 'Design reviewer for ' + id);
+    for (const task of rule.tasks.length ? rule.tasks : tasks) {
+      if (!tasks.has(task)) throw new Error('Design approval rule ' + id + ' refers to unknown task ' + task);
+      if (reviewers.has(task) && reviewers.get(task) !== reviewer) {
+        throw new Error('Conflicting Design reviewers for ' + task);
+      }
+      reviewers.set(task, reviewer);
+    }
+  }
+  return reviewers;
+}
+
+export function frozenDesign(data, task, revision) {
+  const {snapshotSha256, ...snapshot} = data;
+  if (snapshot.schemaVersion !== 1 || snapshot.task !== task || snapshot.revision !== revision ||
+      !Number.isFinite(Date.parse(snapshot.recordedAt)) || sha256(reviewJson(snapshot)) !== snapshotSha256) {
+    throw new Error('Design revision does not match its frozen digest');
+  }
+  return snapshot;
+}
+
+export function designDecision(data, designSha256) {
+  const {outcome, by, reference} = data;
+  if (data.designSha256 !== designSha256 || !['approved', 'changes-requested'].includes(outcome)) {
+    throw new Error('Expected a review decision for this exact Design digest');
+  }
+  assertText(by, 'Design reviewer');
+  assertText(reference, 'Design decision reference');
+  return {designSha256, outcome, by, reference};
+}
+
+function planDesignApproval(root, record, reviewed) {
+  const reviewer = designReviewers(reviewed).get(record.task);
+  if (reviewer === undefined) return;
+  if (record.schemaVersion !== 3) throw new Error('Required Design approval needs workflow schemaVersion 3');
+  if (!record.plan.design) throw new Error('Missing required Design approval for task ' + record.task);
+  const artifact = wholeFileProof(record.plan.design.artifact, 'Design artifact');
+  const decision = wholeFileProof(record.plan.design.decision, 'Design decision');
+  const match = /^\.overdrive\/evidence\/design-review\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.json$/.exec(artifact.path);
+  if (match?.[1] !== record.task) throw new Error('Design artifact must belong to task ' + record.task);
+  const [, task, revision] = match;
+  if (decision.path !== '.overdrive/evidence/design-review/' + task + '/decisions/' + revision + '.json') {
+    throw new Error('Design decision must belong to the same frozen revision');
+  }
+  const {design} = frozenDesign(JSON.parse(verifyProof(root, artifact)), task, revision);
+  if (design?.roadmapArtifact !== record.roadmap.artifact.path ||
+      design.roadmapSha256 !== record.roadmap.artifact.sha256) {
+    throw new Error('Design revision must match the accepted roadmap artifact');
+  }
+  verifyProof(root, design.sourceProof);
+  const saved = designDecision(JSON.parse(verifyProof(root, decision)), artifact.sha256);
+  if (saved.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
+  if (saved.outcome !== 'approved') throw new Error('Design changes requested for ' + revision);
+  return {artifact, decision, roadmapSha256: record.roadmap.artifact.sha256};
+}
+
+export function termsDigest(record, qualityRoadmapDigest, designApproval) {
   if (record.schemaVersion !== undefined && ![2, 3].includes(record.schemaVersion)) {
     throw new Error('Unsupported workflow schemaVersion');
   }
@@ -395,6 +466,7 @@ export function termsDigest(record, qualityRoadmapDigest) {
       id => assertText(id, 'prerequisite task ID to carry forward')))].sort()}),
     ...(prerequisites === undefined ? {} : {prerequisites}),
     ...(qualityRoadmapDigest === undefined ? {} : {qualityRoadmapDigest}),
+    ...(designApproval === undefined ? {} : {designApproval}),
     ...(decisionBy === undefined ? {} : {decisionBy}),
     ...testTerms,
     ...(current ? {schemaVersion: record.schemaVersion} : {})}));
@@ -450,10 +522,11 @@ function planQualitySchedule(record, reviewed) {
 
 export function reviewedTermsDigest(root, record) {
   const reviewed = reviewedRoadmap(root, record.roadmap);
-  return termsDigest(record, planQualitySchedule(record, reviewed).qualityRoadmapDigest);
+  return termsDigest(record, planQualitySchedule(record, reviewed).qualityRoadmapDigest,
+    planDesignApproval(root, record, reviewed));
 }
 
-export function checkApprovals(root, record) {
+export function checkApprovals(root, record, {live = false} = {}) {
   assertText(record?.task, 'task ID');
   assertText(record.roadmap?.id, 'roadmap version');
   assertText(record.plan?.id, 'plan version');
@@ -463,7 +536,20 @@ export function checkApprovals(root, record) {
   if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
   const entries = Array.isArray(reviewed.tasks) ? reviewed.tasks.filter(task => task?.id === record.task) : [];
   if (entries.length !== 1) throw new Error('Approved task must appear exactly once in the accepted roadmap');
-  const dependencies = entries[0].dependencies;
+  const [task] = entries;
+  if (live) {
+    if (!['ready', 'in-progress'].includes(task.status)) {
+      throw new Error('Task ' + task.id + ' is not eligible for delivery (roadmap status: ' + task.status + ')');
+    }
+    if (!Array.isArray(task.acceptance) || !task.acceptance.length ||
+        task.acceptance.some(criterion => typeof criterion !== 'string' || !criterion.trim())) {
+      throw new Error('Task ' + task.id + ' needs verifiable acceptance criteria in the accepted roadmap');
+    }
+    if (reviewed.decisions?.some(decision => decision.tasks?.includes(task.id))) {
+      throw new Error('An open roadmap decision blocks task ' + task.id);
+    }
+  }
+  const dependencies = task.dependencies;
   if (!Array.isArray(dependencies) || dependencies.some(id =>
     typeof id !== 'string' || id === record.task || !reviewed.tasks.some(task => task?.id === id)) ||
     new Set(dependencies).size !== dependencies.length) {
@@ -473,8 +559,9 @@ export function checkApprovals(root, record) {
   approval(plan.approval, plan.source, 'plan');
   if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
   const {qualityRoadmapDigest, implementationChecks} = planQualitySchedule(record, reviewed);
-  if (plan.approval.termsSha256 !== termsDigest(record, qualityRoadmapDigest)) {
-    throw new Error('Stale approval for scope, checks, Quality timing or Git endpoint');
+  const designApproval = planDesignApproval(root, record, reviewed);
+  if (plan.approval.termsSha256 !== termsDigest(record, qualityRoadmapDigest, designApproval)) {
+    throw new Error('Stale approval for the task plan terms');
   }
   if (plan.carryForwardPrerequisites?.some(id => !dependencies.includes(id))) {
     throw new Error('A carried-forward task must be a prerequisite in the accepted roadmap');

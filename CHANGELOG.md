@@ -1,5 +1,12 @@
 # Hamon Overdrive changelog
 
+## Unreleased
+
+- After reporting readiness, `$overdrive init` reads existing workdir documents and summarizes project context with source links.
+- Context-only exploration and document-reading requests stop at a read-only summary, including when invoked through `$overdrive groom`.
+- Live delivery and covered edit hooks require an eligible roadmap task and follow the current checkpoint's workflow receipt. Saved handoffs still verify against their recorded receipt.
+- Task-scoped Design approval rules bind the approved Design revision and the designated reviewer's decision to the plan.
+
 ## v0.1.2-beta
 
 - Added a square Hamon repository icon and a 1280 × 640 GitHub social preview. Both use the gold lightning mark and plum palette. [Repository icon](docs/assets/hamon-repository-icon.png) · [Social preview](docs/assets/hamon-social-preview.png)

@@ -63,7 +63,7 @@ When this revision reviews an approved delivery, append `--workflow .overdrive/e
 
 ## Design snapshots
 
-When a task needs design review, prepare a scratch JSON with `title`, `summary`, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Point optional `roadmapArtifact` at the frozen roadmap artifact to show its declared rules. Include one or both design tracks, `frontend` and `backend`. Each has `nodes` and optional `edges` and `decisions`. Nodes have `id`, `name`, `summary`, and acceptance `checks`. Frontend nodes add a `preview` with `message` and `action`. Backend nodes add a plain-text `contract` field map. Each edge supplies `from`, `to`, and `label` within its track. Open decisions have `question`, `owner`, and optional `rationale`.
+When a task needs design review, prepare a scratch JSON with `title`, `summary`, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Set `roadmapArtifact` to the exact frozen roadmap for a required Design approval. The recorder saves its digest and the Design tab shows its declared rules. Include one or both design tracks, `frontend` and `backend`. Each has `nodes` and optional `edges` and `decisions`. Nodes have `id`, `name`, `summary`, and acceptance `checks`. Frontend nodes add a `preview` with `message` and `action`. Backend nodes add a plain-text `contract` field map. Each edge supplies `from`, `to`, and `label` within its track. Open decisions have `question`, `owner`, and optional `rationale`.
 
 ```shell
 node "<installed-overdrive>/scripts/design-evidence.mjs" record T1 D1 .overdrive/scratch/design.json

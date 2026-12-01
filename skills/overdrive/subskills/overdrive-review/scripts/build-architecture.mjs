@@ -177,7 +177,7 @@ async function candidateFor(root, model, revision = model.revision) {
   if (model.workflow) {
     const record = repoJson(root, model.workflow);
     if (record.task !== model.task || record.plan?.id !== model.plan) throw new Error('Architecture model points to the wrong task or plan');
-    const inspected = checkedCandidate(root, record, model.candidateView, revision);
+    const inspected = checkedCandidate(root, record, model.candidateView, revision, {workflow: model.workflow});
     base = inspected.base;
     commit = inspected.commit;
     if (record.schemaVersion === 3) approvedTerms = record.plan.approval.termsSha256;

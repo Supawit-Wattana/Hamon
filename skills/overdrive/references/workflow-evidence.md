@@ -31,9 +31,9 @@ Keep one workflow receipt per plan under `.overdrive/evidence/workflow/` and lin
    node "$workflow" terms .overdrive/evidence/workflow/T1.json
    ~~~
 
-   Insert the saved inventory into the receipt with a local script before running `terms`. Inspect the relevant paths and use the receipt link for full file hashes.
+   Insert the saved inventory into the receipt with a local script before running `terms`. If an applicable Approve rule declares `designApproval: true`, save the [Design artifact and approved decision](workspace-review.md#design-snapshots) as `plan.design.artifact` and `plan.design.decision` whole-file proofs. The Design must match this task and frozen roadmap and the decision must match that exact revision and the rule's `decider`. Inspect the relevant paths and use the receipt link for full file hashes.
 
-5. Include the plan digest and terms digest in the plan review. The terms bind the task ID, roadmap and plan IDs, approved paths, inventory, Git endpoint, Quality requirements, prerequisite handoff proofs, and any allowed legacy disposition. For a roadmap with [scheduled Quality rules](grooming.md#quality-gate-metrics), the terms also bind the exact frozen roadmap artifact. Use rule IDs as check IDs for the applicable `implementation-exit` and `quality-gate` rules. The former require a `command` verifier. The test-first rules use the existing RED and test-file protection evidence. Record the explicit human decision, then run approval. Approval and activation require the exact task in the accepted roadmap and verified handoffs for its declared dependencies. Preserve earlier approved receipts when issuing a revised roadmap or plan.
+5. Include the plan digest and terms digest in the plan review. The terms bind approved scope, inventory, Git endpoint, Quality requirements, prerequisite handoff proofs, and any allowed legacy disposition. A required Design approval binds both Design proofs and the frozen roadmap digest. [Scheduled Quality rules](grooming.md#quality-gate-metrics) also bind the frozen roadmap. Use the rule IDs for applicable `implementation-exit` and `quality-gate` checks. Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. Record the explicit human decision, update the task checkpoint's `workflow` to this receipt, then run approval. Live delivery and covered edits use that receipt when the checkpoint names one. The approved task must be ready or in progress, have acceptance criteria and verified prerequisite handoffs, and have no associated open roadmap decisions. Preserve earlier receipts for recorded handoffs.
 
    ~~~shell
    node "$workflow" approval .overdrive/evidence/workflow/T1.json > .overdrive/scratch/T1-approval.json
@@ -46,7 +46,7 @@ The receipt uses these fields. Each proof is the JSON object printed by proof. T
 | schemaVersion | `3` for new or revised terms |
 | task | Stable task ID |
 | roadmap | id, source proof, artifact proof for the whole HTML, and approval with by, reference, sha256 for the source, and artifactSha256 |
-| plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
+| plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, `design` proofs when required, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
 | inventory | Unchanged output of capture for plan.scope |
 | quality | Required `checks`, matching `verifiers` (`command`, `job`, or `reviewer`), `testPaths`, and `productionPaths`. Add `nonCodePaths`, standing `policy` proof, or `allowLegacyDisposition` where applicable. Record [RED and named test targets](test-design.md#record-named-test-results). Set `decisionBy` if the roadmap requires a final human Quality decision. |
 | prerequisites | Map from each required task ID to a whole-file proof of its handoff receipt |
@@ -112,12 +112,11 @@ Save a JSON handoff receipt after checking the endpoint. Include `workflow` and 
 For a hosted endpoint, add endpoint as a proof of a saved JSON observation from the hosting service. Include kind, target, commit, candidate, reference, and state. Match target to the approved endpoint and reference to an HTTPS result in that repository. Record `published` for a push, `open` or `merged` for a pull request, or `merged` with a full mergeCommit ID for a merge. Capture the status from the authorized hosting interface. The helper validates the saved observation against the approved target and candidate.
 
 ~~~shell
-node "$workflow" quality .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json commit "$handoff_commit"
 node "$workflow" handoff .overdrive/evidence/workflow/T1-handoff.json
 node "$workflow" proof .overdrive/evidence/workflow/T1-handoff.json
 ~~~
 
-Use the full commit ID from the saved candidate as handoff_commit. Share the last command's proof as an approved prerequisite for dependent work. An uncommitted handoff can be checked only while the original candidate is available in its worktree. For dependencies across worktrees, share the durable receipt and its evidence and use the recorded commit where the agreed endpoint permits it.
+Use the full commit ID from the saved candidate in the handoff receipt. Handoff verification uses the recorded receipt even after a newer plan becomes current. Share the last command's proof as an approved prerequisite for dependent work. An uncommitted handoff can be checked only while the original candidate is available in its worktree. For dependencies across worktrees, share the durable receipt and its evidence and use the recorded commit where the agreed endpoint permits it.
 
 ## Required guardrail mode
 

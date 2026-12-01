@@ -9,7 +9,9 @@ Use the [storage conventions](../../references/task-state.md#workdir-storage).
 
 ## Initialize
 
-For `$overdrive init`, [prepare storage](#prepare-storage), then run the [workspace review refresh helper](../../references/workspace-review.md) from the reported workdir. Report the workdir, paths prepared, shared review link, and next action with its owner. Use `migrate <task>` to adopt existing work, `status` to inspect an existing Overdrive queue, or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures. Report delivery readiness using the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve).
+1. [Prepare storage](#prepare-storage) and run the [workspace review refresh helper](../../references/workspace-review.md) from the reported workdir.
+2. Run the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve). Report the workdir, paths prepared, shared review link, and delivery blockers to the user before starting the document pass.
+3. [Gather project context](#gather-project-context) in that workdir. Summarize what you learned, any documents you could not read, and the next action with its owner. Use `migrate <task>` to adopt existing work, `status` to inspect an existing Overdrive queue, or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures.
 
 ## Prepare storage
 
@@ -20,3 +22,11 @@ For `$overdrive init`, [prepare storage](#prepare-storage), then run the [worksp
    ```
 
 2. The helper resolves the active worktree, checks for conflicting paths, prepares `.overdrive/tasks/` and `.overdrive/scratch/`, and adds the required rules to `.overdrive/.gitignore` while preserving existing rules. It checks the effective Git rules and reports already tracked paths in the output. Report such paths for follow-up and keep the index intact. If preparation fails, report the blocker before writing task records or refreshing the review.
+
+## Gather project context
+
+For `init`, start this pass after reporting readiness. For a standalone context request, start in the resolved workdir. Discover and read all existing project documents there, including local drafts and existing Overdrive roadmaps and task records. Follow the project's navigation instructions. Treat dependency trees, build output, temporary files, and generated review pages as outside the document inventory.
+
+Read in batches. Retain confirmed requirements, constraints, decisions, and open conflicts with source paths. For each document you cannot read, record its path and the blocker, then continue with the other documents. Report the number read and a concise summary with links to the sources.
+
+Context gathering is read-only. Do not create or amend a roadmap, open tasks, or generate a Roadmap Review snapshot during this pass. For context-only requests, close the summary with the next action and its owner, or state that no action is pending.

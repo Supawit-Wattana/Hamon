@@ -35,8 +35,12 @@ function validatePolicy(policy) {
 
 const readPolicy = (root, path) => validatePolicy(repoJson(root, path));
 
-function checkedApproval(root, record, lineage = new Set()) {
-  const approved = checkApprovals(root, record);
+function checkedApproval(root, record, {lineage = new Set(), workflow} = {}) {
+  const approved = checkApprovals(root, record, {live: workflow !== undefined});
+  if (workflow !== undefined) {
+    const selected = currentTaskCheckpoint(root, approved.task)?.workflow;
+    if (selected && workflow !== selected) throw new Error('Use the workflow receipt in the current checkpoint: ' + selected);
+  }
   const key = JSON.stringify([approved.roadmapSha256, approved.task]);
   if (lineage.has(key)) throw new Error('Circular prerequisite handoff for ' + approved.task);
   const next = new Set(lineage).add(key);
@@ -54,8 +58,8 @@ function checkedApproval(root, record, lineage = new Set()) {
   return approved;
 }
 
-export function checkedCandidate(root, record, view, revision, lineage) {
-  checkedApproval(root, record, lineage);
+export function checkedCandidate(root, record, view, revision, approvalOptions) {
+  checkedApproval(root, record, approvalOptions);
   return candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
 }
 
@@ -64,7 +68,7 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
   if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
-  const current = checkedCandidate(root, record, view, revision, lineage);
+  const current = checkedCandidate(root, record, view, revision, {lineage, workflow: handoff ? undefined : workflow});
   if (view === 'index' && current.digest !== candidate(root, record.inventory, 'worktree',
     {adoptPreexisting: record.plan.adoptPreexisting}).digest) {
     throw new Error('Staged index differs from the worktree candidate');
@@ -94,7 +98,7 @@ function checkpointDecision(root, context, checkpoint = currentTaskCheckpoint(ro
 }
 
 function implementationExit(root, record, workflow, evidencePath) {
-  const approved = checkedApproval(root, record);
+  const approved = checkedApproval(root, record, {workflow});
   if (record.schemaVersion === 3) verifyArchitecture(root, record, workflow, 'implementation');
   const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const checks = approved.implementationChecks ?? [];
@@ -187,7 +191,7 @@ export function checkHandoff(root, receipt, lineage, expectedTask) {
 function guardrailState(root, path, record, action) {
   const policy = readPolicy(root, policyPath);
   if (!policy.required) throw new Error('Required guardrail policy is not enabled for this worktree');
-  const approved = action === 'activate' ? checkedApproval(root, record) : null;
+  const approved = action === 'activate' ? checkedApproval(root, record, {workflow: path}) : null;
   if (approved) candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const destination = join(root, statePath);
   const scratch = join(root, '.overdrive', 'scratch');
@@ -309,7 +313,7 @@ async function checkpointSummary(id) {
   try {
     record = repoJson(root, saved.workflow);
     if (record?.task !== saved.id) throw new Error('Workflow receipt belongs to a different task');
-    const approved = checkedApproval(root, record);
+    const approved = checkedApproval(root, record, {workflow: isUnfinished(saved) ? saved.workflow : undefined});
     summary.approval = {state: 'verified', roadmap: approved.roadmap, plan: approved.plan, base: approved.base};
   } catch (error) {
     summary.approval = {state: 'unverified', reason: excerpt(error.message)};
@@ -364,7 +368,7 @@ async function main([command, ...args]) {
     return {sha256: digest};
   }
   if (command === 'approval' && args.length === 1) {
-    const approved = checkedApproval(root, record);
+    const approved = checkedApproval(root, record, {workflow: path});
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
     if (record.schemaVersion === 3) {
       const implementationMap = record.architecture?.implementation !== undefined;
@@ -373,7 +377,9 @@ async function main([command, ...args]) {
     }
     return approved;
   }
-  if (command === 'candidate' && [1, 2, 3].includes(args.length)) return checkedCandidate(root, record, evidence, view);
+  if (command === 'candidate' && [1, 2, 3].includes(args.length)) {
+    return checkedCandidate(root, record, evidence, view, {workflow: path});
+  }
   if (command === 'implementation-exit' && [1, 2].includes(args.length)) return implementationExit(root, record, path, evidence);
   if (command === 'quality' && [2, 3, 4].includes(args.length)) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path});

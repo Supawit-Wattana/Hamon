@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { verifyQualityDecision } from './delivery-evidence.mjs';
 import { readDesignEvidence } from './design-evidence.mjs';
-import { checkApprovals, embeddedSnapshot, qualitySchedule, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { checkApprovals, designReviewers, embeddedSnapshot, qualitySchedule, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
@@ -171,7 +171,10 @@ async function snapshots(root, kind, warnings) {
         if (!(kind === 'roadmap' ? validRoadmap(model) : validArchitecture(model))) {
           throw new Error('Missing review data');
         }
-        if (kind === 'roadmap') qualitySchedule(model);
+        if (kind === 'roadmap') {
+          qualitySchedule(model);
+          designReviewers(model);
+        }
         found.push({model, path, scope: scope.name, version: version.name, time: stat.mtime.toISOString(),
           sha256: sha256(bytes)});
       } catch {

@@ -1,6 +1,8 @@
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { repoPath } from './evidence.mjs';
+import { repoPath, reviewJson } from './evidence.mjs';
+
+export { reviewJson } from './evidence.mjs';
 
 export async function directories(root, path, create = false) {
   let current = root;
@@ -52,8 +54,6 @@ export async function renderReview(template, dataMarker, data, output) {
   if (seen.size !== parts.size) throw new Error('Incomplete review template');
   return writeReview(output, rendered);
 }
-
-export const reviewJson = data => JSON.stringify(data).replaceAll('<', '\\u003c');
 
 export async function writeReview(output, rendered, {replace = false, equivalent} = {}) {
   const parent = dirname(output);

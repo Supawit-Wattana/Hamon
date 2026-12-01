@@ -4,7 +4,7 @@ Send these prompts to your coding agent from the project worktree. Send one mess
 
 ## Open the review workspace
 
-After `$overdrive init`, open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. As you collect evidence, use the Roadmap, Design, Architecture, and Infrastructure as Code tabs to inspect the relevant revision or candidate.
+After `$overdrive init` reports readiness, the agent reads the workdir's existing project documents and summarizes the context with source links. Open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. As you collect evidence, use the Roadmap, Design, Architecture, and Infrastructure as Code tabs to inspect the relevant revision or candidate.
 
 To keep the review page dark while your device is in light mode, choose **Dark** in the header’s **Theme** selector. Choose **System default** to follow the device again. [Theme settings](../skills/overdrive/references/workspace-review.md#theme)
 

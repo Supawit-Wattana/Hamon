@@ -5,13 +5,13 @@ Use `$overdrive <command>` or `Use Overdrive <command>`. Resolve task IDs or una
 | Command | Procedure and stopping point |
 |---|---|
 | `help` | List commands for help, a bare mention, or an unknown command. |
-| `init` | [Prepare workspace storage](../subskills/overdrive-workspace-setup/SKILL.md#initialize) and report readiness. |
+| `init` | [Prepare workspace storage](../subskills/overdrive-workspace-setup/SKILL.md#initialize), report readiness, then read existing project documents for context. |
 | `wizard [agent]` | [Inspect harness and guardrails](../subskills/overdrive-wizard/SKILL.md#inspect-the-executing-environment). |
 | `wizard setup <agent>` | [Set up and verify](../subskills/overdrive-wizard/SKILL.md#set-up-the-selected-harness) the selected harness, then stop. |
 | `migrate` | [Upgrade workspace and review](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace). |
 | `migrate <task>` | [Adopt a task](../subskills/overdrive-migrate/SKILL.md#adopt-existing-work) through its earliest unresolved checkpoint. |
 | `status [task]` | [Inspect task or queue readiness](#inspect-or-resume-a-task). |
-| `groom <request>` | [Explore the workdir and groom](grooming.md#explore-the-workdir), then stop at Roadmap Review or an unresolved prerequisite. |
+| `groom <request>` | [Check the requested outcome](grooming.md#check-the-request). Summarize context-only work. For delivery work, groom through Roadmap Review or an unresolved prerequisite. |
 | `plan <task>` | [Plan one task](delivery.md#plan-and-approve-gate), then stop at the Approve gate or return to grooming for a roadmap decision. |
 | `run <task>` | Start delivery at the [implementation map](delivery.md#implementation-map) or [resume](#inspect-or-resume-a-task). |
 | `resume [task]` | [Continue from a verified checkpoint](#inspect-or-resume-a-task) within existing authorization. |
@@ -41,7 +41,7 @@ Use the checkpoint's stage, next action, owner, blocker, and verification. Read 
 
 ## Dispatch the default workflow
 
-Use the command table for setup, adoption, migration, and progression. For delivery, select the first applicable row.
+Use the command table for setup, adoption, migration, and progression. For a context-only request, use [Gather project context](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) and stop with the summary. For delivery, select the first applicable row.
 
 | Current state | Command |
 |---|---|

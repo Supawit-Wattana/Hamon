@@ -1,5 +1,9 @@
 # Research and groom
 
+## Check the request
+
+If the requested outcome is workdir exploration or reading existing documents to gather context, follow [Gather project context](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) and finish with the summary. This applies even when the request uses `$overdrive groom`. Use the roadmap workflow for a requested change, scope decision, or gate revision.
+
 ## Explore the workdir
 
 Before interviewing or drafting, resolve the [workdir](task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.overdrive/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
@@ -63,4 +67,6 @@ For each rule, declare when it applies, what passes, what evidence is required, 
 | **Approve** | What each plan must specify, including the intended behavior, scope, required test case and scenario IDs and counts, checks, reviewer, and authorized Git endpoint. The human approves the specific task-plan version. A metric experiment has a baseline, fixed verifier and regression checks, editable scope, and a trial limit. |
 | **Quality** | [Quantitative targets, applicable tasks, and enforcement points](#quality-gate-metrics) for acceptance criteria, required checks, findings, review, and [test-first and test-file protections](delivery.md#test-first-implementation). Declare review depth and independent review where required. Incorporate repository checks and permissions for the agreed Git operation. |
 
-Capture explicit acceptance with the roadmap source digest and the frozen roadmap evidence digest. [Roadmap evidence procedure](workflow-evidence.md#roadmap-review-and-approve). If the human requests a revision, return to research or the decision interview as appropriate. Select work only when its dependencies are satisfied and its criteria are verifiable. Preserve the approved version when proposing an amendment. Apply an amendment only after the human approves it and record which tasks now use it.
+When a Design decision must precede plan approval, give its Approve rule a stable `id`, the applicable `tasks` (empty for all), `designApproval: true`, and the named reviewer in `decider`. Present the same rule in the roadmap source and review. All Design rules that apply to one task must name the same reviewer. [Design evidence](workflow-evidence.md#roadmap-review-and-approve)
+
+Capture explicit acceptance with the roadmap source digest and the frozen roadmap evidence digest. [Roadmap evidence procedure](workflow-evidence.md#roadmap-review-and-approve). If the human requests a revision, return to research or the decision interview as appropriate. Select a ready or in-progress task with verifiable acceptance criteria, resolved decisions for that task, and verified prerequisite handoffs. Preserve the approved version when proposing an amendment. Apply an amendment only after the human approves it and record which tasks now use it.

@@ -181,7 +181,7 @@ async function recordInfrastructureEvidence(root, {stack, revision, workflow, co
   let delivery;
   if (workflow !== undefined) {
     const approved = repoJson(root, workflowPath(workflow));
-    const current = checkedCandidate(root, approved, commit ? 'commit' : 'worktree', commit);
+    const current = checkedCandidate(root, approved, commit ? 'commit' : 'worktree', commit, {workflow});
     delivery = {workflow, candidate: current.digest, termsSha256: approved.plan.approval.termsSha256,
       base: current.base, ...(current.commit ? {commit: current.commit} : {})};
   }

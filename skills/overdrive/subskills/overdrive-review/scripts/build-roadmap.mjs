@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { qualitySchedule, verifyProof } from '../../../scripts/evidence.mjs';
+import { designReviewers, qualitySchedule, verifyProof } from '../../../scripts/evidence.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
 import { saveWorkspaceSnapshot, validRoadmapDate } from '../../../scripts/workspace-review.mjs';
 
@@ -115,6 +115,7 @@ function validate(roadmap) {
     }
   }
   qualitySchedule(roadmap);
+  designReviewers(roadmap);
 
   for (const [index, decision] of decisions.entries()) {
     const path = 'Roadmap.decisions[' + index + ']';

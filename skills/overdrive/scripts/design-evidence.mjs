@@ -2,7 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { repoPath, sha256, verifyProof } from './evidence.mjs';
+import { designDecision, frozenDesign, proof, repoPath, sha256, verifyProof } from './evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 
 const storage = '.overdrive/evidence/design-review';
@@ -50,27 +50,11 @@ function validatedDesign({title, summary, sourceProof, roadmapArtifact, frontend
     frontend: designTrack(frontend, 'frontend'), backend: designTrack(backend, 'backend')};
 }
 
-function frozenDesign(data, task, revision) {
-  const {snapshotSha256, ...snapshot} = data;
-  if (snapshot.schemaVersion !== 1 || snapshot.task !== task || snapshot.revision !== revision ||
-      !Number.isFinite(Date.parse(snapshot.recordedAt)) || sha256(reviewJson(snapshot)) !== snapshotSha256) {
-    throw new Error('Design revision does not match its frozen digest');
-  }
-  return snapshot;
-}
-
-function checkedDecision(data, designSha256) {
-  const {outcome, by, reference} = data;
-  if (data.designSha256 !== designSha256 || !['approved', 'changes-requested'].includes(outcome) || !text(by) ||
-      !text(reference)) throw new Error('Expected a review decision for this exact design digest');
-  return {designSha256, outcome, by, reference};
-}
-
 async function savedDecision(root, folder, revision, hash) {
   const decisions = await directories(root, folder + '/decisions');
   if (!decisions) return undefined;
   const path = join(decisions, revision + '.json');
-  if (await directFile(path)) return checkedDecision(JSON.parse(await readFile(path)), hash);
+  if (await directFile(path)) return designDecision(JSON.parse(await readFile(path)), hash);
 }
 
 export async function readDesignEvidence(root, roadmap, warnings) {
@@ -100,7 +84,9 @@ export async function readDesignEvidence(root, roadmap, warnings) {
         }
         const outcome = decision?.outcome === 'approved' ? 'Approved' : decision ? 'Changes requested' : 'In review';
         const status = !sourceCurrent ? 'Source unverified' : saved ? outcome : 'Legacy evidence';
-        const road = roadmap.find(item => item.id === roadmapArtifact);
+        const roadmapSha256 = saved?.design.roadmapSha256;
+        const road = roadmap.find(item => item.id === roadmapArtifact &&
+          (roadmapSha256 === undefined || item.artifact.endsWith(' · ' + roadmapSha256)));
         found.push({id: path, version: revision, group: task.name, time: saved?.recordedAt ?? stat.mtime.toISOString(),
           label: title, note: summary, status, kind: status === 'Approved' ? 'positive' : 'attention',
           governingRoadmap: road?.id, task: task.name,
@@ -132,7 +118,8 @@ async function main([mode, task, revision, input, ...extra]) {
       throw new Error('Expected a frozen roadmap artifact path');
     }
     verifyProof(root, sourceProof);
-    const design = {title, summary, sourceProof, roadmapArtifact, frontend: data.frontend, backend: data.backend};
+    const roadmapSha256 = roadmapArtifact === undefined ? undefined : proof(root, roadmapArtifact).sha256;
+    const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256, frontend: data.frontend, backend: data.backend};
     const snapshot = {schemaVersion: 1, task, revision, recordedAt: new Date().toISOString(), design};
     const content = reviewJson({...snapshot, snapshotSha256: sha256(reviewJson(snapshot))}) + '\n';
     await directories(root, folder, true);
@@ -146,7 +133,7 @@ async function main([mode, task, revision, input, ...extra]) {
     const bytes = await readFile(path);
     const saved = frozenDesign(JSON.parse(bytes), task, revision);
     verifyProof(root, saved.design.sourceProof);
-    const decision = checkedDecision(data, sha256(bytes));
+    const decision = designDecision(data, sha256(bytes));
     const decisionFolder = await directories(root, folder + '/decisions', true);
     const decisionPath = join(decisionFolder, revision + '.json');
     await directFile(decisionPath);

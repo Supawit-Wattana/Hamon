@@ -186,7 +186,7 @@ The command removes a managed package whose files match its installation receipt
 
 Open an agent session at the root of your Git project after installing Overdrive. The package includes the workflow playbooks and map builder. [Installation](#install)
 
-1. Send `$overdrive init` to prepare the `.overdrive/` workspace.
+1. Send `$overdrive init` to prepare the `.overdrive/` workspace, report readiness, and gather context from existing project documents.
 2. Send `$overdrive groom Add CSV export to the report`. Review the interactive roadmap and its Mermaid diagram. Accept the exact scope, task criteria, and Approve and Quality rules before planning.
 3. Send `$overdrive plan REPORT-CSV`, using the task ID from the roadmap. Approve the exact plan, including its named tests, required checks, and Git endpoint.
 4. Send `$overdrive run REPORT-CSV` after approval. Overdrive builds the implementation map before edits, verifies RED before changing production code, and checks the exact candidate and Architecture review before handoff. When Quality requires a human decision, review that candidate and record your decision.
@@ -207,7 +207,7 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | Command | What it does |
 | --- | --- |
 | `$overdrive help` | Lists commands and usage. |
-| `$overdrive init` | Prepares and verifies project storage. |
+| `$overdrive init` | Prepares project storage, reports readiness, then reads and summarizes existing project documents. |
 | `$overdrive wizard [agent]` | Checks skill loading, hook registration and trust, and worktree guardrail state. |
 | `$overdrive wizard setup <agent>` | Sets up the selected harness adapter and reports which checks could be verified. |
 | `$overdrive groom <request>` | Researches and grooms the request, then presents the roadmap at Roadmap Review. |
