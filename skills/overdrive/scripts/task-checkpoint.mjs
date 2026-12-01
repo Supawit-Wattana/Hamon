@@ -10,6 +10,8 @@ const stages = ['groom', 'plan', 'implementation', 'review', 'quality', 'handoff
 const statuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
 const text = value => typeof value === 'string' && value.trim();
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const wholeFileProof = proof => text(proof?.path) && digest(proof.sha256) &&
+  proof.begin === undefined && proof.end === undefined;
 
 function isWorkflowPath(value) {
   return typeof value === 'string' && value.startsWith(workflowFolder + '/') &&
@@ -26,9 +28,9 @@ function parseCheckpoint(body, id, path) {
       !['owner', 'next', 'blocker'].every(key => saved[key] === undefined || text(saved[key])) ||
       !['workflow', 'checks'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
       (saved.candidate !== undefined && !digest(saved.candidate)) ||
-      (saved.qualityDecision !== undefined && (!text(saved.qualityDecision?.path) ||
-        !digest(saved.qualityDecision.sha256) || saved.qualityDecision.begin !== undefined ||
-        saved.qualityDecision.end !== undefined || !saved.workflow || !saved.candidate))) {
+      (saved.roadmap !== undefined && !wholeFileProof(saved.roadmap)) ||
+      !['qualityDecision', 'findings'].every(key => saved[key] === undefined ||
+        (wholeFileProof(saved[key]) && saved.workflow && saved.candidate))) {
     throw new Error('Invalid or unsupported checkpoint');
   }
   return {...saved, id, path};

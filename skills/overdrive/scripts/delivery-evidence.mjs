@@ -21,6 +21,32 @@ export function verifyQualityDecision(root, proof, {record, workflow, candidate}
   return {outcome: saved.outcome, by, reference: assertText(saved.reference, 'Quality decision reference')};
 }
 
+export function verifyFindings(root, proof, {record, workflow, candidate}) {
+  const saved = JSON.parse(checkWholeFile(root, proof, 'candidate findings'));
+  if (saved?.task !== record.task || saved.workflow !== workflow || saved.candidate !== candidate ||
+      saved.planSha256 !== record.plan.source.sha256 || saved.termsSha256 !== record.plan.approval.termsSha256) {
+    throw new Error('Findings proof does not match this candidate or approved plan');
+  }
+  if (!Array.isArray(saved.findings)) throw new Error('Expected a list of candidate findings');
+  const ids = new Set();
+  const unresolved = [];
+  for (const finding of saved.findings) {
+    const id = assertText(finding?.id, 'finding ID');
+    if (ids.has(id)) throw new Error('Duplicate finding ID: ' + id);
+    ids.add(id);
+    const {blocking, disposition, reference} = finding;
+    if (typeof blocking !== 'boolean' || !['open', 'fixed', 'disproved', 'deferred'].includes(disposition)) {
+      throw new Error('Invalid candidate finding: ' + id);
+    }
+    if (disposition !== 'open' || reference !== undefined) assertText(reference, 'finding reference for ' + id);
+    if (blocking && (disposition === 'open' || disposition === 'deferred')) {
+      unresolved.push(id + ' (' + disposition + ')');
+    }
+  }
+  if (unresolved.length) throw new Error('Unresolved blocking findings: ' + unresolved.join(', '));
+  return saved.findings;
+}
+
 export function verifyArchitecture(root, record, workflow, phase, current) {
   const implementation = phase === 'implementation';
   const label = implementation ? 'pre-edit implementation map' : 'candidate architecture review';

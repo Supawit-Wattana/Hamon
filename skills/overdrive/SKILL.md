@@ -5,10 +5,8 @@ description: Use when setting up or upgrading an Overdrive workspace, configurin
 
 # Hamon Overdrive
 
-Follow repository instructions. Route explicit commands through the [command table](references/commands.md), and ordinary requests through the [default dispatcher](references/commands.md#dispatch-the-default-workflow).
+Follow repository instructions. Use the [command table](references/commands.md) or [default routing](references/commands.md#dispatch-the-default-workflow).
 
-Read only the active procedure and its needed sections. Start `status` and `resume` with the [checkpoint summary](references/commands.md#inspect-or-resume-a-task). Use helper output, evidence paths, and short excerpts.
+Start `status` and `resume` with the [checkpoint summary](references/commands.md#inspect-or-resume-a-task). Load the selected stage and only the evidence needed for its next decision.
 
-Follow the [task state conventions](references/task-state.md), approved gates and plan, test-first protections, and authorized Git endpoint.
-
-Stop at the command's boundary and name the next action and its owner.
+Follow [task-state conventions](references/task-state.md), the accepted roadmap, approved plan, protected tests, and authorized Git endpoint. Stop at the command boundary and name the next action and owner.

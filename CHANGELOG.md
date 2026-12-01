@@ -8,6 +8,10 @@
 - Task-scoped Design approval rules bind the approved Design revision and the designated reviewer's decision to the plan.
 - Grooming splits tasks estimated at more than one hour of active work into verifiable subtasks using bounded research and Grillme.
 - Test planning starts with the happy path and designs the minimum repository suite, scenario, and case coverage needed for the approved scope.
+- Roadmap and plan drafts keep their version IDs through feedback. Changes to an approved version get a new ID and go through review before taking effect.
+- Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
+- Quality and handoff verify recorded candidate findings. Scheduled numeric targets compare proved observations to the accepted threshold.
+- Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.
 
 ## v0.1.2-beta
 

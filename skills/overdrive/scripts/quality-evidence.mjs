@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assertText, candidate, capture, git, GIT_INVENTORY_FORMAT, inScope, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { assertText, candidate, capture, git, GIT_INVENTORY_FORMAT, inScope, qualityMetricComparators,
+  repoPath, sha256, verifyProof } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
 
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -60,7 +61,17 @@ function verifyNamedTests(results, targets, label) {
   }
 }
 
-export function verifyQualityEvidence(root, record, current, receipts, requiredChecks = record.quality.checks) {
+function verifyMetric(observation, approved, label) {
+  const {value, unit} = observation ?? {};
+  if (!Number.isFinite(value)) throw new Error(label + ' requires a finite numeric metric value');
+  if (unit !== approved.unit) throw new Error(label + ' metric unit must be ' + approved.unit);
+  const {operator, target} = approved;
+  if (!qualityMetricComparators[operator](value, target)) {
+    throw new Error(`${label} metric ${value} ${unit} does not satisfy ${operator} ${target} ${unit}`);
+  }
+}
+
+export function verifyQualityEvidence(root, record, current, receipts, requiredChecks = record.quality.checks, metrics) {
   if (!Array.isArray(receipts)) throw new Error('Expected an array of Quality evidence');
   const checks = new Map();
   for (const receipt of receipts) {
@@ -81,6 +92,8 @@ export function verifyQualityEvidence(root, record, current, receipts, requiredC
       throw new Error('Evidence snapshot does not match ' + label);
     }
     assertText(data.result, 'observed result for ' + label);
+    const metric = metrics?.get(id);
+    if (metric) verifyMetric(data.metric, metric, label);
     const expected = record.quality.verifiers?.[id];
     const field = data.reviewer !== undefined ? 'reviewer' : data.revision !== undefined ? 'job' : 'command';
     if (expected && (!Object.hasOwn(expected, field) || data[field] !== expected[field])) {

@@ -34,7 +34,7 @@ Route other human decisions through the relevant roadmap or plan review step.
 
 [Size the delivery tasks](#split-tasks-that-exceed-one-hour), then assign each a [stable ID](task-state.md#naming) before presenting the roadmap. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
 
-Record the outcome, scope, priority, dependencies, verifiable acceptance criteria, and proposed gate rules. For one task, a short roadmap section in the task record is enough. For coordinated work, reuse the shared roadmap and link the task entries. Include an inline `mermaid` flowchart in the roadmap every time `groom` presents it, including for a single task. Show task order and dependencies, the Approve and Quality gates, and the agreed Git endpoint or proposed endpoint if it is still open. Include any failure routes declared in the roadmap. Reuse and update the diagram in the existing record as the roadmap changes. Cite relevant code or architectural facts in the decision they support.
+Record outcome, scope, priority, dependencies, verifiable acceptance criteria, and proposed gates. Use the task record for one task or the shared roadmap for coordinated work, with task links. Every presentation includes an inline `mermaid` flowchart for task order, dependencies, both gates, declared failure routes, and the proposed or agreed Git endpoint. Update the existing diagram as the roadmap changes. Cite source facts where they support a decision.
 
 ### Split tasks that exceed one hour
 
@@ -46,13 +46,13 @@ Estimate active work from planning through the agreed handoff, including impleme
 
 ## Quality Gate metrics
 
-For each applicable Quality rule in a new or revised roadmap, define a quantitative acceptance target tied to a requirement, acceptance criterion, or mandatory check. Check that the metric measures the intended outcome and can be reproduced under the proposed conditions. In the rule's pass condition, specify the metric, unit or denominator, and numeric comparison or range. In its evidence, name the verifier, measurement conditions, and baseline when the target measures a change or regression. Keep the decider and routes for failure and missing evidence explicit.
+Tie each applicable Quality target to a requirement, criterion, or mandatory check. Specify a reproducible metric, unit or denominator, numeric comparison or range, verifier, and conditions. Include the baseline for changes or regressions, the decider, and the routes for failure and missing evidence.
 
 Use targets supported by the requirements, repo policy, or observed baseline. For example, require `4/4 approved CSV scenarios passing` with the named test suite as evidence. Express a required human review as `1/1 approvals from the designated reviewer` and retain the named decision and candidate proof. Put an unsettled target or measurement method in the roadmap's open decisions and keep the affected task blocked until it is verifiable.
 
 For functional coverage, identify the rules, user journeys, and failure outcomes the task needs to prove. If the detailed list belongs in the task plan, declare a target such as `100% of the required scenario IDs in the approved plan passing` and name the verification method. If Roadmap Review fixes a numeric count, derive it from an enumerated list. Complete the [exact test design and counts](test-design.md#freeze-the-denominators-before-approve) before plan approval.
 
-For a named test count, include the [structured target](test-design.md#record-named-test-results) on the roadmap rule. For a required final human Quality decision, put `decisionBy` on its Quality rule and match it in `quality.decisionBy` in the approved terms.
+For a named test count, include the [structured target](test-design.md#record-named-test-results) on the roadmap rule. For other numeric measurements, add `metric` with `operator` (`<`, `<=`, `=`, `>=`, or `>`), numeric `target`, and `unit` to the `implementation-exit` or `quality-gate` rule. For a required final human Quality decision, put `decisionBy` on its Quality rule and match it in `quality.decisionBy` in the approved terms.
 
 Give each Quality rule a stable ID, the task IDs it applies to, and one enforcement point. Use all tasks when the rule applies across the roadmap. Present these values in the roadmap source and its interactive review.
 
@@ -66,7 +66,7 @@ During delivery, evaluate each applicable target at its enforcement point. Recor
 
 ## Roadmap Review
 
-For every new or revised roadmap presented at Roadmap Review, including a single task, invoke [Overdrive Review](../subskills/overdrive-review/SKILL.md) in its grooming mode. Use the harness's skill invocation if available or read and apply the linked subskill. Generate the interactive review for the exact version being presented. Present it alongside the roadmap, its inline Mermaid diagram, and both sets of gate rules. If the interactive artifact cannot be generated, surface the blocker and keep Roadmap Review open.
+For every presented draft, including a single task, use [Overdrive Review](../subskills/overdrive-review/SKILL.md) in grooming mode. Invoke it through the harness or read its procedure. Present the exact interactive snapshot alongside the roadmap, Mermaid diagram, and both gates. If the snapshot cannot be built, report the blocker and keep review open.
 
 For each rule, declare when it applies, what passes, what evidence is required, who decides, and where work goes when it fails or evidence is unavailable. Reference versioned shared repo rules where they supply the details.
 
@@ -77,4 +77,4 @@ For each rule, declare when it applies, what passes, what evidence is required, 
 
 When a Design decision must precede plan approval, give its Approve rule a stable `id`, the applicable `tasks` (empty for all), `designApproval: true`, and the named reviewer in `decider`. Present the same rule in the roadmap source and review. All Design rules that apply to one task must name the same reviewer. [Design evidence](workflow-evidence.md#roadmap-review-and-approve)
 
-Capture explicit acceptance with the roadmap source digest and the frozen roadmap evidence digest. [Roadmap evidence procedure](workflow-evidence.md#roadmap-review-and-approve). If the human requests a revision, return to research or the decision interview as appropriate. Select a ready or in-progress task with verifiable acceptance criteria, resolved decisions for that task, and verified prerequisite handoffs. Preserve the approved version when proposing an amendment. Apply an amendment only after the human approves it and record which tasks now use it.
+[Record explicit acceptance](workflow-evidence.md#roadmap-acceptance) of the exact source and snapshot digests. On feedback, return to research or Grillme and keep the [draft version](task-state.md#draft-and-approved-versions). Record which tasks adopt an accepted amendment. Select ready or in-progress work with verifiable criteria, resolved decisions, and verified prerequisites.

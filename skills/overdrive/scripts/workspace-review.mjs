@@ -9,8 +9,9 @@ import { checkApprovals, designReviewers, embeddedSnapshot, qualitySchedule, rep
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
+import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, roadmapOrder } from './roadmap-state.mjs';
 import { checkedCandidate, checkHandoff, quality } from './workflow.mjs';
-import { isUnfinished, taskCheckpoints, workflowFolder } from './task-checkpoint.mjs';
+import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
 const entry = '.overdrive/review/index.html';
@@ -33,47 +34,26 @@ export function validRoadmapDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, value.length) === value;
 }
 
-function roadmapOrder(revisions) {
-  if (revisions.every(item => /^R\d+$/i.test(item.version))) {
-    return (a, b) => b.version.localeCompare(a.version, 'en', {numeric: true, sensitivity: 'base'});
-  }
-  if (revisions.every(item => item.revisionDate)) {
-    return (a, b) => Date.parse(b.revisionDate) - Date.parse(a.revisionDate);
-  }
-  return null;
-}
-
 function orderedRoadmapHistory(roadmap) {
   const groups = Map.groupBy(roadmap, item => item.group);
   return [...groups.keys()].sort().flatMap(id => {
     const group = groups.get(id);
     const order = roadmapOrder(group);
-    return group.sort((a, b) => order?.(a, b) || b.id.localeCompare(a.id, 'en', {numeric: true}));
+    group.sort((a, b) => order?.(a, b) || b.id.localeCompare(a.id, 'en', {numeric: true}));
+    const accepted = group.filter(item => item.status === 'Accepted');
+    const currentDrafts = new Set();
+    for (const item of group) {
+      if (item.status !== 'Draft') continue;
+      if (accepted.some(road => road.version === item.version || roadmapOrder([road, item])?.(item, road) > 0) ||
+          currentDrafts.has(item.version)) {
+        item.status = 'Superseded draft';
+        item.kind = 'neutral';
+      } else {
+        currentDrafts.add(item.version);
+      }
+    }
+    return group;
   });
-}
-
-function governingRoadmap(roadmap, records, activeTask, boundWorkflow, warnings) {
-  const accepted = roadmap.filter(item => item.status === 'Accepted');
-  if (boundWorkflow) {
-    const record = records.get(boundWorkflow);
-    const bound = accepted.find(item => activeTask === record?.task && item.id === record?.roadmap?.artifact?.path &&
-      item.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
-    if (!bound) warnings.push('The task has no verified governing roadmap in ' + boundWorkflow + '.');
-    return bound;
-  }
-  const eligible = activeTask ? accepted.filter(item => item.nodes.some(node => node.id === activeTask)) : accepted;
-  if (eligible.length <= 1) return eligible[0];
-  if (new Set(eligible.map(item => item.group)).size > 1) {
-    warnings.push('Multiple accepted roadmap streams; no governing roadmap selected.');
-    return undefined;
-  }
-  const order = roadmapOrder(eligible);
-  if (order) eligible.sort(order);
-  if (!order || order(eligible[0], eligible[1]) === 0) {
-    warnings.push('Accepted roadmap revision order is ambiguous for ' + eligible[0].group + '.');
-    return undefined;
-  }
-  return eligible[0];
 }
 
 function knownIds(value, ids) {
@@ -194,33 +174,16 @@ function projectedSnapshots(snapshots, kind, warnings, project) {
   return result;
 }
 
-async function workflowRecords(root, warnings) {
-  const folder = workflowFolder;
-  const results = new Map();
-  for (const file of await entries(await directories(root, folder))) {
-    if (!file.isFile() || !file.name.endsWith('.json')) continue;
-    const path = folder + '/' + file.name;
-    try { results.set(path, repoJson(root, path)); }
-    catch { warnings.push('Unreadable workflow evidence: ' + path); }
-  }
-  return results;
-}
-
 function decision(value, digest) {
   return value?.sha256 === digest && text(value.by) && text(value.reference)
     ? value.by + ' · ' + value.reference : undefined;
 }
 
-function roadmapView(root, snapshot, records) {
+function roadmapView(snapshot, accepted) {
   const {model, path, scope, time, sha256: digest} = snapshot;
   const source = model.sourceProof;
-  let sourceCurrent = false;
-  try { sourceCurrent = Boolean(source && verifyProof(root, source)); } catch { /* Keep historical evidence visible. */ }
-  const approval = [...records.values()].map(record => record?.roadmap).find(road =>
-    road?.id === model.version && road.artifact?.path === path && road.artifact.sha256 === digest &&
-    road.artifact.begin === undefined && road.artifact.end === undefined &&
-    sourceCurrent && ['path', 'sha256', 'begin', 'end'].every(key => road.source?.[key] === source[key]) &&
-    road.approval?.artifactSha256 === digest && decision(road.approval, source.sha256));
+  const reviewed = accepted.get(path)?.roadmap;
+  const approval = reviewed?.artifact.sha256 === digest ? reviewed : undefined;
   const tasks = new Map(model.tasks.map(task => [task.id, task]));
   const order = model.layers?.flat() ?? [...tasks.keys()];
   const nodes = order.map(id => tasks.get(id)).map(task => ({id: task.id, name: task.title, summary: task.summary,
@@ -232,7 +195,10 @@ function roadmapView(root, snapshot, records) {
   const excluded = model.scope?.out?.join('\n');
   const outcome = approval ? decision(approval.approval, source.sha256) : 'No matching approval receipt';
   const {approve, quality} = model.gates;
+  const roundPrefix = model.version + '-draft-';
+  const round = snapshot.version.startsWith(roundPrefix) ? snapshot.version.slice(roundPrefix.length) : undefined;
   return {id: path, version: model.version, group: scope, time: model.revisionDate || time,
+    ...(round && /^\d+$/.test(round) ? {round} : {}),
     revisionDate: model.revisionDate, label: model.title, nodes, gates: {approve, quality},
     status: approval ? 'Accepted' : model.state === 'proposed' ? 'Draft' : 'Approval unverified',
     kind: approval ? 'positive' : 'attention', note: model.summary, decision: outcome,
@@ -270,14 +236,14 @@ function candidateForQuality(root, model, record, handoff) {
   return inspected;
 }
 
-function checkProfile(root, check, record, current) {
+function checkProfile(root, check, record, current, metrics) {
   const {id, outcome, reference} = check;
   const saved = JSON.parse(verifyProof(root, check.source));
   if (!hasText(saved, 'result') || !text(reference) ||
       !['id', 'outcome', 'candidate', 'reference'].every(key => saved[key] === check[key]) ||
       (saved.base !== undefined && saved.base !== current.base)) throw new Error('Check proof does not match the reported result.');
   if (outcome === 'passed') {
-    verifyQualityEvidence(root, {...record, quality: {...record.quality, checks: [id]}}, current, [check]);
+    verifyQualityEvidence(root, record, current, [check], [id], metrics);
   } else if (outcome === 'failed') {
     const verifier = record.quality.verifiers?.[id];
     if (saved.reviewer !== undefined) {
@@ -299,7 +265,7 @@ function checkProfile(root, check, record, current) {
   return {name: id, status: outcome === 'passed' ? 'Passed' : 'Failed', detail: saved.result + ' · ' + reference};
 }
 
-function qualityTestCases(root, record, current, checks, stale) {
+function qualityTestCases(root, record, current, checks, metrics) {
   const byName = new Map();
   for (const check of Array.isArray(checks) ? checks : []) {
     if (text(check?.id)) byName.set(check.id, byName.has(check.id) ? null : check);
@@ -311,11 +277,11 @@ function qualityTestCases(root, record, current, checks, stale) {
     }
     if (check === undefined) return {name: id, status: 'Pending', detail: 'No result recorded.'};
     if (check === null) return {name: id, status: 'Unverified', detail: 'More than one result is recorded for this check.'};
-    if (stale || check.candidate !== current?.digest) {
+    if (!current || check.candidate !== current.digest) {
       return {name: id, status: 'Stale', detail: 'The result does not match a verified current candidate for this brief.'};
     }
     if (check.outcome === 'pending') return {name: id, status: 'Pending', detail: 'No final result recorded.'};
-    try { return checkProfile(root, check, record, current); }
+    try { return checkProfile(root, check, record, current, metrics); }
     catch (error) { return {name: id, status: 'Unverified', detail: error.message}; }
   });
 }
@@ -331,7 +297,7 @@ function humanQualityDecision(root, model, record, proof) {
   }
 }
 
-function candidateQuality(root, model, record, records, approval, checkpoint) {
+function candidateQuality(root, model, record, records, approval, checkpoint, metrics) {
   const {candidate, workflow} = model;
   const handoff = candidate.qualityDigest && approval ? completedHandoff(root, model, records) : {};
   const handoffReference = handoff.verified && (handoff.verified.reference || handoff.verified.commit || handoff.verified.target);
@@ -346,7 +312,7 @@ function candidateQuality(root, model, record, records, approval, checkpoint) {
   const checks = records.get(checksPath);
   let current;
   try { current = candidateForQuality(root, model, record, handoff); } catch { /* Show historical check evidence as stale. */ }
-  const testCases = qualityTestCases(root, record, current, checks, !current);
+  const testCases = qualityTestCases(root, record, current, checks, metrics);
   const counts = ['Passed', 'Failed', 'Pending', 'Stale', 'Unverified'].map(status =>
     [status, testCases.filter(check => check.status === status).length]);
   const verification = counts.filter(([, count]) => count).map(([status, count]) => count + ' ' + status.toLowerCase()).join(' · ');
@@ -379,16 +345,16 @@ function architectureView(root, snapshot, records, roadmap, checkpoints) {
   const record = records.get(model.workflow);
   const linkedRoadmap = roadmap.find(road => road.id === record?.roadmap?.artifact?.path &&
     road.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
-  let approval;
+  let approval, metrics;
   if (record?.task === model.task && record.plan?.id === model.plan && linkedRoadmap?.status === 'Accepted' &&
       (!implementation || record.plan.approval?.termsSha256 === candidate.approvedTerms)) {
     try {
-      checkApprovals(root, record);
+      metrics = checkApprovals(root, record).metrics;
       approval = decision(record.plan.approval, record.plan.source.sha256);
     } catch { /* An unverifiable decision stays unrecorded in the viewer. */ }
   }
   const {verification, ...qualityState} = implementation ? {verification: 'Candidate checks follow implementation.'} :
-    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task));
+    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), metrics);
   const changes = new Map(model.changes.map(change => [change.path, change.status]));
   const edges = model.edges;
   const nodes = model.nodes.map(node => ({id: node.id, name: node.title, summary: node.summary,
@@ -420,17 +386,17 @@ function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, che
   const record = records.get(workflow);
   const road = roadmap.find(item => item.status === 'Accepted' && item.id === record?.roadmap?.artifact?.path &&
     item.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
-  let approval;
+  let approval, metrics;
   if (road && termsSha256 === record?.plan?.approval?.termsSha256 && record?.inventory?.base === base) {
     try {
-      checkApprovals(root, record);
+      metrics = checkApprovals(root, record).metrics;
       approval = decision(record.plan.approval, record.plan.source.sha256);
     } catch { /* Keep the archived Terraform summary available. */ }
   }
   if (!approval) warnings.push('Infrastructure workflow link could not be verified: ' + snapshot.id);
   const model = {task: record?.task, workflow, candidate: {qualityDigest: candidate, base, commit}};
   const {testCases: workflowChecks, verification, ...qualityState} =
-    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task));
+    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), metrics);
   return {...snapshot, ...qualityState, task: model.task, plan: record?.plan?.id, workflow, approval,
     governingRoadmap: road?.id, qualityCandidate: candidate, workflowChecks,
     fields: {...snapshot.fields, 'Workflow verification': verification}};
@@ -439,10 +405,11 @@ function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, che
 async function workspaceData(root) {
   const warnings = [];
   const [roads, maps, records, infrastructureSnapshots, checkpoints] = await Promise.all([
-    snapshots(root, 'roadmap', warnings), snapshots(root, 'architecture', warnings), workflowRecords(root, warnings),
+    snapshots(root, 'roadmap', warnings), snapshots(root, 'architecture', warnings), readWorkflowRecords(root, warnings),
     readInfrastructureEvidence(root, warnings), taskCheckpoints(root, warnings),
   ]);
-  const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(root, item, records)));
+  const accepted = await readAcceptedRoadmaps(root, records, warnings);
+  const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(item, accepted)));
   const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
     architectureView(root, item, records, roadmap, checkpoints));
   const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
@@ -462,7 +429,10 @@ async function workspaceData(root) {
     (!boundWorkflow || item.workflow === boundWorkflow) &&
     (checkpoint?.candidate ? item.qualityCandidate === checkpoint.candidate :
       item.phase !== 'implementation' || checkpoint?.stage === 'implementation'));
-  const governing = governingRoadmap(roadmap, records, activeTask, boundWorkflow, warnings);
+  const selected = governingRoadmap(root, accepted, records, {
+    task: activeTask, acceptance: checkpoint?.roadmap, workflow: boundWorkflow,
+  }, warnings);
+  const governing = roadmap.find(item => item.id === selected?.id && item.status === 'Accepted');
   const currentId = activeTask || (!ambiguous && governing?.nodes.find(node => node.state === 'In-progress')?.id);
   const task = governing?.nodes.find(node => node.id === currentId);
   const currentMap = activeMap || (!activeTask && currentId &&

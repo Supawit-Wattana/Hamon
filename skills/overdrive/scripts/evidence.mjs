@@ -284,11 +284,19 @@ function approvedVerifiers(verifiers, checks) {
   }));
 }
 
+export const qualityMetricComparators = Object.freeze({
+  '<': (value, target) => value < target,
+  '<=': (value, target) => value <= target,
+  '=': (value, target) => value === target,
+  '>=': (value, target) => value >= target,
+  '>': (value, target) => value > target,
+});
+
 export function qualitySchedule(roadmap) {
   const rules = roadmap?.gates?.quality;
   if (!Array.isArray(rules) || !rules.some(rule =>
     rule?.enforceAt !== undefined || rule?.guardrail !== undefined || rule?.testTargets !== undefined ||
-    rule?.decisionBy !== undefined)) {
+    rule?.decisionBy !== undefined || rule?.metric !== undefined)) {
     return undefined;
   }
   const tasks = new Set(roadmap.tasks.map(task => task.id));
@@ -316,6 +324,15 @@ export function qualitySchedule(roadmap) {
     if (rule.testTargets !== undefined) {
       if (rule.enforceAt === 'test-first') throw new Error('Named test targets must apply after RED: ' + id);
       roadmapTestTargets(rule.testTargets);
+    }
+    if (rule.metric !== undefined) {
+      const {operator, target, unit} = rule.metric ?? {};
+      if (rule.enforceAt === 'test-first') throw new Error('Quality metric must apply after RED for ' + id);
+      if (typeof operator !== 'string' || !Object.hasOwn(qualityMetricComparators, operator) ||
+          !Number.isFinite(target)) {
+        throw new Error('Quality metric requires a valid comparison and finite target for ' + id);
+      }
+      assertText(unit, 'unit for Quality metric ' + id);
     }
     if (rule.decisionBy !== undefined) {
       if (rule.enforceAt !== 'quality-gate') throw new Error('The final human decision belongs at Quality: ' + id);
@@ -483,16 +500,39 @@ function reviewedRoadmap(root, roadmap) {
   return reviewed;
 }
 
+export function checkRoadmapApproval(root, roadmap) {
+  assertText(roadmap?.id, 'roadmap version');
+  const reviewed = reviewedRoadmap(root, roadmap);
+  approval(roadmap.approval, roadmap.source, 'roadmap');
+  if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
+  return reviewed;
+}
+
+export function roadmapTaskBlocker(roadmap, task) {
+  if (!['ready', 'in-progress'].includes(task.status)) {
+    return 'Task ' + task.id + ' is not eligible for delivery (roadmap status: ' + task.status + ')';
+  }
+  if (!Array.isArray(task.acceptance) || !task.acceptance.length ||
+      task.acceptance.some(criterion => typeof criterion !== 'string' || !criterion.trim())) {
+    return 'Task ' + task.id + ' needs verifiable acceptance criteria in the accepted roadmap';
+  }
+  if (roadmap.decisions?.some(decision => decision.tasks?.includes(task.id))) {
+    return 'An open roadmap decision blocks task ' + task.id;
+  }
+}
+
 function planQualitySchedule(record, reviewed) {
   const rules = qualitySchedule(reviewed);
   const plannedTargets = record.schemaVersion === 3 ? record.quality?.testTargets : undefined;
   if (rules === undefined && plannedTargets === undefined) return {};
   if (!(record.schemaVersion >= 2)) throw new Error('Scheduled Quality rules require workflow schemaVersion 2 or later');
   const implementationChecks = [];
+  const metrics = new Map();
   const matchedTargets = new Set();
-  for (const {id, tasks, enforceAt, testTargets, decisionBy} of rules ?? []) {
+  for (const {id, tasks, enforceAt, testTargets, decisionBy, metric} of rules ?? []) {
     if ((tasks.length && !tasks.includes(record.task)) || enforceAt === 'test-first') continue;
     if (!record.quality?.checks?.includes(id)) throw new Error('Missing required Quality check: ' + id);
+    if (metric !== undefined) metrics.set(id, metric);
     if (enforceAt === 'implementation-exit') {
       assertText(record.quality?.verifiers?.[id]?.command, id + ' local command verifier');
       implementationChecks.push(id);
@@ -517,7 +557,7 @@ function planQualitySchedule(record, reviewed) {
   for (const id of Object.keys(plannedTargets ?? {})) {
     if (!matchedTargets.has(id)) throw new Error('Named test targets need an accepted roadmap rule: ' + id);
   }
-  return {qualityRoadmapDigest: record.roadmap.artifact.sha256, implementationChecks};
+  return {qualityRoadmapDigest: record.roadmap.artifact.sha256, implementationChecks, metrics};
 }
 
 export function reviewedTermsDigest(root, record) {
@@ -531,23 +571,13 @@ export function checkApprovals(root, record, {live = false} = {}) {
   assertText(record.roadmap?.id, 'roadmap version');
   assertText(record.plan?.id, 'plan version');
   const {roadmap, plan} = record;
-  const reviewed = reviewedRoadmap(root, roadmap);
-  approval(roadmap.approval, roadmap.source, 'roadmap');
-  if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
+  const reviewed = checkRoadmapApproval(root, roadmap);
   const entries = Array.isArray(reviewed.tasks) ? reviewed.tasks.filter(task => task?.id === record.task) : [];
   if (entries.length !== 1) throw new Error('Approved task must appear exactly once in the accepted roadmap');
   const [task] = entries;
   if (live) {
-    if (!['ready', 'in-progress'].includes(task.status)) {
-      throw new Error('Task ' + task.id + ' is not eligible for delivery (roadmap status: ' + task.status + ')');
-    }
-    if (!Array.isArray(task.acceptance) || !task.acceptance.length ||
-        task.acceptance.some(criterion => typeof criterion !== 'string' || !criterion.trim())) {
-      throw new Error('Task ' + task.id + ' needs verifiable acceptance criteria in the accepted roadmap');
-    }
-    if (reviewed.decisions?.some(decision => decision.tasks?.includes(task.id))) {
-      throw new Error('An open roadmap decision blocks task ' + task.id);
-    }
+    const blocker = roadmapTaskBlocker(reviewed, task);
+    if (blocker) throw new Error(blocker);
   }
   const dependencies = task.dependencies;
   if (!Array.isArray(dependencies) || dependencies.some(id =>
@@ -558,7 +588,7 @@ export function checkApprovals(root, record, {live = false} = {}) {
   verifyProof(root, plan.source);
   approval(plan.approval, plan.source, 'plan');
   if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
-  const {qualityRoadmapDigest, implementationChecks} = planQualitySchedule(record, reviewed);
+  const {qualityRoadmapDigest, implementationChecks, metrics} = planQualitySchedule(record, reviewed);
   const designApproval = planDesignApproval(root, record, reviewed);
   if (plan.approval.termsSha256 !== termsDigest(record, qualityRoadmapDigest, designApproval)) {
     throw new Error('Stale approval for the task plan terms');
@@ -566,11 +596,14 @@ export function checkApprovals(root, record, {live = false} = {}) {
   if (plan.carryForwardPrerequisites?.some(id => !dependencies.includes(id))) {
     throw new Error('A carried-forward task must be a prerequisite in the accepted roadmap');
   }
-  return {task: record.task, roadmap: roadmap.id, plan: plan.id, dependencies,
+  const approved = {task: record.task, roadmap: roadmap.id, plan: plan.id, dependencies,
     scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
     roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256,
     ...(implementationChecks === undefined ? {} : {implementationChecks}),
     ...(record.schemaVersion === 3 ? {testRed: testEvidenceTerms(record.quality).red} : {}),
     ...(record.schemaVersion === undefined ? {} : {schemaVersion: record.schemaVersion})};
+  // The approved thresholds are consumed by gate checks, separate from the serialized approval summary.
+  if (metrics?.size) Object.defineProperty(approved, 'metrics', {value: metrics});
+  return approved;
 }

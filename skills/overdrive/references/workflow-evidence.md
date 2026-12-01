@@ -6,24 +6,35 @@ Run the Node.js helper from the project or Git worktree root. Replace `<installe
 workflow="<installed-overdrive>/scripts/workflow.mjs"
 ~~~
 
-Keep one workflow receipt per plan under `.overdrive/evidence/workflow/` and link it from the task. Use `schemaVersion: 3` for new and revised terms. Preserve earlier approved receipts with their original inventory and digests. Cite the actual human decision or approval record.
+Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the same draft record during review and leave `plan.approval` unset until the human approves. Preserve earlier approved receipts with their original inventory and digests. Use `schemaVersion: 3` for new and revised terms. [Draft and approved versions](task-state.md#draft-and-approved-versions)
 
 ## Roadmap review and Approve
 
-1. Run the following command for the exact versioned roadmap section. Use two unique markers around the approved content. Omit both markers to bind an immutable whole file. Keep approval and progress notes outside the hashed section.
+### Roadmap acceptance
+
+1. Run the following command for the exact roadmap section under review. Use two unique markers around its content. Omit both markers to bind an immutable whole file. Keep approval and progress notes outside the hashed section. Refresh the proof after draft edits and preserve the approved section once accepted.
 
    ~~~shell
    node "$workflow" proof .overdrive/tasks/T1.md '<!-- roadmap:R1:start -->' '<!-- roadmap:R1:end -->'
    ~~~
 
-2. Supply that object as sourceProof in the Roadmap Review input. Supply both scope.in and scope.out as arrays of plain text. Build the shared review page, compare the selected roadmap revision with the source, and run proof on the whole frozen roadmap artifact under `.overdrive/evidence/roadmap-review/`. Present the source version and the shared page. Record the source and frozen artifact digests in the human's roadmap approval.
-3. During planning, inspect any required hook in the executing harness. Run status with trusted, untrusted, unavailable, or unknown for hook trust. The read-only check reports that observation, Git readiness, availability of the bundled map builder, and configured guardrail paths. Build the map after Approve.
+2. Supply that object as `sourceProof` in the Roadmap Review input. Supply `scope.in` and `scope.out` as arrays of plain text. Build the shared review page and present the exact frozen snapshot with its source and artifact digests. After explicit acceptance, write `by`, `reference`, `sha256` (source digest), and `artifactSha256` to the decision JSON under scratch. Record the acceptance before planning.
+
+   ~~~shell
+   node "$workflow" roadmap-accept .overdrive/evidence/roadmap-review/reports/R1-draft-2/index.html .overdrive/scratch/R1-decision.json
+   ~~~
+
+   The helper validates both digests, freezes one acceptance per roadmap version and stream, and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to `roadmap` in the checkpoint of each task that adopts this version. For an amendment, keep any earlier `workflow` receipt for history and pause the affected task at `plan` when it needs new approval.
+
+### Plan approval
+
+1. Inspect any required hook in the executing harness. Supply `trusted`, `untrusted`, `unavailable`, or `unknown` for observed trust. The readiness result covers Git, the bundled map builder, and guardrail paths. Build the map after Approve.
 
    ~~~shell
    node "$workflow" status trusted
    ~~~
 
-4. Write the proposed scope as a JSON array of worktree-relative files or directories. Run capture before presenting the plan. Preserve its output as `inventory` in the receipt. Declare the test and production paths and the verifier for each required Quality check. Use empty lists for those categories when they are out of scope, and declare approved documentation or other non-code changes under `nonCodePaths`. Quality reports any changed path left unclassified. For each dependency in the accepted roadmap, attach a proof of its verified handoff to the plan. Git-visible tracked and untracked files are included in capture. An empty Git history yields a null base. Initialize Git before presenting a plan that requires Git handoff.
+2. Write the scope as a JSON array of worktree-relative files or directories. Capture `inventory` before presenting the plan. Declare test and production paths, using empty lists where inapplicable. Classify other approved changes as `nonCodePaths`. Declare each required Quality verifier and attach verified handoff proofs for roadmap dependencies. Capture includes Git-visible tracked and untracked files. An empty Git history yields a null base. Initialize Git before proposing a Git handoff.
 
    ~~~shell
    node "$workflow" capture .overdrive/scratch/T1-scope.json > .overdrive/scratch/T1-inventory.json
@@ -31,9 +42,9 @@ Keep one workflow receipt per plan under `.overdrive/evidence/workflow/` and lin
    node "$workflow" terms .overdrive/evidence/workflow/T1.json
    ~~~
 
-   Insert the saved inventory into the receipt with a local script before running `terms`. If an applicable Approve rule declares `designApproval: true`, save the [Design artifact and approved decision](workspace-review.md#design-snapshots) as `plan.design.artifact` and `plan.design.decision` whole-file proofs. The Design must match this task and frozen roadmap and the decision must match that exact revision and the rule's `decider`. Inspect the relevant paths and use the receipt link for full file hashes.
+   Insert the saved inventory into the draft record with a local script before running `terms`. If an applicable Approve rule declares `designApproval: true`, save the [Design artifact and approved decision](workspace-review.md#design-snapshots) as `plan.design.artifact` and `plan.design.decision` whole-file proofs. The Design must match this task and frozen roadmap and the decision must match that exact revision and the rule's `decider`. Inspect the relevant paths and use the draft record for full file hashes. When feedback changes the draft, refresh the affected inputs and recompute the plan and terms digests.
 
-5. Include the plan digest and terms digest in the plan review. The terms bind approved scope, inventory, Git endpoint, Quality requirements, prerequisite handoff proofs, and any allowed legacy disposition. A required Design approval binds both Design proofs and the frozen roadmap digest. [Scheduled Quality rules](grooming.md#quality-gate-metrics) also bind the frozen roadmap. Use the rule IDs for applicable `implementation-exit` and `quality-gate` checks. Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. Record the explicit human decision, update the task checkpoint's `workflow` to this receipt, then run approval. Live delivery and covered edits use that receipt when the checkpoint names one. The approved task must be ready or in progress, have acceptance criteria and verified prerequisite handoffs, and have no associated open roadmap decisions. Preserve earlier receipts for recorded handoffs.
+3. Present the plan and terms digests. Terms bind scope, inventory, endpoint, Quality, prerequisites, and allowed legacy disposition. Required Design approval and [scheduled Quality rules](grooming.md#quality-gate-metrics) bind the frozen roadmap. Use rule IDs for scheduled checks. Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. After explicit approval, record `plan.approval`, bind the checkpoint's `workflow` to that receipt, and clear the resolved planning blocker. Run approval before edits. It verifies the roadmap binding, eligibility, and prerequisites.
 
    ~~~shell
    node "$workflow" approval .overdrive/evidence/workflow/T1.json > .overdrive/scratch/T1-approval.json
@@ -99,15 +110,23 @@ The checks file contains entries with id, outcome, candidate, reference, and sou
 | Hosted check | job with the approved job name, revision with the full tested commit ID, and an HTTPS check URL in reference |
 | Human review | reviewer with the name of the person who reviewed the candidate |
 
+For a scheduled rule with a structured `metric`, save `metric: {"value": 93, "unit": "ms"}` in the proved result. The helper checks the finite value, matching unit, and threshold at the scheduled gate, even when the verifier exits zero.
+
 Match the command, job, or reviewer in the result to the approved verifiers entry. If the result includes base, use the actual verified base. Take an older text log or chat reference through review before replacing it with structured evidence. Record real verifier results and human decisions. A digest validates the saved evidence against its recorded contents, while the reviewer or provider establishes the actual outcome.
 
 Record the current human decision in the [task checkpoint](workspace-review.md#task-checkpoints). A current `changes-requested` decision blocks Quality and handoff. If the approved terms specify `quality.decisionBy`, save approval from that reviewer for this exact candidate before proceeding.
+
+### Record candidate findings
+
+Save a findings JSON for the reviewed candidate. Include `task`, `workflow`, `candidate`, `planSha256`, `termsSha256`, and a `findings` list. Each finding has a unique `id`, a boolean `blocking`, a `disposition` of `open`, `fixed`, `disproved`, or `deferred`, and a `reference` to the evidence or deferred roadmap item. An empty list records a review with no findings. Save its whole-file proof as `findings` in the task checkpoint. Keep open blockers on the list and carry their IDs into review of a changed candidate until there is evidence for a resolved disposition.
+
+Quality rejects a stale or unresolved findings proof. Mark blocked work in the checkpoint and clear the blocker after resolution. Copy the final findings proof into the handoff receipt.
 
 For a commit or hosted endpoint, run quality with `index` immediately before committing the approved tree. The helper checks the staged candidate against the verified worktree and detects out-of-scope paths and earlier edits without explicit adoption. Run quality with `commit` and the full recorded candidate commit ID to check that exact commit. The commit check covers one direct child of the approved base or the first root commit. For integrations with a different tree or history, verify the integration under the approved review procedure.
 
 ## Verify a recorded handoff
 
-Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the whole-file `qualityDecision` proof when there is a human decision. It is required when the terms specify `decisionBy`.
+Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the whole-file `findings` and `qualityDecision` proofs from the candidate checkpoint when recorded. The human decision is required when the terms specify `decisionBy`.
 
 For a hosted endpoint, add endpoint as a proof of a saved JSON observation from the hosting service. Include kind, target, commit, candidate, reference, and state. Match target to the approved endpoint and reference to an HTTPS result in that repository. Record `published` for a push, `open` or `merged` for a pull request, or `merged` with a full mergeCommit ID for a merge. Capture the status from the authorized hosting interface. The helper validates the saved observation against the approved target and candidate.
 

@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertText, candidate, capture, checkApprovals, gitBase, GIT_INVENTORY_FORMAT, proof,
-  repoJson, reviewedTermsDigest, verifyProof, worktree,
+  repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
 } from './evidence.mjs';
-import { verifyArchitecture, verifyQualityDecision } from './delivery-evidence.mjs';
+import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './delivery-evidence.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
+import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
+  verifyRoadmapAcceptance } from './roadmap-state.mjs';
 import { currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
@@ -38,8 +40,19 @@ const readPolicy = (root, path) => validatePolicy(repoJson(root, path));
 function checkedApproval(root, record, {lineage = new Set(), workflow} = {}) {
   const approved = checkApprovals(root, record, {live: workflow !== undefined});
   if (workflow !== undefined) {
-    const selected = currentTaskCheckpoint(root, approved.task)?.workflow;
-    if (selected && workflow !== selected) throw new Error('Use the workflow receipt in the current checkpoint: ' + selected);
+    const checkpoint = currentTaskCheckpoint(root, approved.task);
+    if (checkpoint?.roadmap) {
+      const {roadmap} = verifyRoadmapAcceptance(root, checkpoint.roadmap);
+      if (!sameRoadmap(roadmap, record.roadmap)) {
+        throw new Error('The current checkpoint requires an approved plan for roadmap ' + roadmap.id);
+      }
+    }
+    if (checkpoint?.workflow && workflow !== checkpoint.workflow) {
+      throw new Error('Use the workflow receipt in the current checkpoint: ' + checkpoint.workflow);
+    }
+    if (['groom', 'plan'].includes(checkpoint?.stage) && ['blocked', 'paused'].includes(checkpoint.status)) {
+      throw new Error('Delivery is paused at ' + checkpoint.stage + (checkpoint.blocker ? ': ' + checkpoint.blocker : ''));
+    }
   }
   const key = JSON.stringify([approved.roadmapSha256, approved.task]);
   if (lineage.has(key)) throw new Error('Circular prerequisite handoff for ' + approved.task);
@@ -64,26 +77,42 @@ export function checkedCandidate(root, record, view, revision, approvalOptions) 
 }
 
 export function quality(root, record, receipts, view = 'worktree', revision, options = {}) {
-  const {workflow, qualityDecision, lineage, handoff} = options;
+  const {workflow, qualityDecision, findings, lineage, handoff} = options;
   if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
-  const current = checkedCandidate(root, record, view, revision, {lineage, workflow: handoff ? undefined : workflow});
+  const approved = checkedApproval(root, record, {lineage, workflow: handoff ? undefined : workflow});
+  const current = candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
   if (view === 'index' && current.digest !== candidate(root, record.inventory, 'worktree',
     {adoptPreexisting: record.plan.adoptPreexisting}).digest) {
     throw new Error('Staged index differs from the worktree candidate');
   }
-  const result = verifyCandidateQuality(root, record, current, receipts, {view, revision});
+  const result = verifyCandidateQuality(root, record, current, receipts, {view, revision, metrics: approved.metrics});
   if (record.schemaVersion === 3) {
     verifyArchitecture(root, record, workflow, 'implementation');
     verifyArchitecture(root, record, workflow, 'candidate', current);
   }
   const context = {record, workflow, candidate: current.digest};
-  const latest = workflow ? checkpointDecision(root, context) : undefined;
+  const checkpoint = workflow ? currentTaskCheckpoint(root, record.task) : undefined;
+  const latest = checkpoint ? checkpointDecision(root, context, checkpoint) : undefined;
   const saved = qualityDecision ? verifyQualityDecision(root, qualityDecision, context) : undefined;
   if ([latest, saved].some(decision => decision?.outcome === 'changes-requested')) {
     throw new Error('Quality changes requested for the current candidate');
   }
+  let findingProof = findings;
+  const matchingCheckpoint = checkpoint?.workflow && checkpoint.workflow === workflow &&
+    (!handoff || checkpoint.candidate === current.digest || (view === 'worktree' && checkpoint.candidate === undefined));
+  if (matchingCheckpoint) {
+    if (checkpoint.findings) {
+      if (handoff && (findings?.path !== checkpoint.findings.path || findings.sha256 !== checkpoint.findings.sha256)) {
+        throw new Error('Missing or stale candidate findings proof in the handoff');
+      }
+      findingProof = checkpoint.findings;
+    } else if (checkpoint.stage === 'quality' && ['blocked', 'paused'].includes(checkpoint.status)) {
+      throw new Error('Blocking Quality checkpoint: ' + (checkpoint.blocker || 'resolve the blocker and update the checkpoint'));
+    }
+  }
+  if (findingProof) verifyFindings(root, findingProof, context);
   if (record.schemaVersion === 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
     throw new Error('Missing approved Quality decision for the current candidate');
   }
@@ -103,10 +132,11 @@ function implementationExit(root, record, workflow, evidencePath) {
   const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const checks = approved.implementationChecks ?? [];
   const receipts = checks.length && evidencePath ? repoJson(root, evidencePath) : [];
-  return {...verifyCandidateQuality(root, record, current, receipts, {view: 'worktree', checks}), checks};
+  return {...verifyCandidateQuality(root, record, current, receipts,
+    {view: 'worktree', checks, metrics: approved.metrics}), checks};
 }
 
-function verifyCandidateQuality(root, record, current, receipts, {view, revision, checks}) {
+function verifyCandidateQuality(root, record, current, receipts, {view, revision, checks, metrics}) {
   const historicalRed = record.legacy?.red;
   if (historicalRed !== undefined) {
     if (!['proven', 'missing', 'reconstructed'].includes(historicalRed)) throw new Error('Invalid legacy evidence status');
@@ -137,7 +167,7 @@ function verifyCandidateQuality(root, record, current, receipts, {view, revision
     validatePolicy(JSON.parse(verifyProof(root, record.quality.policy)));
   const livePolicy = revision === undefined || !approvedPolicy ? optional(root, policyPath, readPolicy) : null;
   const policy = livePolicy ?? approvedPolicy ?? active;
-  verifyQualityEvidence(root, record, current, receipts, checks);
+  verifyQualityEvidence(root, record, current, receipts, checks, metrics);
   verifyTestIntegrity(root, record, {...current, view}, policy, active);
   return {ready: true, candidate: current.digest, view, ...(current.commit ? {commit: current.commit} : {}),
     ...(historicalRed === undefined ? {} : {historicalRed})};
@@ -153,7 +183,7 @@ export function checkHandoff(root, receipt, lineage, expectedTask) {
   if (view === 'commit') assertText(receipt.commit, 'recorded handoff commit');
   else if (receipt.commit !== undefined) throw new Error('A worktree handoff does not use a commit');
   const result = quality(root, record, repoJson(root, receipt.checks), view, receipt.commit, {
-    workflow: receipt.workflow, qualityDecision: receipt.qualityDecision, lineage, handoff: true,
+    workflow: receipt.workflow, qualityDecision: receipt.qualityDecision, findings: receipt.findings, lineage, handoff: true,
   });
   if (receipt.candidate !== result.candidate) throw new Error('Handoff evidence does not match the verified candidate');
 
@@ -281,6 +311,26 @@ function status(trust, legacyTrust) {
 
 const excerpt = value => value?.length > 240 ? value.slice(0, 237) + '...' : value;
 
+async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, warnings) {
+  const records = await readWorkflowRecords(root, warnings);
+  const accepted = await readAcceptedRoadmaps(root, records, warnings);
+  const governing = governingRoadmap(root, accepted, records, {
+    task, acceptance: checkpoint?.roadmap, workflow: checkpoint?.workflow ?? activeWorkflow,
+  }, warnings);
+  if (!governing) return [];
+  const completed = new Set();
+  for (const receipt of records.values()) {
+    const approved = records.get(receipt?.workflow);
+    if (!receipt?.candidate || !receipt.checks || !approved?.task || completed.has(approved.task) ||
+        !sameRoadmap(approved.roadmap, governing.roadmap)) continue;
+    try { completed.add(checkHandoff(root, receipt).task); }
+    catch { /* Only verified handoffs satisfy prerequisites. */ }
+  }
+  return governing.nodes.filter(task => task.status === 'ready' && !checkpoints.has(task.id) &&
+    !completed.has(task.id) && !roadmapTaskBlocker(governing.model, task) &&
+    task.dependencies.every(id => completed.has(id))).map(task => task.id);
+}
+
 async function checkpointSummary(id) {
   const {root, base} = workspaceGit();
   const warnings = [];
@@ -292,20 +342,23 @@ async function checkpointSummary(id) {
     const checkpoints = await taskCheckpoints(root, warnings);
     const unfinished = [...checkpoints.values()].filter(isUnfinished).map(task => task.id).sort();
     let active;
-    try { active = optional(root, statePath, repoJson)?.task; }
+    try { active = optional(root, statePath, repoJson); }
     catch { warnings.push('Unreadable active guardrail: ' + statePath); }
-    const selected = active || (unfinished.length === 1 ? unfinished[0] : undefined);
-    if (active && !checkpoints.has(active)) warnings.push('Active guardrail has no readable task checkpoint.');
+    const selected = active?.task || (unfinished.length === 1 ? unfinished[0] : undefined);
+    if (active?.task && !checkpoints.has(active.task)) warnings.push('Active guardrail has no readable task checkpoint.');
     saved = checkpoints.get(selected);
     summary.unfinished = unfinished.slice(0, 20);
     summary.unfinishedCount = unfinished.length;
+    const ready = await readyTasks(root, checkpoints, selected, saved, active?.approval?.record, warnings);
+    summary.ready = ready.slice(0, 20);
+    summary.readyCount = ready.length;
   }
   summary.warningCount = warnings.length;
   summary.warnings = warnings.sort().slice(0, 10);
   summary.task = saved ? {
     id: saved.id, path: saved.path, stage: saved.stage, status: saved.status,
     owner: excerpt(saved.owner), next: excerpt(saved.next), blocker: excerpt(saved.blocker),
-    workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate,
+    workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap, findings: saved.findings,
   } : null;
   if (!saved?.workflow) return summary;
 
@@ -343,6 +396,13 @@ async function main([command, ...args]) {
   if (command === 'status' && args.length <= 2) return status(...args);
   if (command === 'checkpoint' && args.length <= 1) return checkpointSummary(args[0]);
   if (command === 'proof' && [1, 3].includes(args.length)) return proof(process.cwd(), ...args);
+  if (command === 'roadmap-accept' && args.length === 2) {
+    const {root} = workspaceGit();
+    const result = await saveRoadmapAcceptance(root, args[0], repoJson(root, args[1]));
+    const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
+    await refreshWorkspaceReview(root);
+    return result;
+  }
   const root = worktree();
   if (command === 'capture' && [1, 2].includes(args.length)) {
     return capture(root, repoJson(root, args[0]), args[1], GIT_INVENTORY_FORMAT);
@@ -385,15 +445,13 @@ async function main([command, ...args]) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path});
   }
   if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
-  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|terms|approval|candidate|implementation-exit|quality|handoff|status|checkpoint|activate|release');
+  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|implementation-exit|quality|handoff|status|checkpoint|activate|release');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&
     realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
-  try {
-    console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
-  } catch (error) {
+  main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result, null, 2))).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  });
 }

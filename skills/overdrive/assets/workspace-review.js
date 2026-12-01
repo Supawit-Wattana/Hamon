@@ -351,6 +351,10 @@
         evidence: task?.summary, status, kind: status.startsWith('Blocked') ? 'destructive' : status === 'Paused' ? 'attention' : 'neutral',
         facts: details, file: checkpoint.path, ...action});
     }
+    function snapshotLabel(snapshot) {
+      const version = snapshot.version || snapshot.id;
+      return snapshot.round ? version + ' · Round ' + snapshot.round : version;
+    }
     function showOverview() {
       const roadmap = states.roadmap;
       const current = roadmap.snapshots.find(item => item.id === evidence.governingRoadmap);
@@ -380,7 +384,7 @@
       const pendingPanel = element('div', 'ov-panel ov-review-queue');
       const draft = roadmap.snapshots.find(item => item.status === 'Draft');
       if (draft) pendingPanel.append(overviewRow({
-        type: 'Roadmap', title: draft.label, context: draft.version, evidence: draft.note,
+        type: 'Roadmap', title: draft.label, context: snapshotLabel(draft), evidence: draft.note,
         status: draft.status, kind: draft.kind, tab: 'roadmap', revision: draft.id, action: 'Review roadmap',
       }));
       for (const design of designs) {
@@ -431,7 +435,7 @@
     }
     function showRoadmapReview(pane, snapshot) {
       const review = snapshot.review;
-      pane.append(element('h3', '', 'Review ' + snapshot.version), element('p', '', review.outcome));
+      pane.append(element('h3', '', 'Review ' + snapshotLabel(snapshot)), element('p', '', review.outcome));
       if (review.decisions.length) {
         for (const decision of review.decisions) {
           const callout = element('section', 'ov-review-callout');
@@ -460,7 +464,8 @@
       const timing = {'test-first': 'During test-first work', 'implementation-exit': 'Before candidate review',
         'quality-gate': 'At the final Quality Gate'}[rule.enforceAt];
       const schedule = timing ? [['Enforced', timing], ['Tasks', rule.tasks?.join(', ') || 'All tasks']] : [];
-      return [['Applies', rule.applies], ...schedule, ['Passes when', rule.pass], ['Evidence', rule.evidence],
+      const metric = rule.metric ? [['Metric target', rule.metric.operator + ' ' + rule.metric.target + ' ' + rule.metric.unit]] : [];
+      return [['Applies', rule.applies], ...schedule, ['Passes when', rule.pass], ...metric, ['Evidence', rule.evidence],
         ['Decider', rule.decider], ['If unmet', rule.onFail]];
     }
     function gateDisclosure(name, rows, open, status) {
@@ -834,7 +839,7 @@
         if (before === after) continue;
         const row = element('div', 'ov-diff-row');
         const values = element('div', 'ov-diff-value');
-        for (const [id, text] of [[prior.version || prior.id, before], [snapshot.version || snapshot.id, after]]) {
+        for (const [id, text] of [[snapshotLabel(prior), before], [snapshotLabel(snapshot), after]]) {
           const cell = element('div');
           cell.append(element('span', '', id), element('p', 'ov-diff-text', text ?? '—'));
           values.append(cell);
@@ -939,12 +944,12 @@
         const option = button('ov-revision', item.id === selection.id);
         option.dataset.revision = item.id;
         const meta = element('span', 'ov-pair');
-        meta.append(withIcon('git-commit-horizontal', element('strong', '', item.version || item.id)), badge(item.status, item.kind));
+        meta.append(withIcon('git-commit-horizontal', element('strong', '', snapshotLabel(item))), badge(item.status, item.kind));
         option.append(meta, element('span', 'ov-revision-label', item.label), element('span', 'ov-time', item.time));
         history.append(option);
       }
-      const label = snapshot.version || snapshot.id;
-      part('snapshot-heading').textContent = comparing ? (prior.version || prior.id) + ' → ' + label : label;
+      const label = snapshotLabel(snapshot);
+      part('snapshot-heading').textContent = comparing ? snapshotLabel(prior) + ' → ' + label : label;
       part('snapshot-note').textContent = snapshot.note;
       root.querySelectorAll('[data-view]').forEach(control => {
         control.hidden = (control.dataset.view === 'compare' && !prior) || (control.dataset.view === 'flows' && !flows.length);
@@ -956,7 +961,7 @@
       const select = part('compare-base');
       select.replaceChildren();
       for (const item of data.snapshots.filter(item => item.id !== snapshot.id && (item.group || item.scope) === (snapshot.group || snapshot.scope))) {
-        const option = element('option', '', (item.version || item.id) + ' · ' + item.status);
+        const option = element('option', '', snapshotLabel(item) + ' · ' + item.status);
         option.value = item.id;
         option.selected = item.id === prior?.id;
         select.append(option);
@@ -966,7 +971,7 @@
         map.clear();
         const {changed, redacted} = showComparison(snapshot, prior);
         part('caption').textContent = changed + (changed === 1 ? ' recorded change' : ' recorded changes')
-          + ' · ' + (prior.version || prior.id) + ' → ' + label + (redacted ? ' · Sensitive values redacted' : '');
+          + ' · ' + snapshotLabel(prior) + ' → ' + label + (redacted ? ' · Sensitive values redacted' : '');
       } else if (playing) {
         const step = showFlow(flows, selection, Boolean(snapshot.scope));
         inspectorSelection = {
