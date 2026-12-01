@@ -168,8 +168,11 @@
       }
     } else {
       for (const rule of data.gates[view]) {
+        const timing = {'test-first': 'During test-first work', 'implementation-exit': 'Before candidate review',
+          'quality-gate': 'At the final Quality Gate'}[rule.enforceAt];
+        const schedule = timing ? [['Enforced', timing], ['Tasks', rule.tasks?.join(', ') || 'All tasks']] : [];
         section(rule.title, definitionList([
-          ['Applies when', rule.applies], ['Pass criteria', rule.pass], ['Required evidence', rule.evidence],
+          ['Applies when', rule.applies], ...schedule, ['Pass criteria', rule.pass], ['Required evidence', rule.evidence],
           ['Decision owner', rule.decider], ['If it fails or evidence is missing', rule.onFail]
         ]), 'rule');
       }

@@ -78,7 +78,10 @@ async function updateWorkspace(mode) {
     tracked.push(...new Set(git(workdir, 'ls-files', '-z', '--', ...ignoredPaths).toString().split('\0').filter(Boolean)));
   }
   const result = {workdir, paths: [...storage, '.overdrive/.gitignore'], tracked};
-  if (mode === 'migrate') result.review = await refreshWorkspaceReview(workdir);
+  if (mode === 'migrate') result.review = await refreshWorkspaceReview(workdir, {onWarnings(warnings) {
+    result.warningCount = warnings.length;
+    result.warnings = warnings.slice(0, 10);
+  }});
   return result;
 }
 

@@ -1,6 +1,6 @@
 # Bounded experiments
 
-Use this playbook for an approved metric task. Choose the native Autoresearch skill or pstack Hillclimb through the [companion loader](companions.md) when available. The local sequence uses the repo’s benchmark and regression commands. It runs in the active Overdrive task and ends at its approved limit.
+Use this playbook for an approved metric task. Run the repo’s benchmark and regression commands in the active Overdrive task and stop at its approved limit. Record trials in the task’s existing evidence and use the approved Git endpoint for handoff.
 
 1. Read the approved metric, direction, target, benchmark command, environment, allowed files, fixed regression commands, and trial limit. Identify the benchmark code, tests, config, and inputs that must stay fixed. Verify the plan covers safe isolation and restoration of each trial. Resolve gaps before starting. Follow [test-first implementation](delivery.md#test-first-implementation) for behavior changes and establish the test setup before editing production code.
 2. Record the baseline revision or working tree and run the benchmark and regression commands. Use the same inputs and relevant runtime settings for each run. For noisy measurements, repeat the baseline and comparable trials enough to distinguish a win from run-to-run variation within the approved budget. If the budget cannot support a reliable comparison, record the result as inconclusive.

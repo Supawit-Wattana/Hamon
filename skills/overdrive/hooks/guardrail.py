@@ -182,6 +182,9 @@ def check_red(root, state, approved=None):
             raise Blocked('Failing-test evidence does not match the approved revision')
         result = {'red': {key: red.get(key) for key in ('command', 'source', 'test_sha256', 'test_blobs')},
                   'base': approved['base'], 'schemaVersion': approved.get('schemaVersion')}
+        if approved.get('schemaVersion') == 3:
+            result['red']['assertionId'] = red.get('assertionId')
+            result['testRed'] = approved.get('testRed')
         workflow_check(root, 'verify-red', json.dumps(result), 'Verify failing-test evidence')
     snapshots = red.get('test_sha256')
     if not isinstance(snapshots, dict) or not snapshots:
@@ -229,6 +232,8 @@ def check_worktree(cwd, raw_paths, *, patch=False):
     approved = None
     if policy:
         approved = check_bound_approval(root, state, paths)
+        if approved.get('schemaVersion') == 3 and approved.get('implementationMap') is not True:
+            raise Blocked('Build and record the approved pre-edit implementation map before editing')
         preexisting.update(path.casefold() for path in approved['startingFiles'])
     else:
         check_approval(state)

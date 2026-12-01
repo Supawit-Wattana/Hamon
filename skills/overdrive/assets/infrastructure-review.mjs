@@ -192,6 +192,8 @@ export function createInfrastructureReview() {
     return {
       entries,
       plan: {counts, tests: readPlanChecks(document.checks), errored: document.errored === true,
+        applyable: typeof document.applyable === 'boolean' ? document.applyable : undefined,
+        complete: typeof document.complete === 'boolean' ? document.complete : undefined,
         outputs: outputChanges.map(({name, action}) => [name, action])},
       planAttributes,
     };
@@ -261,23 +263,30 @@ export function createInfrastructureReview() {
     const outputs = plan?.outputs || [];
     const testCases = plan?.tests || [];
     const planErrored = plan?.errored || false;
+    const hasChanges = changed.length > 0 || outputs.length > 0;
+    const planReadiness = planErrored ? 'Plan errored' : plan?.complete === false ? 'Plan incomplete' :
+      hasChanges && plan?.applyable === false ? 'Plan not applyable' : undefined;
     const saved = Boolean(identity.artifact);
     const verification = !plan ? 'Plan and policy results unavailable.' : planErrored ? 'Terraform marked this plan as errored.'
-      : 'Plan loaded. Policy results were not imported.';
+      : testCases.length ? 'Terraform plan includes ' + testCases.length + ' check result' + (testCases.length === 1 ? '.' : 's.')
+      : 'Plan contains no Terraform check results.';
     const sortedLines = lines => lines.sort().join('\n');
     return {
       ...identity,
       label: identity.scope,
-      status: planErrored ? 'Plan errored' : saved ? 'Saved' : 'Imported',
-      kind: planErrored ? 'destructive' : 'neutral',
+      status: planReadiness || (saved ? 'Saved' : 'Imported'),
+      kind: planErrored ? 'destructive' : planReadiness ? 'attention' : 'neutral',
       note: saved ? 'Saved infrastructure evidence' : 'Local source snapshot',
-      sources, nodes, hasChanges: changed.length > 0 || outputs.length > 0, testCases, outputs, planErrored, planAttributes,
+      sources, nodes, hasChanges, testCases, outputs, planErrored, planReadiness,
+      planComplete: plan?.complete, planApplyable: plan?.applyable, planAttributes,
       fields: {
         'State resource count': stateCount === null ? 'State file unavailable' : String(stateCount),
         'Planned changes': plannedChanges(plan),
         'Resource actions': sortedLines(changed.map(node => node.id + ' · ' + node.planned)) || 'No changed resource actions recorded',
         'Output actions': sortedLines(outputs.map(([name, action]) => name + ' · ' + action)) || 'No changed output actions recorded',
         'Verification': verification,
+        'Plan completeness': plan?.complete === false ? 'Incomplete' : plan?.complete ? 'Complete' : undefined,
+        'Plan applyability': plan?.applyable === false ? 'Not applyable' : plan?.applyable ? 'Applyable' : undefined,
         'Apply status': 'No apply evidence imported',
         ...(saved ? {
           'Sources': Object.entries(sourceLabels).map(([key, label]) => label + ' · ' + (sources[key] || 'Unavailable')).join('\n'),

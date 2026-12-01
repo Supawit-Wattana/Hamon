@@ -76,6 +76,8 @@ test('upgrades a legacy workspace from a subdirectory and preserves saved eviden
   assert.equal(data.currentTask.path, task);
   assert.equal(data.roadmap[0].status, 'Accepted');
   assert.ok(data.warnings.some(warning => warning.includes('project/R2/index.html')));
+  assert.equal(result.warningCount, data.warnings.length);
+  assert.deepEqual(result.warnings, data.warnings);
   for (const reference of refs) assert.equal(verifyProof(root, reference).toString(), saved[reference.path]);
   assert.equal(read('.overdrive/scratch/notes.txt'), 'Keep scratch notes');
   assert.deepEqual(git(root, 'ls-files', '--stage'), index);

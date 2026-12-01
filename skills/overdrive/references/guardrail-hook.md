@@ -5,10 +5,11 @@ The hooks use one policy and one worktree state file across the supported harnes
 1. Test and production edits require a recorded human approval matching the current roadmap and plan.
 2. Editing, deleting, renaming, or replacing a test present at the start of the task requires an exact-path correction record citing the approved requirement and the conflict.
 3. Production edits require failing-test evidence for the current plan and matching hashes for the tests that established the failure. Apply and run tests before submitting a separate production edit.
+4. In required mode, schema 3 plans also require the verified pre-edit map before covered edits and the approved assertion failure before production edits.
 
 ## Register in your harness
 
-The hooks need Python 3 and Git on the execution host. Resolve `OVERDRIVE_DIR` to the absolute path of the installed `overdrive/` directory for the executing harness. Use the package path printed by the installer, which may be in a project catalog or a user profile.
+The hooks need Python 3 and Git on the execution host. Required mode also uses Node.js to verify workflow evidence. Resolve `OVERDRIVE_DIR` to the absolute path of the package loaded by the executing harness. The installer prints the package path for the selected project or profile.
 
 | Harness | Register | Covered tools |
 |---|---|---|
@@ -38,7 +39,21 @@ Remove any separate skill-discovery link to this copy and reload the affected ha
 
 ## Opt in for one worktree
 
-Create `.overdrive/guardrail.json` at the worktree root using the roadmap and plan references in the task record. Keep this worktree state out of commits. Leave `approval` absent until the human has approved the plan. A worktree with no state file passes through by default. For a project that requires enforcement, use the standing policy and lifecycle commands. The registered hook then blocks covered edits while idle. [Required guardrail mode](workflow-evidence.md#required-guardrail-mode). All covered edits in an opted-in worktree share that state.
+For new enforced worktrees, register and trust the adapter, then save `.overdrive/guardrail-policy.json` with the worktree's test and production patterns.
+
+```json
+{
+  "required": true,
+  "test_patterns": ["tests/*", "*.test.ts"],
+  "production_patterns": ["src/*"]
+}
+```
+
+After plan approval, use the [activation and release commands](workflow-evidence.md#required-guardrail-mode). A required idle worktree blocks covered edits. Keep the generated active `.overdrive/guardrail.json` out of Git.
+
+### Older opt-in state
+
+An existing worktree can opt in with a manually maintained `.overdrive/guardrail.json`. Leave `approval` absent until the human has approved the plan. A worktree with neither a required policy nor active state passes through. The following is the legacy format.
 
 ```json
 {

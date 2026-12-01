@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { verifyProof } from '../../../scripts/evidence.mjs';
+import { qualitySchedule, verifyProof } from '../../../scripts/evidence.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
-import { saveWorkspaceSnapshot } from '../../../scripts/workspace-review.mjs';
+import { saveWorkspaceSnapshot, validRoadmapDate } from '../../../scripts/workspace-review.mjs';
 
 function object(value, path) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -71,6 +71,9 @@ function dependencyLayers(tasks) {
 
 function validate(roadmap) {
   textFields(roadmap, 'Roadmap', ['title', 'summary', 'version', 'source']);
+  if (roadmap.revisionDate !== undefined && !validRoadmapDate(roadmap.revisionDate)) {
+    throw new Error('Roadmap.revisionDate must be an ISO date or UTC timestamp');
+  }
   if (roadmap.sourceProof !== undefined) {
     verifyProof(process.cwd(), roadmap.sourceProof);
     object(roadmap.scope, 'Roadmap.scope');
@@ -111,6 +114,7 @@ function validate(roadmap) {
       textFields(rule, path + '[' + index + ']', ['title', 'applies', 'pass', 'evidence', 'decider', 'onFail']);
     }
   }
+  qualitySchedule(roadmap);
 
   for (const [index, decision] of decisions.entries()) {
     const path = 'Roadmap.decisions[' + index + ']';

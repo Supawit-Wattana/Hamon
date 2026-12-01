@@ -1,5 +1,14 @@
 # Hamon Overdrive changelog
 
+## v0.1.1-beta
+
+- Bundled the implementation map and workflow playbooks. The current package runs without separate companion skill installations.
+- Added workdir research before grooming, a focused decision interview, newest-first roadmap history, and quantitative Quality rules with explicit enforcement points.
+- Added schema 3 workflow receipts. New plans bind approved RED assertions and named test targets. Implementation exit checks the frozen pre-edit map, and Quality checks the exact candidate review and the required human decision. Current requests for changes block handoff. Earlier approved receipts remain readable and verifiable.
+- Expanded the shared review with revision comparison, map flows, Design decisions, and saved Terraform readiness and candidate evidence. Governing roadmap selection follows the task's approval or recorded revision order.
+- Shortened command routing and added concise checkpoint output with pending recurrence alerts for fresh sessions.
+- Added installer `--check` for package drift, native Codex `apply_patch` coverage, and native Hermes worker-profile coverage for oh-my-hermes.
+
 ## v0.1.0-beta
 
 The first beta packages Overdrive’s AI-native delivery workflow, review workspace, and harness adapters.
@@ -9,6 +18,6 @@ The first beta packages Overdrive’s AI-native delivery workflow, review worksp
 - Install, upgrade, and uninstall Overdrive for Codex, Claude Code, Pi, oh-my-pi, Hermes Agent, and oh-my-hermes. The installer supports project and account scopes and keeps a rollback copy when upgrading a managed installation.
 - Run `$overdrive migrate` after upgrading an existing workspace to prepare its storage and rebuild its review page. Run `$overdrive migrate <task>` to adopt or reconcile one existing task.
 
-Floorplan is required during implementation. Use `$overdrive wizard` to check the active harness and register the optional edit guardrail. Codex hook trust requires confirmation in the harness. oh-my-hermes uses the adapter for the worker’s actual executor. [Requirements and harness support](README.md#harness-compatibility)
+In this tag, implementation requires the separate Floorplan skill. Use `$overdrive wizard` to check the active harness and register the optional edit guardrail. Codex hook trust requires confirmation in the harness. oh-my-hermes uses the adapter for the worker’s actual executor. [Requirements and harness support](README.md#harness-compatibility)
 
-Install from the versioned Git tag or extract the source archive and use `install.py --local`. [Beta installation](README.md#install-the-beta)
+Install with `--ref v0.1.0-beta`, or extract that tag's source archive and run `install.py --local`. [v0.1.0-beta source](https://github.com/Supawit-Wattana/hamon/tree/v0.1.0-beta)

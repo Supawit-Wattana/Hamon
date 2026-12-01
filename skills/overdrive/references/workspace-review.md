@@ -8,10 +8,12 @@ The **Theme** selector is in the header beside the Hamon Overdrive wordmark. **S
 
 ## Review tabs
 
-- **Overview** shows the current task checkpoint, reviews awaiting attention, and open decisions and issues visible in the loaded evidence. An active guardrail selects its task. Without one, the page selects a single unfinished checkpoint and reports when several could be current.
-- **Roadmap and Architecture** load the frozen artifacts under `.overdrive/evidence/roadmap-review/` and `.overdrive/evidence/architecture-review/`. Their builders update the shared page automatically. Older snapshots saved at those paths are also included. Keep proof references on the frozen artifacts. Use the workflow receipt and the existing verification procedures to apply the gates.
-- **Design** reads saved frontend and backend review evidence. See [design snapshots](#design-snapshots).
-- **Infrastructure as Code** accepts Terraform state, plan, or parsed IaC AST. Resource context uses state, then plan, then AST. Use browser imports for this session or [save a sanitized revision](#save-infrastructure-history) for later review.
+- **Overview** shows the current task checkpoint, reviews awaiting attention, and open decisions and issues. An active guardrail selects its task. Otherwise, the page selects a single unfinished checkpoint. Its verified roadmap binding takes precedence. Within one unbound roadmap stream, the latest accepted revision is selected by `R<number>` or recorded revision dates. Ambiguous streams or versions are reported.
+- **Roadmap and Architecture** load the frozen artifacts under `.overdrive/evidence/roadmap-review/` and `.overdrive/evidence/architecture-review/`. Their builders update the shared page automatically. Architecture history includes [pre-edit implementation maps](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map) and candidate snapshots. Keep proof references on the frozen artifacts. Apply the gates with the workflow receipt and candidate evidence.
+- **Design** shows frozen frontend and backend designs and their recorded decisions. [Design snapshots](#design-snapshots)
+- **Infrastructure as Code** combines Terraform state, plan, and parsed IaC AST when supplied. Resource context uses state first, plan second, and AST third. The plan supplies proposed actions and readiness. Use browser imports for the current session or [save a sanitized revision](#save-infrastructure-history) for history.
+
+Select a map card to open its inspector. Drag the canvas to pan, use **Zoom in** or **Zoom out**, and use **Fit map** to see the full graph. From the focused canvas, arrow keys pan, plus and minus zoom, and Home fits the map. Use **Flows** to bring each step into view and **Compare** to inspect saved revisions from the same review group.
 
 ## Task checkpoints
 
@@ -31,7 +33,7 @@ At a saved stage change, update one fenced `overdrive-checkpoint` block in `.ove
 
 Use `groom`, `plan`, `implementation`, `review`, `quality`, `handoff`, or `done` for `stage` and `pending`, `in-progress`, `blocked`, `paused`, or `done` for `status`. Add the exact candidate digest in `candidate` when available. Set `checks` to the saved check receipt if its path differs from the standard location next to the workflow receipt.
 
-To display a human Quality decision, link a whole-file proof as `qualityDecision` after the decision is recorded. The proved JSON contains `task`, `workflow`, `candidate`, `planSha256`, `termsSha256`, `outcome` (`approved` or `changes-requested`), `by`, and `reference`. The displayed check verification, human decision, and Git handoff each use their own evidence. A candidate with verified checks can still await a human decision or handoff.
+Link the human Quality decision as a whole-file `qualityDecision` proof. The proved JSON contains `task`, `workflow`, `candidate`, `planSha256`, `termsSha256`, `outcome` (`approved` or `changes-requested`), `by`, and `reference`. The viewer reports check verification, the human decision, and Git handoff. The verifier blocks Quality and handoff on a current request for changes. [Quality verification](workflow-evidence.md#candidate-and-quality)
 
 ## Refresh the review page
 
@@ -47,7 +49,7 @@ After updating the installed skill, use [`$overdrive migrate`](../subskills/over
 
 ## Save infrastructure history
 
-From the active workdir, run the recorder with the stack and environment identifier, a revision, and at least one source. Use a Terraform state JSON file, a plan exported with `terraform show -json`, or the same parsed AST accepted by the browser import.
+From the active workdir, run the recorder with the stack and environment identifier, a revision, and at least one source. It accepts a Terraform v4 state file or state JSON export, a plan exported with `terraform show -json`, or the parsed AST format accepted by the browser import.
 
 ```shell
 node "<installed-overdrive>/scripts/infrastructure-evidence.mjs" \
@@ -55,8 +57,23 @@ node "<installed-overdrive>/scripts/infrastructure-evidence.mjs" \
   --state .overdrive/scratch/state.json --plan .overdrive/scratch/plan.json --ast .overdrive/scratch/ast.json
 ```
 
-The recorder freezes `.overdrive/evidence/infrastructure-review/reports-staging/I1.json` and refreshes the workspace page. Saved revisions show source names, resource provenance, actions, dependencies, and check results. Raw Terraform documents, values, and problem messages stay out of the saved evidence. Use Compare for saved summaries from the same stack. Redacted string-keyed and deposed instance numbers are assigned independently in each revision. Review source basenames, resource labels, and relative AST paths before sharing saved summaries.
+The recorder freezes `.overdrive/evidence/infrastructure-review/reports-staging/I1.json` and refreshes the workspace page. Saved revisions show source names, resource provenance, actions, dependencies, check results, and Terraform's `complete` and `applyable` flags when present. Overview surfaces incomplete plans and unknown Terraform checks. Raw Terraform documents, values, and problem messages stay out of the saved evidence. Use Compare for saved summaries from the same stack. Redacted string-keyed and deposed instance numbers are assigned independently in each revision. Review source basenames, resource labels, and relative AST paths before sharing saved summaries.
+
+When this revision reviews an approved delivery, append `--workflow .overdrive/evidence/workflow/T1.json` to bind the plan summary to the current verified worktree candidate. Add `--commit <full-id>` to bind a committed candidate. The Gates and Tests panels show applicable workflow evidence alongside plan-time Terraform results. Refresh after recording the Quality decision to display the outcome for that candidate.
 
 ## Design snapshots
 
-When a task needs design review, save a new `.overdrive/evidence/design-review/<task-id>/<revision>.json` with `title`, `summary`, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Point optional `roadmapArtifact` at the frozen roadmap artifact to display its declared rules. Add `frontend` and/or `backend` objects with `nodes` and optional `decisions`. Each node has `id`, `name`, `summary`, and an array of acceptance `checks`. Frontend nodes add a `preview` with `message` and `action`. Backend nodes add a `contract` mapping field names to plain text. Each open decision has `question`, `owner`, and optional `rationale`. Use a distinct revision for each proposed change so the Design tab can compare it with earlier versions.
+When a task needs design review, prepare a scratch JSON with `title`, `summary`, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Point optional `roadmapArtifact` at the frozen roadmap artifact to show its declared rules. Include one or both design tracks, `frontend` and `backend`. Each has `nodes` and optional `edges` and `decisions`. Nodes have `id`, `name`, `summary`, and acceptance `checks`. Frontend nodes add a `preview` with `message` and `action`. Backend nodes add a plain-text `contract` field map. Each edge supplies `from`, `to`, and `label` within its track. Open decisions have `question`, `owner`, and optional `rationale`.
+
+```shell
+node "<installed-overdrive>/scripts/design-evidence.mjs" record T1 D1 .overdrive/scratch/design.json
+node "<installed-overdrive>/scripts/workflow.mjs" proof .overdrive/evidence/design-review/T1/D1.json
+```
+
+Present the Design revision and its exact SHA-256. After the review, prepare a JSON with that digest as `designSha256`, `outcome` set to `approved` or `changes-requested`, and the reviewer's `by` and decision `reference`. Save it with the recorder and link the frozen design and decision from the task record.
+
+```shell
+node "<installed-overdrive>/scripts/design-evidence.mjs" decide T1 D1 .overdrive/scratch/design-decision.json
+```
+
+The recorder preserves each stored revision and decision. For `T1` and `D1`, the decision is stored at `.overdrive/evidence/design-review/T1/decisions/D1.json`. Use a distinct revision for each changed design. Older hand-written snapshots remain visible as legacy evidence.

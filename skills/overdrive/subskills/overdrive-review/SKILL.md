@@ -13,3 +13,5 @@ Use the active worktree’s [workspace review](../../references/workspace-review
 - **`$overdrive review`** walks through progress against the accepted roadmap. Follow [Progression Review](references/progression.md). The `progression review` command also routes here.
 
 Standalone reviews use saved evidence and are read-only. Grooming and delivery own any required evidence generation, gate records, and Git handoff. End each review with the next action and its owner.
+
+Use the [roadmap example](references/roadmap.md#worked-example) when you need a sample review page and its source records.

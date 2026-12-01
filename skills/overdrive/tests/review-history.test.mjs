@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { capture, git, proof, termsDigest } from '../scripts/evidence.mjs';
+import { checkedCandidate } from '../scripts/workflow.mjs';
+import { refreshWorkspaceReview } from '../scripts/workspace-review.mjs';
+
+const workflow = '.overdrive/evidence/workflow/T1.json';
+const taskPath = '.overdrive/tasks/T1.md';
+const task = {id: 'T1', title: 'Export', summary: 'Export a report', status: 'ready', owner: 'Team',
+  priority: 'Normal', dependencies: [], acceptance: ['Export is available']};
+const rule = {title: 'Gate', applies: 'Delivery', pass: 'Requirements met', evidence: 'Results', decider: 'Human', onFail: 'Revise'};
+
+function fixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'overdrive-review-history-')));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  git(root, 'init', '-q');
+  function write(path, data) {
+    const filename = join(root, path);
+    mkdirSync(dirname(filename), {recursive: true});
+    writeFileSync(filename, typeof data === 'string' ? data : JSON.stringify(data));
+  }
+  function read(path) {
+    return JSON.parse(readFileSync(join(root, path)));
+  }
+  function command(name, ...args) {
+    const script = fileURLToPath(new URL('../scripts/' + name + '.mjs', import.meta.url));
+    return spawnSync(process.execPath, [script, ...args], {cwd: root, encoding: 'utf8'});
+  }
+  async function refresh() {
+    const path = await refreshWorkspaceReview(root);
+    return JSON.parse(readFileSync(path, 'utf8').match(/id="review-data">([^]*?)<\/script>/)[1]);
+  }
+  return {root, write, read, command, refresh};
+}
+
+function roadmap(f, stream, version, {revisionDate, receipt = workflow} = {}) {
+  const artifactPath = '.overdrive/evidence/roadmap-review/' + stream + '/' + version + '/index.html';
+  const sourcePath = '.overdrive/' + stream + '-' + version + '.md';
+  f.write(sourcePath, '# ' + stream + ' ' + version);
+  const source = proof(f.root, sourcePath);
+  const model = {title: stream, summary: 'Report work', version, revisionDate, state: 'proposed',
+    source: sourcePath, sourceProof: source, git: {state: 'agreed', endpoint: 'worktree'},
+    tasks: [task], decisions: [], gates: {approve: [rule], quality: [rule]}};
+  f.write(artifactPath, '<script type="application/json" id="roadmap-data">' + JSON.stringify(model) + '</script>');
+  const artifact = proof(f.root, artifactPath);
+  f.write(receipt, {task: task.id, roadmap: {id: version, source, artifact, approval: {
+    by: 'Reviewer', reference: 'chat/' + version, sha256: source.sha256, artifactSha256: artifact.sha256}}});
+  return artifactPath;
+}
+
+function checkpoint(f, values) {
+  f.write(taskPath, '# Task\n\n<!-- plan:start -->\nReview plan\n<!-- plan:end -->\n\n' +
+    '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'quality', status: 'in-progress', ...values}) + '\n```\n');
+}
+
+test('governing roadmap uses revision order and gives an explicitly bound task precedence', async t => {
+  const f = fixture(t);
+  const older = roadmap(f, 'reports', 'R9');
+  const newer = roadmap(f, 'reports', 'R10', {receipt: workflow.replace('.json', '-R10.json')});
+  const future = new Date('2099-01-01');
+  utimesSync(join(f.root, older), future, future);
+  let data = await f.refresh();
+  assert.equal(data.governingRoadmap, newer);
+  assert.deepEqual(data.roadmap.map(item => item.id), [newer, older]);
+
+  roadmap(f, 'different-stream', 'R20', {receipt: workflow.replace('.json', '-other.json')});
+  data = await f.refresh();
+  assert.equal(data.governingRoadmap, undefined);
+  assert.ok(data.warnings.some(warning => /multiple accepted roadmap streams/i.test(warning)));
+
+  checkpoint(f, {workflow});
+  data = await f.refresh();
+  assert.equal(data.governingRoadmap, older);
+  assert.equal(data.currentTask.revision, older);
+});
+
+test('custom roadmap versions use saved dates and flag ambiguous older evidence', async t => {
+  const f = fixture(t);
+  const older = roadmap(f, 'reports', 'zulu', {revisionDate: '2026-11-10'});
+  const newer = roadmap(f, 'reports', 'alpha', {revisionDate: '2026-11-11', receipt: workflow.replace('.json', '-alpha.json')});
+  const future = new Date('2099-01-01');
+  utimesSync(join(f.root, older), future, future);
+  assert.equal((await f.refresh()).governingRoadmap, newer);
+
+  roadmap(f, 'reports', 'legacy', {receipt: workflow.replace('.json', '-legacy.json')});
+  const view = await f.refresh();
+  assert.equal(view.governingRoadmap, undefined);
+  assert.ok(view.warnings.some(warning => /revision order/i.test(warning)));
+});
+
+test('freezes design revisions and links review decisions to their exact bytes', async t => {
+  const f = fixture(t);
+  const road = roadmap(f, 'reports', 'R1');
+  const sourcePath = '.overdrive/design.md';
+  const revision = '.overdrive/evidence/design-review/T1/D1.json';
+  f.write(sourcePath, 'Report contract');
+  const design = {title: 'Export design', summary: 'Report contract', sourceProof: proof(f.root, sourcePath),
+    roadmapArtifact: road,
+    backend: {nodes: [{id: 'export', name: 'Export', summary: 'Responds with a report',
+      checks: ['Success status'], contract: {response: '200'}}]}};
+  f.write('design.json', design);
+  let result = f.command('design-evidence', 'record', 'T1', 'D1', 'design.json');
+  assert.equal(result.status, 0, result.stderr);
+  const saved = f.read(revision);
+  assert.equal((await f.refresh()).design[0].status, 'In review');
+
+  design.backend.nodes[0].contract.response = '404';
+  f.write('design.json', design);
+  result = f.command('design-evidence', 'record', 'T1', 'D1', 'design.json');
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.deepEqual(f.read(revision), saved);
+  const decision = {designSha256: proof(f.root, revision).sha256, outcome: 'approved', by: 'Reviewer', reference: 'chat/design'};
+  f.write('decision.json', {...decision, designSha256: 'a'.repeat(64)});
+  assert.notEqual(f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json').status, 0);
+  f.write('decision.json', decision);
+  result = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
+  assert.equal(result.status, 0, result.stderr);
+  const [reviewed] = (await f.refresh()).design;
+  assert.equal(reviewed.status, 'Approved');
+  assert.equal(reviewed.governingRoadmap, road);
+  assert.match(reviewed.decision, /Reviewer/);
+  assert.equal(reviewed.backend.nodes[0].contract.response, '200');
+
+  saved.design.backend.nodes[0].contract.response = '404';
+  f.write(revision, saved);
+  f.write('.overdrive/evidence/design-review/T1/legacy.json', {...design, schemaVersion: 1, roadmapArtifact: 'legacy-roadmap.html'});
+  const data = await f.refresh();
+  assert.deepEqual(data.design.map(item => item.status), ['Legacy evidence']);
+  assert.ok(data.warnings.some(warning => warning.includes(revision)));
+});
+
+test('keeps Terraform readiness and verified workflow evidence on the exact IaC revision', async t => {
+  const f = fixture(t);
+  const road = roadmap(f, 'reports', 'R1');
+  checkpoint(f, {});
+  const record = f.read(workflow);
+  const source = proof(f.root, taskPath, '<!-- plan:start -->', '<!-- plan:end -->');
+  record.plan = {id: 'P1', source, scope: ['resource.tf'], endpoint: 'local worktree', approval: {
+    by: 'Reviewer', reference: 'chat/plan', sha256: source.sha256, roadmapSha256: record.roadmap.source.sha256}};
+  record.inventory = capture(f.root, record.plan.scope);
+  record.quality = {checks: ['verify'], verifiers: {verify: {command: 'verify plan'}}};
+  record.plan.approval.termsSha256 = termsDigest(record);
+  f.write(workflow, record);
+  f.write('resource.tf', 'resource "example_item" "report" {}');
+  const current = checkedCandidate(f.root, record, 'worktree');
+  const decisionPath = '.overdrive/evidence/workflow/T1-quality.json';
+  f.write(decisionPath, {task: task.id, workflow, candidate: current.digest, termsSha256: record.plan.approval.termsSha256,
+    planSha256: source.sha256, outcome: 'changes-requested', by: 'Reviewer', reference: 'chat/quality'});
+  checkpoint(f, {workflow, candidate: current.digest, qualityDecision: proof(f.root, decisionPath)});
+  const checkPath = '.overdrive/evidence/workflow/T1-check.json';
+  const check = {id: 'verify', outcome: 'passed', candidate: current.digest, reference: 'run/verify'};
+  f.write(checkPath, {...check, result: 'The Terraform check succeeded', command: 'verify plan', exitCode: 0});
+  f.write('.overdrive/evidence/workflow/T1-checks.json', [{...check, source: proof(f.root, checkPath)}]);
+  f.write('plan.json', {format_version: '1.2', applyable: false, complete: false,
+    resource_changes: [{address: 'example_item.report', change: {actions: ['create'], after: {secret: 'SECRET_VALUE'}}}],
+    checks: [{address: {to_display: 'check.report'}, status: 'unknown'}]});
+  const result = f.command('infrastructure-evidence', '--stack', 'reports', '--revision', 'I1', '--plan', 'plan.json',
+    '--workflow', workflow);
+  assert.equal(result.status, 0, result.stderr);
+  const [item] = (await f.refresh()).infrastructure;
+  assert.equal(item.planComplete, false);
+  assert.equal(item.planApplyable, false);
+  assert.equal(item.task, task.id);
+  assert.equal(item.governingRoadmap, road);
+  assert.equal(item.qualityCandidate, current.digest);
+  assert.equal(item.qualityStatus, 'Changes requested');
+  assert.equal(item.testCases[0].status, 'Unknown');
+  assert.equal(item.workflowChecks[0].status, 'Passed');
+  const raw = readFileSync(join(f.root, item.artifact), 'utf8');
+  assert.doesNotMatch(raw, /SECRET_VALUE|raw_attributes/);
+  f.write('resource.tf', 'resource "example_item" "changed" {}');
+  const [older] = (await f.refresh()).infrastructure;
+  assert.equal(older.qualityStatus, 'Stale evidence');
+  assert.equal(older.workflowChecks[0].status, 'Stale');
+});

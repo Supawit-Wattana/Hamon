@@ -75,6 +75,48 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('Already installed', second.stdout)
         self.assertEqual(list(destination.parent.iterdir()), [destination])
 
+    @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
+    def test_check_detects_checkout_drift_and_local_edits_without_mutation(self):
+        source = self.make_git_source()
+        project = self.root / 'check project'
+        project.mkdir()
+        args = ('--project', project)
+        missing = self.install('--local', '--check', *args)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('Missing Overdrive installation', missing.stderr)
+        self.assertEqual(list(project.iterdir()), [])
+
+        installed = self.install('--repo', source, *args)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        matching = self.install('--repo', source, '--check', *args)
+        self.assertEqual(matching.returncode, 0, matching.stderr)
+        self.assertIn('Overdrive installation is current', matching.stdout)
+
+        package = project / '.agents/skills/overdrive'
+        before = self.package_files(package)
+        identity = (package / RECEIPT).read_bytes()
+        stale = self.install('--local', '--check', *args)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertIn('Overdrive installation differs from the selected source', stale.stderr)
+        self.assertIn('--upgrade', stale.stderr)
+        self.assertEqual(self.package_files(package), before)
+        self.assertEqual((package / RECEIPT).read_bytes(), identity)
+        self.assertEqual(list(package.parent.iterdir()), [package])
+
+        (package / 'SKILL.md').write_text('# Local instructions\n')
+        changed = self.install('--local', '--check', *args)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn('Local changes', changed.stderr)
+        self.assertEqual((package / 'SKILL.md').read_text(), '# Local instructions\n')
+
+    def test_check_discloses_unmanaged_copy(self):
+        target = self.root / 'skills'
+        shutil.copytree(PACKAGE, target / 'overdrive')
+        result = self.install('--local', '--check', '--dest', target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unmanaged Overdrive installation', result.stderr)
+        self.assertFalse((target / 'overdrive' / RECEIPT).exists())
+
     def harness_env(self, **overrides):
         env = dict(os.environ)
         for name in ('CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'PI_CONFIG_DIR', 'OMP_PROFILE',

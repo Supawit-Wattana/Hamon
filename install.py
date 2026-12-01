@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install, upgrade, or uninstall Hamon's Overdrive package."""
+"""Install, check, upgrade, or uninstall Hamon's Overdrive package."""
 
 import argparse
 from contextlib import contextmanager
@@ -46,6 +46,8 @@ def parse_args():
     parser.add_argument('--ref', metavar='BRANCH_TAG_OR_COMMIT',
                         help='use a Git branch, tag, or full commit ID (default when fetching: main)')
     operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--check', action='store_true',
+                           help='compare the selected installation with the source without changing it')
     operation.add_argument('--upgrade', action='store_true',
                            help='replace an unchanged Hamon installation and keep a rollback backup')
     operation.add_argument('--uninstall', action='store_true',
@@ -186,6 +188,24 @@ def matches_installation(target, identity):
         return False
 
 
+def check_package(source, directory):
+    target = directory / PACKAGE.name
+    if not path_exists(target):
+        raise RuntimeError(f'Missing Overdrive installation: {target}')
+    if target.is_symlink() or not target.is_dir():
+        raise RuntimeError(f'Expected a direct Overdrive installation directory: {target}')
+    installed = read_receipt(target)
+    if installed is None:
+        raise RuntimeError(f'Unmanaged Overdrive installation: {target}. '
+                           'Use --upgrade with its exact original source to adopt it.')
+    if not matches_installation(target, installed):
+        raise RuntimeError(f'Local changes prevent verifying {target}. Preserve them before upgrading.')
+    if installed != fingerprint(source):
+        raise RuntimeError(f'Overdrive installation differs from the selected source: {target}. '
+                           'Repeat with --upgrade in place of --check to update it.')
+    print(f'Overdrive installation is current: {target}')
+
+
 def relocate_installation(target, previous, *, replacement=None):
     operation = 'upgrade' if replacement is not None else 'uninstall'
     purpose = 'backup' if replacement is not None else 'removal'
@@ -308,7 +328,8 @@ def uninstall_package(directory):
         print(f'Uninstalled Overdrive: {target}')
 
 
-def fetch_and_install(repository, ref, directory, *, upgrade=False):
+@contextmanager
+def fetched_package(repository, ref):
     git = shutil.which('git')
     if git is None:
         raise RuntimeError('Git is required when installing from a repository')
@@ -335,7 +356,14 @@ def fetch_and_install(repository, ref, directory, *, upgrade=False):
         else:
             run_git('clone', '--quiet', '--depth', '1', '--single-branch', '--branch', ref,
                     '--', repository, checkout)
-        install_package(checkout / PACKAGE, directory, upgrade=upgrade)
+        yield checkout / PACKAGE
+
+
+def apply_operation(source, directory, args):
+    if args.check:
+        check_package(source, directory)
+    else:
+        install_package(source, directory, upgrade=args.upgrade)
 
 
 def main():
@@ -345,10 +373,10 @@ def main():
         if args.uninstall:
             uninstall_package(directory)
         elif args.local:
-            install_package(Path(__file__).resolve().parent / PACKAGE, directory, upgrade=args.upgrade)
+            apply_operation(Path(__file__).resolve().parent / PACKAGE, directory, args)
         else:
-            fetch_and_install(args.repo or DEFAULT_REPOSITORY, args.ref or 'main', directory,
-                              upgrade=args.upgrade)
+            with fetched_package(args.repo or DEFAULT_REPOSITORY, args.ref or 'main') as source:
+                apply_operation(source, directory, args)
     except (OSError, RuntimeError) as error:
         print(f'Hamon: {error}', file=sys.stderr)
         return 1

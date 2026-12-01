@@ -108,6 +108,56 @@ test('workflow status runs through a symlinked installation path', t => {
   assert.equal(JSON.parse(f.invoke(alias, 'status')).git, 'first-commit');
 });
 
+function saveCheckpoint(f, id, fields = {}) {
+  f.write(`.overdrive/tasks/${id}.md`, '# Task\n' + 'Archived detail\n'.repeat(300) +
+    '\n```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1,
+      stage: 'review', status: 'in-progress', owner: 'Human', next: 'Review the map', ...fields}) + '\n```\n');
+}
+
+test('summarizes one checkpoint with verified approval and candidate without emitting historical detail', t => {
+  const f = fixture(t);
+  const path = '.overdrive/evidence/workflow/T1.json';
+  f.write(path, accepted(f));
+  f.write('src/main.js', 'export const next = 1;\n');
+  const digest = f.run('candidate', path).digest;
+  saveCheckpoint(f, 'T1', {workflow: path, candidate: digest});
+  f.write('.overdrive/tasks/T2.md', '```overdrive-checkpoint\ninvalid\n```\n');
+  const summary = f.run('checkpoint', 'T1');
+  assert.deepEqual(summary.task, {id: 'T1', path: '.overdrive/tasks/T1.md', stage: 'review',
+    status: 'in-progress', owner: 'Human', next: 'Review the map', workflow: path, candidate: digest});
+  assert.deepEqual(summary.approval, {state: 'verified', roadmap: 'R1', plan: 'P1', base: null});
+  assert.deepEqual(summary.candidate, {state: 'current', view: 'worktree'});
+  assert.ok(JSON.stringify(summary).length < 900);
+  assert.deepEqual(summary.warnings, []);
+  assert.equal(f.run('status').git, 'first-commit');
+
+  f.write('src/main.js', 'export const next = 2;\n');
+  assert.equal(f.run('checkpoint', 'T1').candidate.state, 'stale');
+  f.write('plan.md', 'Changed plan');
+  const stale = f.run('checkpoint', 'T1');
+  assert.equal(stale.approval.state, 'unverified');
+  assert.equal(stale.candidate.state, 'unverified');
+  assert.match(stale.approval.reason, /stale source/i);
+});
+
+test('surfaces ambiguous, legacy and malformed checkpoints without selecting from unrelated history', t => {
+  const f = fixture(t);
+  saveCheckpoint(f, 'T1', {stage: 'plan'});
+  saveCheckpoint(f, 'T2');
+  saveCheckpoint(f, 'T3', {stage: 'done', status: 'done'});
+  f.write('.overdrive/tasks/old.md', '# Legacy task\n');
+  f.write('.overdrive/tasks/invalid.md', '```overdrive-checkpoint\ninvalid\n```\n');
+  const summary = f.run('checkpoint');
+  assert.equal(summary.task, null);
+  assert.deepEqual(summary.unfinished, ['T1', 'T2']);
+  assert.ok(summary.warnings.some(warning => warning.includes('invalid.md')));
+  f.write('.overdrive/guardrail.json', {task: 'T1'});
+  assert.equal(f.run('checkpoint').task.id, 'T1');
+  assert.deepEqual(f.run('checkpoint', 'old').task, {id: 'old', path: '.overdrive/tasks/old.md'});
+  assert.equal(f.run('checkpoint', 'missing').task, null);
+  assert.throws(() => f.run('checkpoint', '../outside'), /task ID/i);
+});
+
 test('refuses to commit another author’s starting changes in the same file', t => {
   const f = fixture(t);
   f.write('src/main.js', 'export const heading = "original";\nexport const format = "text";\n');

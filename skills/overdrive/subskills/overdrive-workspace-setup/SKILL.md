@@ -5,11 +5,11 @@ description: Use when initializing storage for an Overdrive workspace.
 
 # Overdrive workspace setup
 
-Use the parent [storage conventions](../../SKILL.md#workdir-storage).
+Use the [storage conventions](../../references/task-state.md#workdir-storage).
 
 ## Initialize
 
-For `$overdrive init`, [prepare storage](#prepare-storage), then run the [workspace review refresh helper](../../references/workspace-review.md) from the reported workdir. Report the workdir, paths prepared, shared review link, and next action with its owner. Use `migrate <task>` to adopt existing work, `status` to inspect an existing Overdrive queue, or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures. Report Git and companion readiness for delivery using the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve).
+For `$overdrive init`, [prepare storage](#prepare-storage), then run the [workspace review refresh helper](../../references/workspace-review.md) from the reported workdir. Report the workdir, paths prepared, shared review link, and next action with its owner. Use `migrate <task>` to adopt existing work, `status` to inspect an existing Overdrive queue, or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures. Report delivery readiness using the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve).
 
 ## Prepare storage
 

@@ -3,15 +3,19 @@ import { readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
-import { checkApprovals, embeddedSnapshot, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { verifyQualityDecision } from './delivery-evidence.mjs';
+import { readDesignEvidence } from './design-evidence.mjs';
+import { checkApprovals, embeddedSnapshot, qualitySchedule, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
 import { checkedCandidate, checkHandoff, quality } from './workflow.mjs';
+import { isUnfinished, taskCheckpoints, workflowFolder } from './task-checkpoint.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
 const entry = '.overdrive/review/index.html';
 const asset = extension => readFile(new URL('../assets/workspace-review.' + extension, import.meta.url), 'utf8');
+const mapAsset = path => readFile(new URL('../assets/' + path, import.meta.url), 'utf8');
 
 function text(value) {
   return typeof value === 'string' && value.trim() ? value : undefined;
@@ -23,12 +27,62 @@ const hasText = (value, ...fields) => object(value) && fields.every(field => tex
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const revision = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 
+export function validRoadmapDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}\.\d{3}Z)?$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, value.length) === value;
+}
+
+function roadmapOrder(revisions) {
+  if (revisions.every(item => /^R\d+$/i.test(item.version))) {
+    return (a, b) => b.version.localeCompare(a.version, 'en', {numeric: true, sensitivity: 'base'});
+  }
+  if (revisions.every(item => item.revisionDate)) {
+    return (a, b) => Date.parse(b.revisionDate) - Date.parse(a.revisionDate);
+  }
+  return null;
+}
+
+function orderedRoadmapHistory(roadmap) {
+  const groups = Map.groupBy(roadmap, item => item.group);
+  return [...groups.keys()].sort().flatMap(id => {
+    const group = groups.get(id);
+    const order = roadmapOrder(group);
+    return group.sort((a, b) => order?.(a, b) || b.id.localeCompare(a.id, 'en', {numeric: true}));
+  });
+}
+
+function governingRoadmap(roadmap, records, activeTask, boundWorkflow, warnings) {
+  const accepted = roadmap.filter(item => item.status === 'Accepted');
+  if (boundWorkflow) {
+    const record = records.get(boundWorkflow);
+    const bound = accepted.find(item => activeTask === record?.task && item.id === record?.roadmap?.artifact?.path &&
+      item.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
+    if (!bound) warnings.push('The task has no verified governing roadmap in ' + boundWorkflow + '.');
+    return bound;
+  }
+  const eligible = activeTask ? accepted.filter(item => item.nodes.some(node => node.id === activeTask)) : accepted;
+  if (eligible.length <= 1) return eligible[0];
+  if (new Set(eligible.map(item => item.group)).size > 1) {
+    warnings.push('Multiple accepted roadmap streams; no governing roadmap selected.');
+    return undefined;
+  }
+  const order = roadmapOrder(eligible);
+  if (order) eligible.sort(order);
+  if (!order || order(eligible[0], eligible[1]) === 0) {
+    warnings.push('Accepted roadmap revision order is ambiguous for ' + eligible[0].group + '.');
+    return undefined;
+  }
+  return eligible[0];
+}
+
 function knownIds(value, ids) {
   return arrayOf(value, id => ids.has(id)) && new Set(value).size === value.length;
 }
 
 function validRoadmap(model) {
   if (!hasText(model, 'title', 'summary', 'version', 'source') || !['proposed', 'accepted'].includes(model.state) ||
+      (model.revisionDate !== undefined && !validRoadmapDate(model.revisionDate)) ||
       !hasText(model.git, 'endpoint') || !object(model.gates) ||
       !['approve', 'quality'].every(gate => model.gates[gate]?.length && arrayOf(model.gates[gate],
         rule => hasText(rule, 'title', 'applies', 'pass', 'evidence', 'decider', 'onFail'))) ||
@@ -46,6 +100,9 @@ function validRoadmap(model) {
 
 function validArchitecture(model) {
   if (!hasText(model, 'task', 'plan', 'title', 'summary') || !digest(model.candidate?.digest) ||
+      (model.phase !== undefined && (model.phase !== 'implementation' || !text(model.workflow) ||
+        !digest(model.candidate.approvedTerms) || model.candidate.qualityDigest !== undefined ||
+        model.candidate.commit !== undefined)) ||
       (model.candidate.base !== null && model.candidate.base !== undefined && !revision(model.candidate.base)) ||
       (model.candidate.commit !== undefined && !revision(model.candidate.commit)) ||
       (model.candidate.qualityDigest !== undefined && !digest(model.candidate.qualityDigest)) ||
@@ -114,6 +171,7 @@ async function snapshots(root, kind, warnings) {
         if (!(kind === 'roadmap' ? validRoadmap(model) : validArchitecture(model))) {
           throw new Error('Missing review data');
         }
+        if (kind === 'roadmap') qualitySchedule(model);
         found.push({model, path, scope: scope.name, version: version.name, time: stat.mtime.toISOString(),
           sha256: sha256(bytes)});
       } catch {
@@ -133,8 +191,6 @@ function projectedSnapshots(snapshots, kind, warnings, project) {
   return result;
 }
 
-const workflowFolder = '.overdrive/evidence/workflow';
-
 async function workflowRecords(root, warnings) {
   const folder = workflowFolder;
   const results = new Map();
@@ -145,48 +201,6 @@ async function workflowRecords(root, warnings) {
     catch { warnings.push('Unreadable workflow evidence: ' + path); }
   }
   return results;
-}
-
-function isWorkflowPath(value) {
-  return typeof value === 'string' && value.startsWith(workflowFolder + '/') &&
-    /^[^/\\\0\r\n]+\.json$/.test(value.slice(workflowFolder.length + 1));
-}
-
-const checkpointStages = ['groom', 'plan', 'implementation', 'review', 'quality', 'handoff', 'done'];
-const checkpointStatuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
-
-async function taskCheckpoints(root, warnings) {
-  const folder = '.overdrive/tasks';
-  const result = new Map();
-  for (const file of await entries(await directories(root, folder))) {
-    if (!file.isFile() || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(file.name)) continue;
-    const path = folder + '/' + file.name;
-    try {
-      const filename = join(root, path);
-      if (!await directFile(filename)) continue;
-      const body = await readFile(filename, 'utf8');
-      const starts = [...body.matchAll(/^```overdrive-checkpoint[ \t]*\r?$/gm)];
-      if (!starts.length) continue;
-      const block = body.match(/^```overdrive-checkpoint[ \t]*\r?\n([^]*?)^```[ \t]*\r?$/m);
-      if (starts.length !== 1 || !block) throw new Error('Expected one complete checkpoint block');
-      const saved = JSON.parse(block[1]);
-      if (!object(saved) || saved.schemaVersion !== 1 || !checkpointStages.includes(saved.stage) ||
-          !checkpointStatuses.includes(saved.status) || !['owner', 'next', 'blocker'].every(key =>
-            saved[key] === undefined || text(saved[key])) || !['workflow', 'checks'].every(key =>
-            saved[key] === undefined || isWorkflowPath(saved[key])) ||
-          (saved.candidate !== undefined && !digest(saved.candidate)) ||
-          (saved.qualityDecision !== undefined && (!hasText(saved.qualityDecision, 'path') ||
-            !digest(saved.qualityDecision.sha256) || saved.qualityDecision.begin !== undefined ||
-            saved.qualityDecision.end !== undefined || !saved.workflow || !saved.candidate))) {
-        throw new Error('Invalid or unsupported checkpoint');
-      }
-      const id = file.name.slice(0, -3);
-      result.set(id, {...saved, id, path});
-    } catch {
-      warnings.push('Unreadable task checkpoint: ' + path);
-    }
-  }
-  return result;
 }
 
 function decision(value, digest) {
@@ -215,7 +229,8 @@ function roadmapView(root, snapshot, records) {
   const excluded = model.scope?.out?.join('\n');
   const outcome = approval ? decision(approval.approval, source.sha256) : 'No matching approval receipt';
   const {approve, quality} = model.gates;
-  return {id: path, version: model.version, group: scope, time, label: model.title, nodes, gates: {approve, quality},
+  return {id: path, version: model.version, group: scope, time: model.revisionDate || time,
+    revisionDate: model.revisionDate, label: model.title, nodes, gates: {approve, quality},
     status: approval ? 'Accepted' : model.state === 'proposed' ? 'Draft' : 'Approval unverified',
     kind: approval ? 'positive' : 'attention', note: model.summary, decision: outcome,
     source: source ? source.path + ' · ' + source.sha256 : model.source,
@@ -230,15 +245,14 @@ function roadmapView(root, snapshot, records) {
   };
 }
 
-function completedHandoff(root, snapshot, records) {
-  const {model} = snapshot;
+function completedHandoff(root, model, records) {
   let recorded = false;
   for (const receipt of records.values()) {
     if (receipt?.workflow !== model.workflow || receipt.candidate !== model.candidate.qualityDigest || !text(receipt.checks)) continue;
     recorded = true;
     try {
       const verified = checkHandoff(root, receipt, new Set(), model.task);
-      return {recorded, verified, checks: receipt.checks};
+      return {recorded, verified, checks: receipt.checks, qualityDecision: receipt.qualityDecision};
     } catch { /* A stale handoff is not a completed delivery. */ }
   }
   return {recorded};
@@ -303,34 +317,29 @@ function qualityTestCases(root, record, current, checks, stale) {
   });
 }
 
-function humanQualityDecision(root, model, record, checkpoint) {
-  const proof = checkpoint?.qualityDecision;
-  if (!proof || checkpoint.workflow !== model.workflow || checkpoint.candidate !== model.candidate.qualityDigest) return {};
+function humanQualityDecision(root, model, record, proof) {
+  if (!proof) return {};
   try {
-    const saved = JSON.parse(verifyProof(root, proof));
-    if (!hasText(saved, 'by', 'reference') || !['approved', 'changes-requested'].includes(saved.outcome) ||
-        saved.task !== model.task || saved.workflow !== model.workflow || saved.candidate !== model.candidate.qualityDigest ||
-        saved.planSha256 !== record.plan.source.sha256 ||
-        saved.termsSha256 !== record.plan.approval.termsSha256) throw new Error('Decision does not match this candidate or plan.');
-    return {qualityDecision: {outcome: saved.outcome, by: saved.by, reference: saved.reference}};
+    return {qualityDecision: verifyQualityDecision(root, proof, {
+      record, workflow: model.workflow, candidate: model.candidate.qualityDigest,
+    })};
   } catch {
     return {qualityDecisionIssue: 'The recorded decision could not be verified (' + proof.path + ').'};
   }
 }
 
-function architectureQuality(root, snapshot, record, records, approval, checkpoint) {
-  const {model} = snapshot;
+function candidateQuality(root, model, record, records, approval, checkpoint) {
   const {candidate, workflow} = model;
-  const handoff = candidate.qualityDigest && approval ? completedHandoff(root, snapshot, records) : {};
+  const handoff = candidate.qualityDigest && approval ? completedHandoff(root, model, records) : {};
   const handoffReference = handoff.verified && (handoff.verified.reference || handoff.verified.commit || handoff.verified.target);
   const handoffStatus = handoffReference ? 'Verified' : handoff.recorded ? 'Unverified' : 'Not recorded';
   const result = {testCases: [], qualityStatus: 'Pending', handoff: handoffReference, handoffStatus};
   if (!workflow || !candidate.qualityDigest) return {...result, verification: 'No workflow candidate linked to this brief.'};
   if (!approval) return {...result, qualityStatus: 'Unverified', verification: 'The approved plan could not be verified.'};
 
-  const decision = humanQualityDecision(root, model, record, checkpoint);
-  const checkpointChecks = checkpoint?.workflow === workflow && checkpoint.candidate === candidate.qualityDigest ? checkpoint.checks : undefined;
-  const checksPath = checkpointChecks || handoff.checks || workflow.replace(/\.json$/, '-checks.json');
+  const matching = checkpoint?.workflow === workflow && checkpoint.candidate === candidate.qualityDigest ? checkpoint : undefined;
+  const decision = humanQualityDecision(root, model, record, matching?.qualityDecision || handoff.qualityDecision);
+  const checksPath = matching?.checks || handoff.checks || workflow.replace(/\.json$/, '-checks.json');
   const checks = records.get(checksPath);
   let current;
   try { current = candidateForQuality(root, model, record, handoff); } catch { /* Show historical check evidence as stale. */ }
@@ -349,10 +358,11 @@ function architectureQuality(root, snapshot, record, records, approval, checkpoi
   const view = current.commit ? 'commit' : (record.plan.endpointKind ?? 'worktree') === 'worktree' ? 'worktree' : 'index';
   if (!handoff.verified || checksPath !== handoff.checks) {
     try {
-      const verified = quality(root, record, checks, view, current.commit);
+      const verified = quality(root, record, checks, view, current.commit, {workflow, qualityDecision: matching?.qualityDecision});
       if (verified.candidate !== current.digest) throw new Error('Quality evidence applies to a different candidate.');
     } catch (error) {
-      return {...details, readiness: 'Not ready for handoff. ' + error.message};
+      return {...details, qualityStatus: decision.qualityDecisionIssue ? 'Checks verified' : details.qualityStatus,
+        readiness: 'Not ready for handoff. ' + error.message};
     }
   }
   return {...details, readiness: 'Machine verification passed.',
@@ -362,31 +372,37 @@ function architectureQuality(root, snapshot, record, records, approval, checkpoi
 function architectureView(root, snapshot, records, roadmap, checkpoints) {
   const {model, path, scope, time, sha256: digest, version} = snapshot;
   const candidate = model.candidate;
+  const implementation = model.phase === 'implementation';
   const record = records.get(model.workflow);
   const linkedRoadmap = roadmap.find(road => road.id === record?.roadmap?.artifact?.path &&
     road.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
   let approval;
-  if (record?.task === model.task && record.plan?.id === model.plan && linkedRoadmap?.status === 'Accepted') {
+  if (record?.task === model.task && record.plan?.id === model.plan && linkedRoadmap?.status === 'Accepted' &&
+      (!implementation || record.plan.approval?.termsSha256 === candidate.approvedTerms)) {
     try {
       checkApprovals(root, record);
       approval = decision(record.plan.approval, record.plan.source.sha256);
     } catch { /* An unverifiable decision stays unrecorded in the viewer. */ }
   }
-  const {verification, ...qualityState} = architectureQuality(root, snapshot, record, records, approval, checkpoints.get(model.task));
+  const {verification, ...qualityState} = implementation ? {verification: 'Candidate checks follow implementation.'} :
+    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task));
   const changes = new Map(model.changes.map(change => [change.path, change.status]));
   const edges = model.edges;
   const nodes = model.nodes.map(node => ({id: node.id, name: node.title, summary: node.summary,
-    path: node.kind === 'file' ? node.path : undefined, state: changes.get(node.path),
+    path: node.kind === 'file' ? node.path : undefined,
+    state: implementation && node.planned ? 'Planned' : changes.get(node.path),
     component: node.kind === 'file' ? node.component : undefined, checks: [],
     relationships: edges.filter(edge => edge.from === node.id || edge.to === node.id),
     dependencies: edges.filter(edge => edge.from === node.id).map(edge => edge.to)}));
   const {handoff} = qualityState;
-  return {id: path, version, group: scope, time, label: model.title, note: model.summary,
-    status: handoff ? 'Handed off' : 'Saved candidate', kind: handoff ? 'positive' : 'neutral',
+  const status = implementation ? 'Implementation map' : handoff ? 'Handed off' : 'Saved candidate';
+  return {id: path, version: implementation ? version.slice(0, 27) : version, group: scope, time,
+    label: model.title, note: model.summary, phase: model.phase,
+    status, kind: handoff ? 'positive' : 'neutral',
     plan: model.plan, task: model.task, base: candidate.base, qualityCandidate: candidate.qualityDigest, workflow: model.workflow,
     approval, nodes, ...qualityState,
     entryPoints: model.entryPoints, governingRoadmap: linkedRoadmap?.id,
-    source: 'Candidate ' + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
+    source: (implementation ? 'Implementation map ' : 'Candidate ') + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
     artifact: path + ' · ' + digest,
     fields: {Task: model.task, Plan: model.plan, Summary: model.summary, Verification: verification,
       Files: model.changes.map(change => change.path + ' · ' + change.status).join('\n'),
@@ -395,100 +411,59 @@ function architectureView(root, snapshot, records, roadmap, checkpoints) {
   };
 }
 
-function designTrack(input, track) {
-  const nodes = [];
-  const fields = [];
-  const ids = new Set();
-  for (const entry of input?.nodes ?? []) {
-    const {id, name, summary, checks, preview, contract} = entry;
-    if (![id, name, summary].every(text) || ids.has(id) || !Array.isArray(checks) || !checks.every(text)) {
-      throw new Error('Invalid design node');
-    }
-    if (track === 'frontend' && (!text(preview?.message) || !text(preview?.action)) ||
-        track === 'backend' && (!contract || Array.isArray(contract) || typeof contract !== 'object' ||
-          !Object.values(contract).every(text))) {
-      throw new Error('Invalid screen preview or service contract');
-    }
-    ids.add(id);
-    nodes.push({id, name, summary, checks, ...(track === 'frontend' ? {preview: {message: preview.message,
-      action: preview.action, error: preview.error === true}} : {contract})});
-    fields.push([id, [name, summary, ...checks,
-      ...(track === 'frontend' ? [preview.message, preview.action] :
-        Object.entries(contract).map(([key, value]) => key + ': ' + value))].join('\n')]);
+function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, checkpoints, warnings) {
+  if (!delivery) return snapshot;
+  const {workflow, candidate, base, commit, termsSha256} = delivery;
+  const record = records.get(workflow);
+  const road = roadmap.find(item => item.status === 'Accepted' && item.id === record?.roadmap?.artifact?.path &&
+    item.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
+  let approval;
+  if (road && termsSha256 === record?.plan?.approval?.termsSha256 && record?.inventory?.base === base) {
+    try {
+      checkApprovals(root, record);
+      approval = decision(record.plan.approval, record.plan.source.sha256);
+    } catch { /* Keep the archived Terraform summary available. */ }
   }
-  const designDecisions = (input?.decisions ?? []).map(({question, owner, rationale}) => {
-    if (![question, owner].every(text)) throw new Error('Invalid design decision');
-    return {question, owner, rationale: text(rationale), status: 'Open'};
-  });
-  return {nodes, fields: Object.fromEntries(fields), designDecisions};
-}
-
-async function designViews(root, roadmap, warnings) {
-  const base = '.overdrive/evidence/design-review';
-  const found = [];
-  for (const task of (await entries(await directories(root, base))).filter(item => item.isDirectory())) {
-    const folder = base + '/' + task.name;
-    for (const file of await entries(await directories(root, folder))) {
-      if (!file.isFile() || !file.name.endsWith('.json')) continue;
-      const path = folder + '/' + file.name;
-      try {
-        const filename = join(root, path);
-        const stat = await directFile(filename);
-        if (!stat) continue;
-        const bytes = await readFile(filename);
-        const {title, summary, sourceProof, roadmapArtifact, frontend, backend} = JSON.parse(bytes);
-        if (![title, summary, sourceProof?.path].every(text) || !/^[0-9a-f]{64}$/.test(sourceProof?.sha256)) {
-          throw new Error('Missing design detail');
-        }
-        let sourceCurrent = false;
-        try { sourceCurrent = Boolean(verifyProof(root, sourceProof)); }
-        catch { warnings.push('Design source could not be verified: ' + path); }
-        const road = roadmap.find(item => item.id === roadmapArtifact);
-        found.push({id: path, version: file.name.slice(0, -5), group: task.name, time: stat.mtime.toISOString(),
-          label: title, note: summary, status: sourceCurrent ? 'In review' : 'Source unverified',
-          kind: 'attention', governingRoadmap: road?.id,
-          source: sourceProof.path + ' · ' + sourceProof.sha256, artifact: path + ' · ' + sha256(bytes),
-          frontend: designTrack(frontend, 'frontend'), backend: designTrack(backend, 'backend'),
-        });
-      } catch {
-        warnings.push('Unreadable or stale design evidence: ' + path);
-      }
-    }
-  }
-  return found.sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id, 'en', {numeric: true}));
+  if (!approval) warnings.push('Infrastructure workflow link could not be verified: ' + snapshot.id);
+  const model = {task: record?.task, workflow, candidate: {qualityDigest: candidate, base, commit}};
+  const {testCases: workflowChecks, verification, ...qualityState} =
+    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task));
+  return {...snapshot, ...qualityState, task: model.task, plan: record?.plan?.id, workflow, approval,
+    governingRoadmap: road?.id, qualityCandidate: candidate, workflowChecks,
+    fields: {...snapshot.fields, 'Workflow verification': verification}};
 }
 
 async function workspaceData(root) {
   const warnings = [];
-  const [roads, maps, records, infrastructure, checkpoints] = await Promise.all([
+  const [roads, maps, records, infrastructureSnapshots, checkpoints] = await Promise.all([
     snapshots(root, 'roadmap', warnings), snapshots(root, 'architecture', warnings), workflowRecords(root, warnings),
     readInfrastructureEvidence(root, warnings), taskCheckpoints(root, warnings),
   ]);
-  const roadmap = projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(root, item, records));
+  const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(root, item, records)));
   const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
     architectureView(root, item, records, roadmap, checkpoints));
-  const design = await designViews(root, roadmap, warnings);
-  let guarded;
-  try { guarded = text(repoJson(root, '.overdrive/guardrail.json').task); }
+  const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
+  const design = await readDesignEvidence(root, roadmap, warnings);
+  let guardrail;
+  try { guardrail = repoJson(root, '.overdrive/guardrail.json'); }
   catch { /* A workspace may not have an active guardrail session. */ }
-  const inFlight = [...checkpoints.values()].filter(checkpoint => checkpoint.status !== 'done' && checkpoint.stage !== 'done');
+  const guarded = text(guardrail?.task);
+  const inFlight = [...checkpoints.values()].filter(isUnfinished);
   const ambiguous = !guarded && inFlight.length > 1;
   if (ambiguous) warnings.push('Multiple unfinished task checkpoints; no current task selected: ' +
     inFlight.map(checkpoint => checkpoint.path).sort().join(', '));
   const activeTask = guarded || (inFlight.length === 1 ? inFlight[0].id : undefined);
   const checkpoint = checkpoints.get(activeTask);
+  const boundWorkflow = checkpoint?.workflow || (guarded ? text(guardrail.approval?.record) : undefined);
   const activeMap = activeTask && architecture.find(item => item.task === activeTask &&
-    (!checkpoint?.workflow || item.workflow === checkpoint.workflow) &&
-    (!checkpoint?.candidate || item.qualityCandidate === checkpoint.candidate));
-  const record = records.get(checkpoint?.workflow);
-  const accepted = roadmap.filter(item => item.status === 'Accepted');
-  const governing = accepted.find(item => activeTask === record?.task && item.id === record?.roadmap?.artifact?.path &&
-    item.artifact.endsWith(' · ' + record.roadmap.artifact.sha256)) ||
-    accepted.find(item => item.id === activeMap?.governingRoadmap) ||
-    accepted.find(item => item.nodes.some(node => node.id === activeTask)) || accepted[0];
+    (!boundWorkflow || item.workflow === boundWorkflow) &&
+    (checkpoint?.candidate ? item.qualityCandidate === checkpoint.candidate :
+      item.phase !== 'implementation' || checkpoint?.stage === 'implementation'));
+  const governing = governingRoadmap(roadmap, records, activeTask, boundWorkflow, warnings);
   const currentId = activeTask || (!ambiguous && governing?.nodes.find(node => node.state === 'In-progress')?.id);
   const task = governing?.nodes.find(node => node.id === currentId);
-  const currentMap = activeMap || (!activeTask && currentId && architecture.find(item => item.task === currentId));
+  const currentMap = activeMap || (!activeTask && currentId &&
+    architecture.find(item => item.task === currentId && item.phase !== 'implementation'));
   const currentTask = currentId ? {id: currentId, revision: task ? governing.id : undefined,
     architecture: currentMap?.id, path: checkpoint?.path, stage: checkpoint?.stage, status: checkpoint?.status,
     owner: checkpoint?.owner, next: checkpoint?.next, blocker: checkpoint?.blocker || task?.blocker,
@@ -497,13 +472,20 @@ async function workspaceData(root) {
     currentTask, warnings: warnings.sort()};
 }
 
-export async function refreshWorkspaceReview(root) {
+export async function refreshWorkspaceReview(root, {onWarnings} = {}) {
   await directories(root, '.overdrive/review', true);
   const output = join(root, entry);
   await directFile(output);
-  const [html, style, client] = await Promise.all(['html', 'css', 'js'].map(asset));
-  // Inline the parser used by the CLI so the generated review works from file://.
-  const script = `const infrastructureReview = (${createInfrastructureReview})();\n${client}`;
+  const [html, style, client, layout, map, floorplanLicense, elkLicense] = await Promise.all([
+    ...['html', 'css', 'js'].map(asset), mapAsset('vendor/elk.bundled.js'), mapAsset('floorplan-map.js'),
+    mapAsset('vendor/floorplan-LICENSE.txt'), mapAsset('vendor/elkjs-LICENSE.md'),
+  ]);
+  // Keep notices with the downloadable HTML, along with the offline map and parser.
+  const notices = [
+    'Floorplan 0.11.0 viewer source: https://github.com/haydenschmitty/floorplan/blob/94f81b463b7617e06d873ac71323ce71644c8399/skills/floorplan/assets/viewer.html',
+    floorplanLicense, 'Unmodified elkjs 0.9.3 source: https://github.com/kieler/elkjs/tree/v0.9.3', elkLicense,
+  ].join('\n');
+  const script = `/*\n${notices}\n*/\n${layout}\n${map}\nconst infrastructureReview = (${createInfrastructureReview})();\n${client}`;
   let data = reviewJson(await workspaceData(root));
   // A concurrent writer may have added evidence while this page was being rendered.
   // Reconcile after publishing so the last writer leaves the complete history.
@@ -511,8 +493,12 @@ export async function refreshWorkspaceReview(root) {
     const content = {DATA: data, STYLE: style, SCRIPT: script};
     const rendered = html.replace(/<!-- WORKSPACE_(DATA|STYLE|SCRIPT) -->/g, (_, key) => content[key]);
     await writeReview(output, rendered, {replace: true});
-    const refreshed = reviewJson(await workspaceData(root));
-    if (refreshed === data) return output;
+    const updated = await workspaceData(root);
+    const refreshed = reviewJson(updated);
+    if (refreshed === data) {
+      onWarnings?.(updated.warnings);
+      return output;
+    }
     data = refreshed;
   }
 }

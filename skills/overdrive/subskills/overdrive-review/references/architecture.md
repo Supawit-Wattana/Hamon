@@ -2,9 +2,22 @@
 
 Use the approved plan, exact candidate, and source evidence to guide the reviewer through affected entry points, boundaries, and dependencies in the [workspace review](../../../references/workspace-review.md).
 
+## Build the implementation map
+
+Use this mode only at the [implementation checkpoint](../../../references/delivery.md#implementation-map). Start with the approved task and follow the repo’s navigation instructions. Trace the affected entry points, boundaries, files, and relevant tests or configuration. For work that has yet to be built, map the approved components and their intended interactions as a blueprint.
+
+Write a JSON input under `.overdrive/scratch/` with `task`, `plan`, `workflow`, `title`, `summary`, `nodes`, `edges`, `entryPoints`, and `coverage` from the [map input table](#map-input). Include at least one walkthrough entry point. Use `planned: true` on a file node for a path that is absent and in the approved scope. Mark links to planned files or proposed components as `unverified`. Cite source lines for confirmed relationships and note unresolved boundaries in `coverage`.
+
+~~~sh
+node "<review-skill>/scripts/build-architecture.mjs" --implementation ".overdrive/scratch/T1-implementation-map.json"
+node "<review-skill>/scripts/build-architecture.mjs" --check "<frozen-map-path-from-build>"
+~~~
+
+The builder verifies approval, binds the map to the approved terms and starting files, and prints its frozen path. Verify and save its [whole-file proof](../../../references/workflow-evidence.md#save-architecture-evidence) before the first schema 3 task edit. Open its **Implementation map** revision and link it in the task. Keep this starting snapshot when implementation changes.
+
 ## Prepare the architecture review
 
-1. Reconcile the task record, approved plan, starting inventory, and current candidate. Identify task-owned additions, modifications, and deletions, plus contextual paths. Follow the repository’s navigation instructions and verify important calls, imports, or data flows in source.
+1. Reconcile the task record, approved plan, starting inventory, and current candidate. For live delivery, verify [implementation exit](../../../references/workflow-evidence.md#verify-implementation-exit) for that candidate before preparing its review. Identify task-owned additions, modifications, and deletions, plus contextual paths. Follow the repository’s navigation instructions and verify important calls, imports, or data flows in source.
 2. Write the [map input](#map-input) under `.overdrive/scratch/`. From the active Git worktree, build and verify the candidate-specific artifact. Resolve `<review-skill>` to the `overdrive-review` directory.
 
    ```shell
@@ -12,12 +25,12 @@ Use the approved plan, exact candidate, and source evidence to guide the reviewe
    node "<review-skill>/scripts/build-architecture.mjs" --check ".overdrive/evidence/architecture-review/<task-id>/<candidate>/index.html"
    ```
 
-3. Verify the candidate appears in `.overdrive/review/index.html#architecture`. Save one Architecture review section in the task record with the affected behavior and boundary, Git base, full candidate digest, frozen artifact path, and shared page link. Walk the reviewer through the component and file cards, citing source paths or lines and what to check. Connect test and review evidence to the approved behavior. Give unresolved points an owner and next check.
+3. Verify the candidate appears in `.overdrive/review/index.html#architecture` and save the [candidate proof](../../../references/workflow-evidence.md#save-architecture-evidence). Link the full candidate digest, frozen artifact, and shared page from the task record. Walk the reviewer through the affected boundaries and relevant source, tests, and checks. Give unresolved points an owner and next check.
 4. Add a new snapshot and refresh the brief when the candidate or mapped source context changes during delivery. If the map cannot be produced or verified, record the blocker, next action, and owner at the review checkpoint.
 
 ## Review the saved candidate
 
-1. Inspect the candidate against the approved plan and the [declared Quality rules](../../../references/delivery.md#quality-gate-and-git-handoff). Use [Bug Finding](../../../references/investigation.md#bug-finding) when reviewing a diff.
+1. Run [Bug Finding](../../../references/investigation.md#bug-finding) on the candidate against the approved plan and [declared Quality rules](../../../references/delivery.md#quality-gate-and-git-handoff).
 2. Run `build-architecture.mjs --check` on the recorded frozen artifact. Use the existing Architecture tab and source evidence to walk through the affected paths. If the snapshot or evidence is missing or stale, identify what the delivery owner needs to refresh.
 3. Report the findings, evidence gaps, and next action in chat. Leave the workspace records, artifacts, gate decisions, and Git refs untouched.
 

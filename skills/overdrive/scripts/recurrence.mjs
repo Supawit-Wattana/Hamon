@@ -1,5 +1,7 @@
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertText, proof, repoJson, repoPath, sha256, verifyProof, worktree } from './evidence.mjs';
 import { directories, entries } from './render-review.mjs';
 
@@ -37,10 +39,8 @@ async function publish(root, pattern, path, data) {
   }
 }
 
-async function inspect(root, pattern, change) {
-  const dir = patternPath(pattern);
-  const occurrences = [];
-  const changeEvidence = [];
+async function observations(root, dir) {
+  const verified = [];
   const fingerprints = new Set();
   const unavailableEvidence = new Set();
   const files = await entries(await directories(root, dir));
@@ -48,7 +48,7 @@ async function inspect(root, pattern, change) {
     if (!/^observation-[a-f0-9]{64}\.json$/.test(file.name)) continue;
     const path = `${dir}/${file.name}`;
     const item = repoJson(root, path);
-    if (item.pattern !== pattern || path !== observationPath(pattern, item.occurrence)) {
+    if (path !== observationPath(identity(item.pattern, 'recurrence pattern'), item.occurrence)) {
       throw new Error('Invalid recurrence observation: ' + path);
     }
     try {
@@ -59,17 +59,55 @@ async function inspect(root, pattern, change) {
     }
     if (fingerprints.has(item.source.sha256)) continue;
     fingerprints.add(item.source.sha256);
-    if (item.classification !== 'material-change') occurrences.push(item);
-    if (change !== undefined && item.change === change) changeEvidence.push(item);
+    verified.push(item);
   }
+  return {verified, fingerprints, unavailableEvidence: [...unavailableEvidence]};
+}
+
+function recurrenceReport(root, pattern, change, {verified, unavailableEvidence}) {
+  const occurrences = verified.filter(item => item.classification !== 'material-change');
+  const changeEvidence = change === undefined ? [] : verified.filter(item => item.change === change);
   const alert = alertPath(pattern, change);
   const acknowledged = saved(root, alert) !== null;
   const enoughEvidence = occurrences.length >= 2 && (change === undefined ||
     (saved(root, alertPath(pattern)) !== null && changeEvidence.length > 0));
-  const report = {pattern, ...(change === undefined ? {} : {change, changeEvidence}), count: occurrences.length,
-    occurrences, unavailableEvidence: [...unavailableEvidence], pending: enoughEvidence && !acknowledged,
+  return {pattern, ...(change === undefined ? {} : {change, changeEvidence}), count: occurrences.length,
+    occurrences, unavailableEvidence, pending: enoughEvidence && !acknowledged,
     alert: enoughEvidence || acknowledged ? alert : null};
-  return {report, fingerprints};
+}
+
+async function inspect(root, pattern, change) {
+  const found = await observations(root, patternPath(pattern));
+  return {report: recurrenceReport(root, pattern, change, found), fingerprints: found.fingerprints};
+}
+
+export async function pendingRecurrence(root, warnings) {
+  const pending = [];
+  for (const folder of await entries(await directories(root, storage)).catch(() => {
+    warnings.push('Unreadable recurrence evidence: ' + storage);
+    return null;
+  })) {
+    if (!folder.isDirectory() || !/^[a-f0-9]{64}$/.test(folder.name)) continue;
+    const path = storage + '/' + folder.name;
+    try {
+      const found = await observations(root, path);
+      const pattern = found.verified[0]?.pattern;
+      if (!pattern) continue;
+      const changes = new Set(found.verified.map(item => item.change));
+      changes.add(undefined);
+      for (const change of changes) {
+        const report = recurrenceReport(root, pattern, change, found);
+        if (!report.pending) continue;
+        const evidence = change === undefined ? report.occurrences : report.changeEvidence;
+        pending.push({pattern, ...(change === undefined ? {} : {change}), count: report.count,
+          evidence: evidence.slice(0, 2).map(item => item.source.path)});
+      }
+    } catch {
+      warnings.push('Unreadable recurrence evidence: ' + path);
+    }
+  }
+  pending.sort((a, b) => a.pattern.localeCompare(b.pattern) || (a.change ?? '').localeCompare(b.change ?? ''));
+  return {pendingRecurrence: pending.slice(0, 5), pendingRecurrenceCount: pending.length};
 }
 
 async function record(root, input) {
@@ -131,9 +169,12 @@ async function main([command, ...args]) {
   throw new Error('Usage: recurrence.mjs record JSON | inspect PATTERN [CHANGE] | acknowledge PATTERN [CHANGE]');
 }
 
-try {
-  console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
+  try {
+    console.log(JSON.stringify(await main(process.argv.slice(2)), null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

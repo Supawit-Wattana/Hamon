@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { assertText, candidate, capture, git, GIT_INVENTORY_FORMAT, inScope, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { assertionValue } from './test-evidence-contract.mjs';
 
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -36,7 +37,30 @@ function verifyHostedRevision(root, record, current, revision, label) {
   if (inspected.digest !== current.digest) throw mismatch();
 }
 
-export function verifyQualityEvidence(root, record, current, receipts) {
+function verifyNamedTests(results, targets, label) {
+  for (const [kind, {ids, minimumPassed}] of Object.entries(targets)) {
+    const approved = new Set(ids);
+    const outcomes = results?.[kind];
+    if (!Array.isArray(outcomes)) throw new Error('Missing named test results for ' + label + ' ' + kind);
+    const observed = new Set();
+    let passed = 0;
+    for (const entry of outcomes) {
+      const {id, outcome} = entry ?? {};
+      if (!approved.has(id)) throw new Error('Unapproved test ID in ' + label + ' ' + kind + ': ' + id);
+      if (observed.has(id)) throw new Error('Duplicate test ID in ' + label + ' ' + kind + ': ' + id);
+      if (!['passed', 'failed', 'skipped'].includes(outcome)) throw new Error('Invalid test outcome for ' + id);
+      observed.add(id);
+      if (outcome === 'passed') passed += 1;
+    }
+    const missing = ids.filter(id => !observed.has(id));
+    if (missing.length) throw new Error('Missing test results in ' + label + ' ' + kind + ': ' + missing.join(', '));
+    if (passed < minimumPassed) {
+      throw new Error(label + ' ' + kind + ' passed ' + passed + '/' + ids.length + '; requires ' + minimumPassed);
+    }
+  }
+}
+
+export function verifyQualityEvidence(root, record, current, receipts, requiredChecks = record.quality.checks) {
   if (!Array.isArray(receipts)) throw new Error('Expected an array of Quality evidence');
   const checks = new Map();
   for (const receipt of receipts) {
@@ -44,7 +68,7 @@ export function verifyQualityEvidence(root, record, current, receipts) {
     if (checks.has(id)) throw new Error('Duplicate Quality evidence: ' + id);
     checks.set(id, receipt);
   }
-  for (const id of record.quality.checks) {
+  for (const id of requiredChecks) {
     const check = checks.get(id);
     if (check?.candidate !== current.digest || check.outcome !== 'passed') {
       throw new Error('Missing, failed or stale Quality evidence: ' + id);
@@ -78,10 +102,15 @@ export function verifyQualityEvidence(root, record, current, receipts) {
       assertText(data.command, 'verifier command for ' + label);
       if (data.exitCode !== 0) throw new Error('Expected a successful verifier exit code for ' + label);
     }
+    const testTargets = record.quality.testTargets;
+    if (record.schemaVersion === 3 && testTargets && Object.hasOwn(testTargets, id)) {
+      verifyNamedTests(data.testResults, testTargets[id], label);
+    }
   }
 }
 
-export function verifyRedResult(root, red, base, normalized = false) {
+export function verifyRedResult(root, red, base, options = {}) {
+  const {normalized, strict, contract} = typeof options === 'boolean' ? {normalized: options} : options;
   const label = 'failing-test evidence';
   assertText(red?.command, 'verifier command for ' + label);
   const data = snapshot(root, red.source, label);
@@ -102,6 +131,18 @@ export function verifyRedResult(root, red, base, normalized = false) {
     throw new Error('Failing-test evidence does not match the saved test SHA-256 snapshots');
   }
   for (const [path] of tests) repoPath(path);
+  if (strict) {
+    const {assertionId} = red;
+    const failure = data.failure;
+    const known = contract?.assertions && Object.hasOwn(contract.assertions, assertionId);
+    const assertion = known ? contract.assertions[assertionId] : undefined;
+    if (!assertion || typeof assertionId !== 'string' || red.command !== contract.command ||
+        failure?.kind !== 'assertion' || failure.id !== assertionId || failure.path !== assertion.path ||
+        !Object.hasOwn(hashes, assertion.path) || !assertionValue(failure.actual) ||
+        failure.expected !== assertion.expected || failure.actual === assertion.expected) {
+      throw new Error('Expected a failed approved assertion in ' + label);
+    }
+  }
   if (normalized) {
     const blobs = red.test_blobs;
     const savedBlobs = data.test_blobs;
@@ -163,7 +204,7 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   const classified = policyPaths(root, policy, paths, preexisting);
   const isTest = path => classified.tests.has(path) || inScope(path, knownTests);
   const isProduction = path => !isTest(path) && (classified.production.has(path) || inScope(path, knownProduction));
-  if (record.schemaVersion === 2) {
+  if (record.schemaVersion === 2 || record.schemaVersion === 3) {
     const nonCode = record.quality.nonCodePaths ?? [];
     const unclassified = current.files.filter(({path}) => !isTest(path) && !isProduction(path) && !inScope(path, nonCode));
     if (unclassified.length) throw new Error('Unclassified candidate paths: ' + unclassified.map(file => file.path).join(', '));
@@ -189,7 +230,7 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
     throw new Error('Missing or stale failing-test evidence for the approved plan');
   }
   assertText(red.evidence, 'failing-test evidence reference');
-  verifyRedResult(root, red, current.base, normalized);
+  verifyRedResult(root, red, current.base, {normalized, strict: record.schemaVersion === 3, contract: record.quality.red});
   const unchanged = witnesses.map(([path]) => path).filter(path => !changed.has(path));
   const committed = current.commit && unchanged.length ?
     new Map(capture(root, unchanged, current.commit, format).files.map(file => [file.path, file])) : new Map();

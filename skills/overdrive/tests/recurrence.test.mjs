@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const recurrence = fileURLToPath(new URL('../scripts/recurrence.mjs', import.meta.url));
+const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const pattern = 'quality-run-uses-old-candidate';
 
 function fixture(t) {
@@ -118,4 +119,31 @@ test('missing, changed and scratch evidence do not count toward a pattern', t =>
     assert.match(result.stderr, /durable evidence|ENOENT/);
   }
   assert.equal(f.record(second).count, 1);
+});
+
+test('a fresh checkpoint finds pending recurrence without a supplied pattern ID', t => {
+  const f = fixture(t);
+  const checkpoint = () => {
+    const result = spawnSync(process.execPath, [workflow, 'checkpoint'], {cwd: f.cwd, encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const first = f.evidence('first', 'The first hosted check was stale.');
+  const second = f.evidence('second', 'A different hosted check was stale after a restart.');
+  f.record(observation('T1', first));
+  f.record(observation('T2', second));
+  const {pendingRecurrence, pendingRecurrenceCount} = checkpoint();
+  assert.equal(pendingRecurrenceCount, 1);
+  assert.equal(pendingRecurrence[0].pattern, pattern);
+  assert.equal(pendingRecurrence[0].count, 2);
+  assert.deepEqual(pendingRecurrence[0].evidence.sort(), [first, second]);
+  f.command('acknowledge', pattern);
+  assert.equal(checkpoint().pendingRecurrenceCount, 0);
+
+  const change = 'T2/release-blocked';
+  f.record({...observation('T2', f.evidence('changed', 'Stale evidence blocks release.')),
+    occurrence: change, change, classification: 'material-change'});
+  assert.equal(checkpoint().pendingRecurrence[0].change, change);
+  f.command('acknowledge', pattern, change);
+  assert.equal(checkpoint().pendingRecurrenceCount, 0);
 });

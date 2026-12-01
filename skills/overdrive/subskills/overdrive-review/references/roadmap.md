@@ -19,7 +19,7 @@ Add the exact roadmap version to the shared [workspace review](../../../referenc
 Use one short walkthrough in the Roadmap Review message. Lead with the version, intended outcome, and interactive viewer link. On a revision, summarize what changed since the last version the human reviewed.
 
 - **Task sequence.** Point to the few task cards and dependency links that explain what can start, what is blocked, and why. Name the acceptance criterion or prerequisite the reviewer should check.
-- **Gate rules.** Direct the reviewer to the Approve and Quality tabs. Call out proposed or changed rules that affect evidence, responsibility, failure routing, or the Git endpoint.
+- **Gate rules.** Direct the reviewer to the Approve and Quality tabs. Call out numeric Quality targets and how they will be measured, plus proposed or changed rules that affect evidence, responsibility, failure routing, or the Git endpoint.
 - **Decisions and next action.** Identify open decisions, their owners, and which tasks they unblock. Ask the human to accept the exact roadmap version or request revisions. Name the next action and owner.
 
 Capture decisions and explicit acceptance in the source record. Save each revised proposal at a distinct frozen evidence path and present it in the same Roadmap tab. Keep earlier snapshots available in the revision history.
@@ -31,11 +31,27 @@ Provide a JSON object with these required fields. Use plain text for user-visibl
 | Field | Shape |
 |---|---|
 | `title`, `summary`, `version`, `source` | Roadmap title, outcome, exact review version, and source record path or section |
-| sourceProof, scope | Proof for the reviewed source section and included and excluded scope arrays under in and out. A legacy input without proof remains an unverified preview. |
+| `revisionDate` | Recorded ISO date or UTC timestamp. Supply for custom version IDs so the workspace can order accepted revisions within the stream. Standard `R<number>` versions use numeric order. |
+| `sourceProof`, `scope` | Include the reviewed source proof and `in` and `out` arrays for approval. Legacy inputs without proof remain unverified previews. |
 | `state` | `proposed` or `accepted` as recorded for this version |
 | `git` | Object with `endpoint` text and `state` of `proposed` or `agreed` |
 | `tasks` | Objects with `id`, `title`, `summary`, `owner`, `priority`, `status`, `dependencies`, and `acceptance` |
-| `gates.approve`, `gates.quality` | Rule objects with `title`, `applies`, `pass`, `evidence`, `decider`, and `onFail`. Include referenced rule versions, and include both failure and missing-evidence routes in `onFail` where they differ. |
+| `gates.approve`, `gates.quality` | Rules with `title`, `applies`, `pass`, `evidence`, `decider`, and `onFail`. Each new Quality rule adds an `id`, a `tasks` array (empty for all tasks), and `enforceAt` set to `test-first`, `implementation-exit`, or `quality-gate`. A `test-first` rule requires `guardrail` set to `red-evidence` or `protected-tests`. Add `testTargets` for named test counts and `decisionBy` on final Quality rules requiring a human decision. [Numeric targets](../../../references/grooming.md#quality-gate-metrics) · [Named test targets](../../../references/test-design.md#record-named-test-results) |
 | `decisions` | Open decision objects with `title`, `question`, `owner`, relevant task IDs in `tasks`, and optional `recommendation`. Use an empty array if there are no open decisions. |
 
 Task `status` is `proposed`, `ready`, `blocked`, `in-progress`, or `done`. `dependencies` lists prerequisite task IDs and `acceptance` lists verifiable criteria. Use an empty dependency list for a task that has none. A blocked or proposed task may have an empty acceptance list while criteria are pending. A proposal whose open decisions prevent any task from being defined can have an empty task list. Include each in-scope prerequisite as a task or record an external prerequisite as an open decision or blocker in the affected task’s summary.
+
+## Worked example
+
+Run the [roadmap history example](../examples/roadmap-history.mjs) with an existing scratch directory. It creates an isolated workspace and prints the link to its Roadmap tab. Resolve `<review-skill>` to the installed `overdrive-review` directory.
+
+```sh
+node "<review-skill>/examples/roadmap-history.mjs" .overdrive/scratch
+```
+
+1. Select **R10**. The latest draft adds comma escaping to `REPORT-CSV-EXPORT`. In **Gates → Quality**, verify the `4/4` target, verifier, and failure route.
+2. Select **Compare** and choose **R9** to see the added scenario. The sample's `roadmap.md` lists `R10`, `R9`, and `R8` in that order. Each frozen snapshot links to the proof for its own source section. [Shared roadmap order](../../../references/task-state.md#roadmap-order)
+
+Example message for the agent to give the reviewer:
+
+> R10 is ready for Roadmap Review. Compared with R9, it adds CSV comma escaping and raises the required suite result to 4/4 scenarios passing. Open R10 and check the Quality rule. Please accept R10 or tell me what to revise. After acceptance, the next action is to plan `REPORT-CSV-EXPORT`.

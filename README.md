@@ -2,12 +2,12 @@
 
 Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan approval, test-first implementation, and verified Git handoff.
 
-**v0.1.0-beta** · [Release notes](CHANGELOG.md#v010-beta)
+**v0.1.1-beta** · [Release notes](CHANGELOG.md#v011-beta) · [Pinned installation](#install-the-beta)
 
-- Review roadmap scope, dependencies, open decisions, and gate rules in a self-contained HTML viewer.
-- Walk through the changed code, entry points, and verified relationships in an interactive architecture map.
-- Resume work using approvals and test evidence tied to the reviewed candidate.
-- Enable optional edit guardrails for supported agent harnesses.
+- Groom a roadmap with an inline Mermaid diagram and quantitative gate rules. Approve the task scope, test cases and scenarios, and Git endpoint before editing.
+- Build a pre-edit implementation map, verify RED, and protect existing tests. Check the exact candidate and its review before Git handoff.
+- Review Overview, Roadmap, Design, Architecture, and Infrastructure as Code in one offline workspace. Compare saved revisions and inspect dependencies and flows.
+- Resume from a compact checkpoint with evidence links and pending recurrence alerts. Enable project-level guardrails for supported editing tools.
 
 ## Requirements
 
@@ -15,10 +15,9 @@ Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan 
 | --- | --- |
 | Install from GitHub | Python 3, Git, and curl |
 | Install from a local Hamon checkout | Python 3 |
-| Deliver an Overdrive task | Git |
-| Build review viewers and check workflow evidence | Node.js |
-| Run the Overdrive implementation stage | Floorplan available in your agent harness |
-| Enforce guarded edits | Python 3 and a registered, trusted adapter in a supported harness |
+| Deliver an Overdrive task | Git and Node.js. The test suite uses Node.js 24 or later. |
+| Build and open review pages | Node.js for generation and a browser for the offline viewer |
+| Enforce covered edits in required mode | Git, Node.js, Python 3, and a registered and trusted adapter |
 
 ## Harness compatibility
 
@@ -35,7 +34,7 @@ Pass `--agent` to install into your harness’s skill catalog. Each directory be
 
 Hermes defaults to `~/.hermes` on macOS and Linux and `%LOCALAPPDATA%\hermes` on Windows. For project installs, use the Git worktree root and run `hermes skills trust /path/to/project` in the executing profile after reviewing the skill. If oh-my-hermes delegates to a different harness, install for that executor. [Hermes project trust](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills#trusting-a-project)
 
-Use `$overdrive wizard` to check the active installation or `$overdrive wizard setup pi` to register a guardrail in a specific harness. The installer copies the skill and its adapters. Wizard covers hook registration and trust. [Overdrive Wizard](skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Adapter registration and worktree setup](skills/overdrive/references/guardrail-hook.md)
+Use `$overdrive wizard` to check the active installation or `$overdrive wizard setup pi` to configure the selected adapter. Registration, trust, and enforcement depend on the executing harness and worktree. Native checks cover discovery and protected edits in disposable fixtures, including a named Hermes worker profile for oh-my-hermes. [Overdrive Wizard](skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Adapter setup](skills/overdrive/references/guardrail-hook.md) · [Verification matrix](CONTRIBUTING.md#harness-compatibility-checks)
 
 ## Install
 
@@ -43,14 +42,14 @@ The installer fetches `main` over HTTPS by default and works without GitHub cred
 
 ### Install the beta
 
-For a pinned install, download the installer from the beta tag and pass the same tag to `--ref`. This example installs the beta in the current project for Codex.
+For a pinned install, download the installer from `v0.1.1-beta` and pass the same tag to `--ref`. This example installs into the current project for Codex. This version includes the implementation map and workflow playbooks. [Beta release notes](CHANGELOG.md#v011-beta)
 
 ~~~sh
 (
   hamon_installer=$(mktemp "${TMPDIR:-/tmp}/hamon-install.XXXXXXXX") || exit 1
   trap 'rm -f -- "$hamon_installer"' EXIT
-  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/v0.1.0-beta/install.py &&
-    python3 "$hamon_installer" --ref v0.1.0-beta --agent codex --project .
+  curl -fsSLo "$hamon_installer" https://raw.githubusercontent.com/Supawit-Wattana/hamon/v0.1.1-beta/install.py &&
+    python3 "$hamon_installer" --ref v0.1.1-beta --agent codex --project .
 )
 ~~~
 
@@ -93,6 +92,16 @@ python3 install.py --local --agent codex
 Account installs use `CLAUDE_CONFIG_DIR` for Claude Code, `PI_CODING_AGENT_DIR` for Pi, and `HERMES_HOME` for Hermes and oh-my-hermes when set. oh-my-pi honors `PI_CONFIG_DIR`, `OMP_PROFILE` (or `PI_PROFILE`), and `PI_CODING_AGENT_DIR` for its default profile. For an agent launched with a named Hermes profile, point `HERMES_HOME` to that profile directory when running the installer. Use `--dest DIR` for an explicit skills directory. [oh-my-pi profile paths](https://github.com/can1357/oh-my-pi/blob/main/docs/config-usage.md#profiles) · [Hermes profiles](https://hermes-agent.nousresearch.com/docs/user-guide/profiles)
 
 For Git installs, use `--ref BRANCH_TAG_OR_COMMIT` to select a branch, tag, or full commit ID. Use `--repo URL_OR_PATH` to select a different Git source. Add `--help` to the `python3` line for all options.
+
+### Check the installed copy
+
+From a Hamon source checkout, compare the project-local Codex installation with the files in that checkout.
+
+~~~sh
+python3 install.py --local --check --agent codex --project .
+~~~
+
+Use the same destination and agent or profile as the executing session. For a custom location, pass `--dest` with the parent `skills` directory of the loaded package. Omit `--local` to compare with the selected Git source and ref. The check exits successfully when the managed package matches and reports missing, stale, unmanaged, or locally changed copies without modifying them. If a managed copy is stale, use `--upgrade` in place of `--check`, reload the session, and [migrate the workspace](#migrate-an-existing-workspace).
 
 ### Update from GitHub `main`
 
@@ -175,12 +184,12 @@ The command removes a managed package whose files match its installation receipt
 
 ## Quickstart
 
-Open an agent session at the root of your Git project after installing Overdrive. Make Floorplan available in the harness before implementation. [Installation](#install) · [Floorplan setup](skills/overdrive/references/companions.md#required-floorplan-in-implementation)
+Open an agent session at the root of your Git project after installing Overdrive. The package includes the workflow playbooks and map builder. [Installation](#install)
 
 1. Send `$overdrive init` to prepare the `.overdrive/` workspace.
-2. Send `$overdrive groom Add CSV export to the report`. Review the interactive roadmap, its acceptance criteria, and the Approve and Quality rules. Accept the exact roadmap version before planning.
-3. Send `$overdrive plan REPORT-CSV`, replacing `REPORT-CSV` with the task ID from the roadmap. Review the scope, tests, and Git endpoint, then approve that plan version.
-4. Send `$overdrive run REPORT-CSV` after approval. Overdrive uses Floorplan before editing, writes and runs tests first, reviews the candidate, and hands off at the agreed Git endpoint once Quality passes.
+2. Send `$overdrive groom Add CSV export to the report`. Review the interactive roadmap and its Mermaid diagram. Accept the exact scope, task criteria, and Approve and Quality rules before planning.
+3. Send `$overdrive plan REPORT-CSV`, using the task ID from the roadmap. Approve the exact plan, including its named tests, required checks, and Git endpoint.
+4. Send `$overdrive run REPORT-CSV` after approval. Overdrive builds the implementation map before edits, verifies RED before changing production code, and checks the exact candidate and Architecture review before handoff. When Quality requires a human decision, review that candidate and record your decision.
 5. Send `$overdrive review` to see what finished, what is blocked, and who owns the next action. [Hamon Overdrive Review](skills/overdrive/subskills/overdrive-review/SKILL.md)
 
 The plan defaults to a local commit. A push, pull request, or merge needs authorization for that endpoint. [Delivery workflow](skills/overdrive/references/delivery.md#plan-and-approve-gate)
@@ -189,7 +198,9 @@ The plan defaults to a local commit. A push, pull request, or merge needs author
 
 Open `.overdrive/review/index.html` to use **Hamon Overdrive Review**. The offline page brings Overview, Roadmap, Design, Architecture, and Infrastructure as Code into one workspace. Overdrive refreshes it as it records new review evidence. [Review workspace](skills/overdrive/references/workspace-review.md)
 
-Use **Theme** in the header to choose **Light**, **Dark**, or **System default**. System default follows your device’s appearance. [Theme settings](skills/overdrive/references/workspace-review.md#theme)
+Use the map, inspector, and **Flows** to trace a revision. **Compare** shows changes between saved revisions. The **Theme** selector defaults to **System default** and also offers **Light** and **Dark**. [Review controls](skills/overdrive/references/workspace-review.md#review-tabs)
+
+Overdrive keeps task records and durable evidence in `.overdrive/tasks/` and `.overdrive/evidence/`. Temporary work goes in `.overdrive/scratch/`. The generated viewer, scratch files, and active guardrail state are local to the worktree. A fresh session reads the active command and checkpoint first, then opens the evidence it needs. [Storage and handoff](skills/overdrive/references/task-state.md)
 
 Send `$overdrive <command>` as a message to your agent. In a harness without skill mentions, say `Use Overdrive <command>` and point the agent to the installed `SKILL.md` if needed. Angle brackets mark required arguments. Square brackets mark optional arguments.
 
@@ -210,28 +221,32 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 
 `status`, `review`, and `wizard [agent]` are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use a task ID or an unambiguous task name in commands that take a task argument. [Full command reference](skills/overdrive/references/commands.md)
 
-## Inspirations and companions
+## Inspirations
 
 The Hamon Overdrive name draws on Hirohiko Araki’s *JoJo’s Bizarre Adventure: Phantom Blood*. [Official episode guide](https://jojo-portal.com/en/anime/pb-bt/story/pb/)
 
-Overdrive loads companion skills when their workflow stage calls for them. Package-local playbooks cover the optional techniques when those skills are unavailable.
+Overdrive ships original playbooks and an offline architecture map for the techniques below. Installations run the workflow without third-party skill plugins. [Bundled playbooks](skills/overdrive/references/companions.md)
 
 | Project | Role in Overdrive | Source |
 | --- | --- | --- |
-| Floorplan | Required after plan approval at the start of implementation to map the codebase or build a blueprint. Its interactive maps also inspired Overdrive's roadmap and architecture viewers. | [Floorplan](https://github.com/haydenschmitty/floorplan) |
-| Superpowers | Optional techniques for worktree isolation, test-driven development, debugging, code review, and verification. | [Superpowers](https://github.com/obra/superpowers) |
-| pstack | Lauren Tan's `poteto-mode` offers optional investigation and diagnosis playbooks and the Hillclimb method for metric experiments. | [pstack](https://github.com/cursor/plugins/blob/main/pstack/README.md) |
-| Autoresearch | Driveline's optional experiment skill helps improve an approved metric using the plan's fixed verifier and trial limit. | [Autoresearch](https://github.com/drivelineresearch/autoresearch-claude-code) |
-| `grill-me` | Matt Pocock's optional interviewing skill helps resolve human-owned decisions during research and grooming. | [Matt Pocock's skills](https://github.com/mattpocock/skills) |
+| Floorplan | Overdrive adapts its pan-and-zoom canvas, layered layout, and rounded connections for the review maps. | [Floorplan](https://github.com/haydenschmitty/floorplan) |
+| Superpowers | Informed worktree isolation, test-first delivery, debugging, code review, and verification. | [Superpowers](https://github.com/obra/superpowers) |
+| pstack | Lauren Tan's `poteto-mode` informed the investigation and diagnosis procedures and the Hillclimb approach to metric experiments. | [pstack](https://github.com/cursor/plugins/blob/main/pstack/README.md) |
+| Autoresearch | Driveline's experiment skill informed the fixed verifier and trial limit used to improve an approved metric. | [Autoresearch](https://github.com/drivelineresearch/autoresearch-claude-code) |
+| `grill-me` | Matt Pocock's interviewing skill informed decision interviews during research and grooming. | [Matt Pocock's skills](https://github.com/mattpocock/skills) |
+| Ponytail | Informed the reuse-first implementation decision order and the review of duplicated rules and avoidable complexity. | [Ponytail](https://github.com/dietrichgebert/ponytail) |
 | Anthropic's AI-native SDLC playbook | Informs how the task record carries intent, approval decisions, verification evidence, and handoff context between stages. | [The AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook) |
+
+The offline review page includes the adapted Floorplan code and an unmodified elkjs 0.9.3 layout bundle. Their license notices ship with the package and generated HTML. [Floorplan MIT license](skills/overdrive/assets/vendor/floorplan-LICENSE.txt) · [elkjs EPL-2.0](skills/overdrive/assets/vendor/elkjs-LICENSE.md) · [elkjs source](https://github.com/kieler/elkjs/tree/v0.9.3)
 
 ## Documentation
 
-- [Usage examples](docs/usage-examples.md) cover the review workspace, delivery, resuming and adopting work, and harness setup.
-- [Hamon Overdrive skill](skills/overdrive/SKILL.md) describes the workflow and project storage.
-- [Workflow evidence](skills/overdrive/references/workflow-evidence.md) covers approvals, candidate checks, migration, and Git handoff.
+- [Usage examples](docs/usage-examples.md) cover delivery, review history, resuming and adopting work, and harness setup.
+- [Hamon Overdrive skill](skills/overdrive/SKILL.md) routes commands to their workflow procedures.
+- [Test design](skills/overdrive/references/test-design.md) explains how to derive and approve test cases, scenarios, and pass counts.
+- [Workflow evidence](skills/overdrive/references/workflow-evidence.md) covers approvals, test and architecture proofs, Quality decisions, and Git handoff.
 - [Guardrail setup](skills/overdrive/references/guardrail-hook.md) lists supported harnesses, registration steps, and covered tools.
-- [Companion skills](skills/overdrive/references/companions.md) explains where Floorplan and optional skills enter the workflow.
+- [Bundled playbooks](skills/overdrive/references/companions.md) maps each technique to its stage and procedure.
 
 ## Contributing
 

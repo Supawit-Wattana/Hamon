@@ -152,6 +152,18 @@
             <p class="ov-time" data-part="flow-next"></p>
           </div>
         </section>
+        <div class="ov-map-tools" data-part="map-tools" role="group" aria-label="Map navigation" hidden>
+          <button type="button" class="ov-button ov-icon-label cursor-interaction" data-map-control="fit">
+            <i class="ov-icon" data-lucide="maximize" aria-hidden="true"></i><span>Fit map</span>
+          </button>
+          <button type="button" class="ov-button ov-icon-label cursor-interaction" data-map-control="out">
+            <i class="ov-icon" data-lucide="zoom-out" aria-hidden="true"></i><span>Zoom out</span>
+          </button>
+          <button type="button" class="ov-button ov-icon-label cursor-interaction" data-map-control="in">
+            <i class="ov-icon" data-lucide="zoom-in" aria-hidden="true"></i><span>Zoom in</span>
+          </button>
+          <output class="ov-time" data-map-zoom aria-label="Map zoom"></output>
+        </div>
         <div data-part="snapshot-body"></div>
         <p class="ov-caption" data-part="caption" aria-live="polite"></p>
       </section>

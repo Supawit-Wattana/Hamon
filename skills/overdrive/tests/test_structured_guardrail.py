@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 HOOK = Path(__file__).resolve().parents[1] / 'hooks' / 'guardrail.py'
@@ -100,6 +102,23 @@ class StructuredGuardrailTest(unittest.TestCase):
         self.assertEqual(self.run_hook('--paths', payload), {})
         self.save_state()
         self.assertIn('file path', self.run_hook('--paths', payload)['reason'])
+
+    def test_approved_new_task_requires_a_pre_edit_implementation_map(self):
+        spec = importlib.util.spec_from_file_location('guardrail', HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        self.state['task'] = 'T1'
+        self.state['approval'].update(task='T1', roadmapSha256='r', planSha256='p', termsSha256='t')
+        self.save_state()
+        policy = {'required': True, 'test_patterns': ['tests/*'], 'production_patterns': ['src/*']}
+        (self.repo / '.overdrive' / 'guardrail-policy.json').write_text(json.dumps(policy))
+        approved = {**self.state['approval'], 'base': self.state['baseline'], 'scope': ['tests', 'src'],
+                    'startingFiles': [], 'schemaVersion': 3}
+        with patch.object(hook, 'workflow_check', return_value=approved):
+            with self.assertRaisesRegex(hook.Blocked, 'pre-edit implementation map'):
+                hook.check_worktree(str(self.repo), ['tests/test_new.py'])
+            approved['implementationMap'] = True
+            hook.check_worktree(str(self.repo), ['tests/test_new.py'])
 
 
 if __name__ == '__main__':

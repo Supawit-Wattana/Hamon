@@ -4,8 +4,10 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
-import { repoPath } from './evidence.mjs';
+import { repoJson, repoPath } from './evidence.mjs';
 import { directories, directFile, entries, writeReview } from './render-review.mjs';
+import { workflowFolder } from './task-checkpoint.mjs';
+import { checkedCandidate } from './workflow.mjs';
 
 const {sourceLabels, readSources, makeSnapshot} = createInfrastructureReview();
 const evidenceDirectory = '.overdrive/evidence/infrastructure-review';
@@ -18,6 +20,25 @@ const identifier = '[\\p{ID_Start}_][\\p{ID_Continue}-]*';
 const addressPart = identifier + '(?:\\[(?:\\d+|\\*[1-9]\\d*)\\])?';
 const resourceAddress = new RegExp('^' + addressPart + '(?:\\.' + addressPart + ')*(?: \\(deposed [1-9]\\d*\\))?$', 'u');
 const outputIdentifier = new RegExp('^' + identifier + '$', 'u');
+const digest = /^[a-f0-9]{64}$/;
+const gitObject = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const planFlags = ['applyable', 'complete'];
+
+function workflowPath(path) {
+  if (!repoPath(path).startsWith(workflowFolder + '/') ||
+      !/^[^/]+\.json$/.test(path.slice(workflowFolder.length + 1))) {
+    throw new Error('Expected a workspace workflow receipt path.');
+  }
+  return path;
+}
+
+function normalizeDelivery({workflow, candidate, termsSha256, base, commit}) {
+  if (!digest.test(candidate ?? '') || !digest.test(termsSha256 ?? '') ||
+      (base !== null && !gitObject.test(base ?? '')) || (commit !== undefined && !gitObject.test(commit))) {
+    throw new Error('Invalid infrastructure workflow evidence.');
+  }
+  return {workflow: workflowPath(workflow), candidate, termsSha256, base, ...(commit ? {commit} : {})};
+}
 
 function createAddressRedactor() {
   const aliases = new Map();
@@ -61,7 +82,7 @@ function safeCheckDetail(value) {
 }
 
 function normalizeEvidence(record, stack, revision, {redact = false} = {}) {
-  const {schemaVersion, recordedAt, sources, stateCount, resources, plan} = record || {};
+  const {schemaVersion, recordedAt, sources, stateCount, resources, plan, delivery} = record || {};
   if (schemaVersion !== 1 || record.stack !== stack || record.revision !== revision ||
     typeof recordedAt !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(recordedAt) ||
     !Number.isFinite(Date.parse(recordedAt)) || !sources || !Array.isArray(resources) ||
@@ -97,8 +118,10 @@ function normalizeEvidence(record, stack, revision, {redact = false} = {}) {
     sources: sourceNames,
     stateCount: sourceNames.state ? safeCount(stateCount) : null,
     resources: nodes,
+    ...(delivery === undefined ? {} : {delivery: normalizeDelivery(delivery)}),
     plan: plan ? {
       errored: plan.errored === true,
+      ...Object.fromEntries(planFlags.filter(key => typeof plan[key] === 'boolean').map(key => [key, plan[key]])),
       counts: plan.counts === null ? null : Object.fromEntries(countKeys.map(key => [key, safeCount(plan.counts?.[key])])),
       outputs: plan.outputs.flatMap(entry => Array.isArray(entry) && typeof entry[0] === 'string' &&
         outputIdentifier.test(entry[0]) && safeAction(entry[1]) ? [[entry[0], entry[1]]] : []),
@@ -116,7 +139,7 @@ function snapshotView(record, path) {
     kind: ['Replace', 'Destroy', 'Remove from state'].includes(node.planned) ? 'destructive' : 'neutral', checks: [],
   }));
   return makeSnapshot({...record, resources}, {id: path, scope: record.stack, group: 'workspace:' + record.stack,
-    version: record.revision, time: record.recordedAt, artifact: path});
+    version: record.revision, time: record.recordedAt, artifact: path, delivery: record.delivery});
 }
 
 export async function readInfrastructureEvidence(root, warnings) {
@@ -151,9 +174,17 @@ export async function readInfrastructureEvidence(root, warnings) {
   return found.sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id, 'en', {numeric: true}));
 }
 
-async function recordInfrastructureEvidence(root, {stack, revision, ...files}) {
+async function recordInfrastructureEvidence(root, {stack, revision, workflow, commit, ...files}) {
   if (!scopeName.test(stack ?? '')) throw new Error('Specify a filename-safe --stack for the stack and environment.');
   if (!scopeName.test(revision ?? '')) throw new Error('Specify a filename-safe --revision.');
+  if (commit && !workflow) throw new Error('Specify --workflow with --commit.');
+  let delivery;
+  if (workflow !== undefined) {
+    const approved = repoJson(root, workflowPath(workflow));
+    const current = checkedCandidate(root, approved, commit ? 'commit' : 'worktree', commit);
+    delivery = {workflow, candidate: current.digest, termsSha256: approved.plan.approval.termsSha256,
+      base: current.base, ...(current.commit ? {commit: current.commit} : {})};
+  }
   const supplied = Object.entries(files).filter(([, file]) => file);
   if (!supplied.length) throw new Error('Specify at least one source with --state, --plan, or --ast.');
   const sources = Object.fromEntries(supplied.map(([type, file]) => [type, basename(file)]));
@@ -163,7 +194,8 @@ async function recordInfrastructureEvidence(root, {stack, revision, ...files}) {
   })));
   const projection = readSources(sources, documents);
   const recordedAt = new Date().toISOString();
-  const record = normalizeEvidence({...projection, schemaVersion: 1, stack, revision, recordedAt}, stack, revision, {redact: true});
+  const record = normalizeEvidence({...projection, schemaVersion: 1, stack, revision, recordedAt, delivery},
+    stack, revision, {redact: true});
   const folder = await directories(root, evidenceDirectory + '/' + stack, true);
   const path = join(folder, revision + '.json');
   await directFile(path);
@@ -180,7 +212,7 @@ async function recordInfrastructureEvidence(root, {stack, revision, ...files}) {
 }
 
 async function main() {
-  const {values} = parseArgs({options: Object.fromEntries(['stack', 'revision', ...Object.keys(sourceLabels)]
+  const {values} = parseArgs({options: Object.fromEntries(['stack', 'revision', 'workflow', 'commit', ...Object.keys(sourceLabels)]
     .map(key => [key, {type: 'string'}]))});
   await recordInfrastructureEvidence(realpathSync(process.cwd()), values);
 }

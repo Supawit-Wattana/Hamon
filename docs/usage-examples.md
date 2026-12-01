@@ -8,6 +8,17 @@ After `$overdrive init`, open `.overdrive/review/index.html` in your browser. **
 
 To keep the review page dark while your device is in light mode, choose **Dark** in the header’s **Theme** selector. Choose **System default** to follow the device again. [Theme settings](../skills/overdrive/references/workspace-review.md#theme)
 
+### Explore saved roadmap revisions
+
+From an initialized project with a project-local Codex install, generate the bundled example in scratch. For another harness, set `overdrive_dir` to that harness's loaded package.
+
+~~~sh
+overdrive_dir="$PWD/.agents/skills/overdrive"
+node "$overdrive_dir/subskills/overdrive-review/examples/roadmap-history.mjs" .overdrive/scratch
+~~~
+
+Open the printed review page. In **Roadmap**, select **R10**, then choose **Compare** with **R9**. Open **Gates → Quality** to inspect the revised target. Select **Flows** to walk through the dependency sequence. The example creates a workspace inside scratch. [Roadmap walkthrough](../skills/overdrive/subskills/overdrive-review/references/roadmap.md#worked-example)
+
 ## Deliver a new feature
 
 This example adds CSV export with a local commit as the agreed Git endpoint. Start by preparing the worktree's `.overdrive/` storage.
@@ -19,7 +30,7 @@ $overdrive init
 Give the agent the desired behavior and constraints.
 
 ~~~text
-$overdrive groom Add CSV export to the report. Export the filtered rows, include a header, and cover an empty result and fields that contain commas. Use a local commit for handoff.
+$overdrive groom Add CSV export to the report. Export only filtered rows, include a header, emit only the header for an empty result, and quote fields that contain commas. Require all planned export scenarios to pass before candidate review. Require my Quality decision before a local commit.
 ~~~
 
 Open **Roadmap** in Hamon Overdrive Review. Check the acceptance criteria and the Approve and Quality rules for version `R1`. If it matches your intent, send a decision like this.
@@ -34,17 +45,53 @@ Use the task ID from that roadmap to request the plan.
 $overdrive plan REPORT-CSV
 ~~~
 
-Review the exact plan version, scope, tests, required checks, and Git endpoint. If you approve the plan and the local commit it specifies, send a decision like this.
+Review the exact plan version, scope, named test IDs and counts, required checks, and Git endpoint. A plan for this example can require four scenarios.
+
+| Scenario | Expected result |
+| --- | --- |
+| `CSV-HEADER` | The first line contains the report's column names. |
+| `CSV-FILTER` | Rows outside the active filter are excluded. |
+| `CSV-EMPTY` | An empty report exports the header alone. |
+| `CSV-COMMA` | The value `North, West` appears as one quoted field. |
+
+Confirm the expected RED assertion for implementation and the verifier for the 4/4 target. If the plan and endpoint match your intent, send a decision like this. [Test design and counts](../skills/overdrive/references/test-design.md)
 
 ~~~text
 I approve plan P1 for REPORT-CSV and authorize the local commit described in that plan.
 ~~~
 
-Ask the agent to execute the approved task. Implementation starts with Floorplan and test-first work. A successful handoff report includes the verification evidence, Git reference, and next action. If a gate or prerequisite is open, the agent reports where work stopped. [Delivery workflow](../skills/overdrive/references/delivery.md)
+Ask the agent to execute the approved task.
 
 ~~~text
 $overdrive run REPORT-CSV
 ~~~
+
+The Architecture tab first shows a pre-edit map. The agent runs the approved tests on the baseline, records the expected assertion failure, and reuses suitable code or extends the code that owns the behavior. Existing tests need a documented requirement conflict before they can be changed. After the local gate verifies 4/4 scenarios against the candidate, inspect the separate Architecture review and the agent's findings. [Delivery workflow](../skills/overdrive/references/delivery.md)
+
+Give the Quality decision for the exact candidate shown in the review. For example, replace `<candidate-digest>` with the displayed digest.
+
+~~~text
+I approve Quality for REPORT-CSV at candidate <candidate-digest>. Proceed with the local commit authorized in plan P1.
+~~~
+
+If you request changes, identify the criterion or finding to address. The agent returns to the appropriate stage and presents refreshed checks for the next candidate. A completed handoff includes the verified result, Git reference, and next action. [Quality and handoff](../skills/overdrive/references/workflow-evidence.md#candidate-and-quality)
+
+## Review a design or infrastructure change
+
+If the roadmap calls for design review, ask the agent to present the exact design before you approve the plan. In **Design**, select the relevant revision and use the **Frontend** track for UI states and interactions or the **Backend** track for contracts. Give your approval or request changes for that revision. A changed design gets a new revision that preserves the prior decision in history. [Record a Design revision](../skills/overdrive/references/workspace-review.md#design-snapshots)
+
+For an infrastructure task with a saved Terraform plan, export the plan JSON into scratch and record it against the approved workflow. This example assumes a project-local Codex install and an existing `REPORT-INFRA` workflow receipt.
+
+~~~sh
+overdrive_dir="$PWD/.agents/skills/overdrive"
+terraform show -json /path/to/reports.tfplan > .overdrive/scratch/reports-plan.json &&
+  node "$overdrive_dir/scripts/infrastructure-evidence.mjs" \
+    --stack reports-staging --revision I1 \
+    --plan .overdrive/scratch/reports-plan.json \
+    --workflow .overdrive/evidence/workflow/REPORT-INFRA.json
+~~~
+
+Open **Infrastructure as Code** and inspect the changed resources, plan readiness, and Terraform checks. The linked task adds its own gate and verification evidence. Add `--state` for a state snapshot or `--ast` for parsed IaC when those sources are available. The saved revision contains the sanitized projection. Keep raw exports in scratch. [Infrastructure history](../skills/overdrive/references/workspace-review.md#save-infrastructure-history)
 
 ## Resume or review a saved task
 
@@ -54,7 +101,7 @@ Open the worktree associated with the task. Read the checkpoint and any missing 
 $overdrive status REPORT-CSV
 ~~~
 
-To continue delivery, send the resume command. It rechecks the saved approvals and candidate evidence before continuing. A changed plan goes back to the Approve gate when its prior approval no longer applies.
+The status summary shows the stage, blocker, owner, next action, and any pending recurrence alerts. To continue delivery, send the resume command. It rechecks the saved approvals and candidate evidence. A changed plan goes back to the Approve gate when its prior approval no longer applies.
 
 ~~~text
 $overdrive resume REPORT-CSV
@@ -120,6 +167,16 @@ HERMES_HOME="$HOME/.hermes/profiles/reviewer" python3 install.py --local --agent
 ~~~
 
 Open a session with the chosen agent or profile and run `$overdrive wizard`. Use the same `--agent`, scope, and profile when upgrading or uninstalling. [Harness paths](../README.md#harness-compatibility)
+
+## Check or update a project install
+
+From a Hamon source checkout, compare a managed project installation with the checkout before updating.
+
+~~~sh
+python3 install.py --local --check --agent codex --project /path/to/reporting-project
+~~~
+
+If the check reports a stale managed copy with no local changes, rerun with `--upgrade` in place of `--check`. The installer prints a rollback backup path. Reload the project's agent session and run `$overdrive migrate` to rebuild the saved review with the updated package. Use the same destination and profile at each step. [Install checks and rollback](../README.md#check-the-installed-copy)
 
 ## Uninstall from one project
 

@@ -4,13 +4,16 @@
 
 | Path | Purpose |
 | --- | --- |
-| [install.py](install.py) | Installs, upgrades, and uninstalls the Overdrive package |
-| [skills/overdrive/](skills/overdrive/SKILL.md) | Skill entry point, workflow references, subskills, review UI, and hook adapters |
-| [skills/overdrive/tests/](skills/overdrive/tests/workflow.test.mjs) | Workflow and guardrail tests |
-| [docs/](docs/usage-examples.md) | Usage examples and the README banner |
-| [tests/](tests/test_installer.py) | Installer tests |
+| [install.py](install.py) | Resolves harness destinations, fetches or copies the package, checks drift, and manages upgrades and uninstall |
+| [Skill and command routes](skills/overdrive/SKILL.md) | Entry point for bundled procedures and stage-specific references |
+| [Workflow verifier](skills/overdrive/scripts/workflow.mjs) | Checks approvals, checkpoints, implementation exit, Quality, and Git handoff |
+| [Evidence contracts](skills/overdrive/scripts/evidence.mjs) | Proofs, Git inventories, approved terms, and candidate digests. [Test and Quality verification](skills/overdrive/scripts/quality-evidence.mjs) · [Review decisions and architecture proofs](skills/overdrive/scripts/delivery-evidence.mjs) |
+| [Review generator](skills/overdrive/scripts/workspace-review.mjs) | Projects saved evidence into the offline workspace. [Browser assets](skills/overdrive/assets/workspace-review.html) · [Evidence builders](skills/overdrive/references/workspace-review.md#review-tabs) |
+| [Workspace and hooks](skills/overdrive/references/guardrail-hook.md) | Workspace setup and migration, shared edit policy, and harness adapters |
+| [Usage examples](docs/usage-examples.md) and [changelog](CHANGELOG.md) | User walkthroughs and release history |
+| [Skill tests](skills/overdrive/tests/workflow.test.mjs) and [repository tests](tests/test_installer.py) | Verifiers, fixtures, installers, native harness integration, and offline browser coverage |
 
-Keep the Overdrive directory self-contained so it can be copied into a project. Update the relevant reference when a command, approval step, or saved evidence format changes. [Workflow references](skills/overdrive/references/commands.md)
+Keep the package self-contained. Document changes at the owning stage, and keep command routing and checkpoint output short. When changing saved evidence, cover both current receipts and supported historical receipts. Record user-facing changes under **Unreleased** and preserve the tagged release notes. [Command routing](skills/overdrive/references/commands.md) · [Evidence format](skills/overdrive/references/workflow-evidence.md)
 
 ## Run the tests
 
@@ -22,9 +25,9 @@ python3 -B -m unittest discover -s skills/overdrive/tests -p 'test_*.py'
 node --test tests/harness_compatibility.test.mjs skills/overdrive/tests/*.test.mjs skills/overdrive/subskills/*/tests/*.test.mjs
 ~~~
 
-For reviewer-facing changes, open the generated Hamon Overdrive Review page and check the affected interactions. For appearance changes, preview desktop and narrow layouts in Light and Dark, and check that System default follows the system appearance. Use workflow scenarios to cover changes to approval, resume, migration, and handoff behavior. [Review workspace](skills/overdrive/references/workspace-review.md) · [Workflow tests](skills/overdrive/tests/workflow.test.mjs)
+Use the smallest fixture that exercises the changed boundary. The [implementation gate tests](skills/overdrive/tests/implementation-quality.test.mjs) and [schema 3 test evidence cases](skills/overdrive/tests/test-evidence-v3.test.mjs) cover proof and candidate verification. The [review history tests](skills/overdrive/tests/review-history.test.mjs) cover governing roadmap selection and frozen Design and IaC records.
 
-The offline browser check runs on a generated review page in Chromium. To run it locally, set `OVERDRIVE_PLAYWRIGHT_PATH` to the module directory of a Playwright installation with Chromium, then run `node --test tests/review-browser.test.mjs`. [Browser test](tests/review-browser.test.mjs)
+For viewer changes, open a generated page and check the affected interaction at desktop and narrow widths. Verify **Light**, **Dark**, and **System default** for appearance changes. For local browser coverage, set `OVERDRIVE_PLAYWRIGHT_PATH` to the module directory of a Playwright installation with Chromium and run `node --test tests/review-browser.test.mjs`. To generate the roadmap history fixture manually, run `node skills/overdrive/subskills/overdrive-review/examples/roadmap-history.mjs .overdrive/scratch`. [Browser test](tests/review-browser.test.mjs) · [Review workspace](skills/overdrive/references/workspace-review.md)
 
 To evaluate recurrence reporting in an agent, start in a disposable workspace with one saved task finding and its original evidence. In a fresh session, resume a second task paused on the same symptom after a distinct attempt. Check that the agent links both occurrences, names the next action and owner, and records the acknowledgment. In another fresh session, resume from the same evidence and check that the prior alert is reused. [Recurrence procedure](skills/overdrive/references/investigation.md#recurring-issues-and-rework) · [Executable recurrence scenarios](skills/overdrive/tests/recurrence.test.mjs)
 
@@ -34,18 +37,18 @@ The smoke suite installs Overdrive into a temporary Git project, checks the pack
 
 | Harness | Verification beyond adapter replay |
 | --- | --- |
-| Codex | CI checks that the app-server discovers Overdrive and lists the project hook with trust pending. Native enforcement remains unverified. |
+| Codex | CI checks app-server discovery and registration, trusts the exact hook hash in a disposable profile, and verifies that native `apply_patch` denies a covered edit before approval and writes after approval. |
 | Claude Code | CI checks skill discovery through the stdio SDK and runs the registered hook with the built-in `Write` tool against a loopback model fixture. |
 | Pi | CI checks native `.pi/skills` discovery and runs the guardrail through Pi's real local `write` and `edit` tools. |
 | oh-my-pi | CI checks the native project skill catalogue and runs the extension through the SDK's built-in `write` tool. |
 | Hermes Agent | Optional native tests discover skills in a trusted fixture and run the enabled plugin through real local file tools. |
-| oh-my-hermes | Replay exercises the shared Hermes plugin. Native orchestrator routing, skill discovery, and worker enforcement remain unverified. |
+| oh-my-hermes | Optional coverage installs for oh-my-hermes and verifies discovery and enforcement through built-in `write_file` in a named native Hermes worker profile. Live agent-board routing still requires verification in the executing setup. |
 
-To repeat the native checks locally, set `OVERDRIVE_CODEX_BIN` or `OVERDRIVE_CLAUDE_BIN` to the CLI executable path, and set `OVERDRIVE_PI_PACKAGE` to the installed Pi 0.84.4 package directory, including its dependencies. For Claude Code, also set `OVERDRIVE_CLAUDE_NATIVE_WRITE=1` where test processes can bind a loopback port. The model fixture uses an isolated config and synthetic responses. CI uses Codex 0.164.0 and Claude Code 2.1.308. [CI workflow](.github/workflows/compatibility.yml)
+To repeat the native checks locally, set `OVERDRIVE_CODEX_BIN` or `OVERDRIVE_CLAUDE_BIN` to the CLI executable path, and set `OVERDRIVE_PI_PACKAGE` to the installed Pi 0.84.4 package directory, including its dependencies. Where tests can bind a loopback port, set `OVERDRIVE_CODEX_NATIVE_PATCH=1` or `OVERDRIVE_CLAUDE_NATIVE_WRITE=1` to exercise native writes. The model fixtures use isolated configs and synthetic responses. CI uses Codex 0.164.0 and Claude Code 2.1.308. [CI workflow](.github/workflows/compatibility.yml)
 
-For oh-my-pi, set `OVERDRIVE_OMP_PACKAGE` to the installed oh-my-pi 19.3.0 package directory and `OVERDRIVE_BUN_BIN` to the Bun 1.4.4 executable. For Hermes, set `OVERDRIVE_HERMES_PYTHON` to a Hermes interpreter for skill discovery and run the Python suite with that interpreter for native enforcement. Make the Hermes source available on `PYTHONPATH` if that interpreter needs it. The suites report skips when the corresponding runtimes are unavailable. [Native Hermes tests](skills/overdrive/tests/test_hermes_guardrail.py)
+For oh-my-pi, set `OVERDRIVE_OMP_PACKAGE` to the installed oh-my-pi 19.3.0 package directory and `OVERDRIVE_BUN_BIN` to the Bun 1.4.4 executable. Set `OVERDRIVE_HERMES_PYTHON` for Hermes discovery and the oh-my-hermes worker-profile smoke test. Run the Python suite with the same interpreter for additional native Hermes coverage. Make the Hermes source available on `PYTHONPATH` if that interpreter needs it. The suites report skips when the corresponding runtimes are unavailable. [Native Hermes tests](skills/overdrive/tests/test_hermes_guardrail.py)
 
-The native CI job supplies Floorplan 0.11.0 and builds a map in a disposable repository. To repeat locally, set `OVERDRIVE_FLOORPLAN_SKILL` to an installed skill directory with `SKILL.md` and `scripts/`, then run `node --test tests/harness_compatibility.test.mjs`. With the corresponding native checks enabled, Codex, Claude Code, Pi, oh-my-pi, and Hermes Agent also verify that they can find the supplied skill. The offline job reports Floorplan as unverified because its test environment has no companion. [Floorplan setup](skills/overdrive/references/companions.md#required-floorplan-in-implementation)
+The offline smoke suite builds and verifies an implementation map from a fresh Hamon installation. Run `node --test tests/harness_compatibility.test.mjs` to repeat it locally. [Implementation map](skills/overdrive/references/delivery.md#implementation-map)
 
 ## Report a bug
 

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { roadmapTestTargets, testEvidenceTerms } from './test-evidence-contract.mjs';
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export const GIT_INVENTORY_FORMAT = 'git-blob-v2';
@@ -36,7 +37,7 @@ function directPath(root, path, allowLink = false) {
   return current;
 }
 
-const readRepoFile = (root, path) => readFileSync(directPath(root, path));
+export const readRepoFile = (root, path) => readFileSync(directPath(root, path));
 export const repoJson = (root, path) => JSON.parse(readRepoFile(root, path));
 
 function sectionBytes(bytes, begin, end) {
@@ -282,9 +283,54 @@ function approvedVerifiers(verifiers, checks) {
   }));
 }
 
-export function termsDigest(record) {
-  if (record.schemaVersion !== undefined && record.schemaVersion !== 2) throw new Error('Unsupported workflow schemaVersion');
-  const current = record.schemaVersion === 2;
+export function qualitySchedule(roadmap) {
+  const rules = roadmap?.gates?.quality;
+  if (!Array.isArray(rules) || !rules.some(rule =>
+    rule?.enforceAt !== undefined || rule?.guardrail !== undefined || rule?.testTargets !== undefined ||
+    rule?.decisionBy !== undefined)) {
+    return undefined;
+  }
+  const tasks = new Set(roadmap.tasks.map(task => task.id));
+  const ids = new Set();
+  for (const rule of rules) {
+    const id = assertText(rule?.id, 'Quality rule ID');
+    if (ids.has(id)) throw new Error('Duplicate Quality rule ID: ' + id);
+    ids.add(id);
+    if (!['test-first', 'implementation-exit', 'quality-gate'].includes(rule.enforceAt)) {
+      throw new Error('Declare the Quality enforcement point for ' + id);
+    }
+    if (!Array.isArray(rule.tasks) || new Set(rule.tasks).size !== rule.tasks.length) {
+      throw new Error('Declare distinct task IDs for Quality rule ' + id);
+    }
+    for (const task of rule.tasks) {
+      if (!tasks.has(task)) throw new Error('Quality rule ' + id + ' refers to unknown task ' + task);
+    }
+    if (rule.enforceAt === 'test-first') {
+      if (!['red-evidence', 'protected-tests'].includes(rule.guardrail)) {
+        throw new Error('Declare the test-first guardrail for Quality rule ' + id);
+      }
+    } else if (rule.guardrail !== undefined) {
+      throw new Error('Quality rule ' + id + ' may declare a guardrail only at test-first');
+    }
+    if (rule.testTargets !== undefined) {
+      if (rule.enforceAt === 'test-first') throw new Error('Named test targets must apply after RED: ' + id);
+      roadmapTestTargets(rule.testTargets);
+    }
+    if (rule.decisionBy !== undefined) {
+      if (rule.enforceAt !== 'quality-gate') throw new Error('The final human decision belongs at Quality: ' + id);
+      assertText(rule.decisionBy, 'final Quality reviewer for ' + id);
+    }
+  }
+  return rules;
+}
+
+export function termsDigest(record, qualityRoadmapDigest) {
+  if (record.schemaVersion !== undefined && ![2, 3].includes(record.schemaVersion)) {
+    throw new Error('Unsupported workflow schemaVersion');
+  }
+  const current = record.schemaVersion >= 2;
+  const decisionBy = record.schemaVersion === 3 && record.quality?.decisionBy !== undefined
+    ? assertText(record.quality.decisionBy, 'approved Quality decision reviewer') : undefined;
   const scope = normalizeScope(record.plan?.scope);
   const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
   const checks = record.quality?.checks;
@@ -302,6 +348,16 @@ export function termsDigest(record) {
     const entries = normalizePaths(record.quality[key]);
     if (current && entries.some(path => !inScope(path, scope))) throw new Error('quality.' + key + ' exceeds the approved scope');
     paths[key] = entries;
+  }
+  const testTerms = record.schemaVersion === 3 ? testEvidenceTerms(record.quality) : {};
+  if (record.schemaVersion === 3) {
+    if (paths.productionPaths.length && !testTerms.red) throw new Error('Production changes need an approved RED assertion');
+    for (const {path} of Object.values(testTerms.red?.assertions ?? {})) {
+      if (!inScope(repoPath(path), paths.testPaths)) throw new Error('RED assertion path is outside the approved tests: ' + path);
+    }
+    for (const id of Object.keys(testTerms.testTargets ?? {})) {
+      if (verifiers[id]?.reviewer !== undefined) throw new Error('Named tests need a command or hosted job: ' + id);
+    }
   }
   const endpointKind = record.plan.endpointKind ?? 'worktree';
   if (!['worktree', 'commit', 'push', 'pull-request', 'merge'].includes(endpointKind)) throw new Error('Invalid Git endpoint kind');
@@ -338,14 +394,13 @@ export function termsDigest(record) {
     ...(carryForward === undefined ? {} : {carryForwardPrerequisites: [...new Set(carryForward.map(
       id => assertText(id, 'prerequisite task ID to carry forward')))].sort()}),
     ...(prerequisites === undefined ? {} : {prerequisites}),
-    ...(current ? {schemaVersion: 2} : {})}));
+    ...(qualityRoadmapDigest === undefined ? {} : {qualityRoadmapDigest}),
+    ...(decisionBy === undefined ? {} : {decisionBy}),
+    ...testTerms,
+    ...(current ? {schemaVersion: record.schemaVersion} : {})}));
 }
 
-export function checkApprovals(root, record) {
-  assertText(record?.task, 'task ID');
-  assertText(record.roadmap?.id, 'roadmap version');
-  assertText(record.plan?.id, 'plan version');
-  const {roadmap, plan} = record;
+function reviewedRoadmap(root, roadmap) {
   verifyProof(root, roadmap.source);
   const reviewed = embeddedSnapshot(verifyProof(root, roadmap.artifact), 'roadmap-data');
   if (roadmap.artifact.begin !== undefined || roadmap.artifact.end !== undefined ||
@@ -353,6 +408,57 @@ export function checkApprovals(root, record) {
       ['path', 'begin', 'end'].some(key => reviewed.sourceProof?.[key] !== roadmap.source[key])) {
     throw new Error('Roadmap viewer does not match the approved source revision');
   }
+  return reviewed;
+}
+
+function planQualitySchedule(record, reviewed) {
+  const rules = qualitySchedule(reviewed);
+  const plannedTargets = record.schemaVersion === 3 ? record.quality?.testTargets : undefined;
+  if (rules === undefined && plannedTargets === undefined) return {};
+  if (!(record.schemaVersion >= 2)) throw new Error('Scheduled Quality rules require workflow schemaVersion 2 or later');
+  const implementationChecks = [];
+  const matchedTargets = new Set();
+  for (const {id, tasks, enforceAt, testTargets, decisionBy} of rules ?? []) {
+    if ((tasks.length && !tasks.includes(record.task)) || enforceAt === 'test-first') continue;
+    if (!record.quality?.checks?.includes(id)) throw new Error('Missing required Quality check: ' + id);
+    if (enforceAt === 'implementation-exit') {
+      assertText(record.quality?.verifiers?.[id]?.command, id + ' local command verifier');
+      implementationChecks.push(id);
+    }
+    if (decisionBy !== undefined && (record.schemaVersion !== 3 || record.quality.decisionBy !== decisionBy)) {
+      throw new Error('Plan Quality decision reviewer does not match the accepted roadmap for ' + id);
+    }
+    if (testTargets !== undefined) {
+      if (record.schemaVersion !== 3) throw new Error('Named test targets require workflow schemaVersion 3');
+      const approved = roadmapTestTargets(testTargets);
+      const planned = Object.hasOwn(plannedTargets ?? {}, id) ? plannedTargets[id] : undefined;
+      if (Object.keys(planned ?? {}).length !== Object.keys(approved).length ||
+          Object.entries(approved).some(([kind, minimum]) => {
+            const target = planned?.[kind];
+            return !Array.isArray(target?.ids) || target.minimumPassed !== (minimum === 'all' ? target.ids.length : minimum);
+          })) {
+        throw new Error('Plan test targets do not match the accepted roadmap for ' + id);
+      }
+      matchedTargets.add(id);
+    }
+  }
+  for (const id of Object.keys(plannedTargets ?? {})) {
+    if (!matchedTargets.has(id)) throw new Error('Named test targets need an accepted roadmap rule: ' + id);
+  }
+  return {qualityRoadmapDigest: record.roadmap.artifact.sha256, implementationChecks};
+}
+
+export function reviewedTermsDigest(root, record) {
+  const reviewed = reviewedRoadmap(root, record.roadmap);
+  return termsDigest(record, planQualitySchedule(record, reviewed).qualityRoadmapDigest);
+}
+
+export function checkApprovals(root, record) {
+  assertText(record?.task, 'task ID');
+  assertText(record.roadmap?.id, 'roadmap version');
+  assertText(record.plan?.id, 'plan version');
+  const {roadmap, plan} = record;
+  const reviewed = reviewedRoadmap(root, roadmap);
   approval(roadmap.approval, roadmap.source, 'roadmap');
   if (roadmap.approval.artifactSha256 !== roadmap.artifact.sha256) throw new Error('Stale roadmap artifact approval');
   const entries = Array.isArray(reviewed.tasks) ? reviewed.tasks.filter(task => task?.id === record.task) : [];
@@ -366,7 +472,10 @@ export function checkApprovals(root, record) {
   verifyProof(root, plan.source);
   approval(plan.approval, plan.source, 'plan');
   if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
-  if (plan.approval.termsSha256 !== termsDigest(record)) throw new Error('Stale approval for scope, checks or Git endpoint');
+  const {qualityRoadmapDigest, implementationChecks} = planQualitySchedule(record, reviewed);
+  if (plan.approval.termsSha256 !== termsDigest(record, qualityRoadmapDigest)) {
+    throw new Error('Stale approval for scope, checks, Quality timing or Git endpoint');
+  }
   if (plan.carryForwardPrerequisites?.some(id => !dependencies.includes(id))) {
     throw new Error('A carried-forward task must be a prerequisite in the accepted roadmap');
   }
@@ -374,5 +483,7 @@ export function checkApprovals(root, record) {
     scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
     roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256,
+    ...(implementationChecks === undefined ? {} : {implementationChecks}),
+    ...(record.schemaVersion === 3 ? {testRed: testEvidenceTerms(record.quality).red} : {}),
     ...(record.schemaVersion === undefined ? {} : {schemaVersion: record.schemaVersion})};
 }

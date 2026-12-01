@@ -11,17 +11,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
-const floorplanSkill = process.env.OVERDRIVE_FLOORPLAN_SKILL;
 const piPackage = process.env.OVERDRIVE_PI_PACKAGE;
 const ompPackage = process.env.OVERDRIVE_OMP_PACKAGE;
 const bunBin = process.env.OVERDRIVE_BUN_BIN;
 const codexBin = process.env.OVERDRIVE_CODEX_BIN;
+const codexLoopback = process.env.OVERDRIVE_CODEX_NATIVE_PATCH === '1';
 const claudeBin = process.env.OVERDRIVE_CLAUDE_BIN;
 const claudeLoopback = process.env.OVERDRIVE_CLAUDE_NATIVE_WRITE === '1';
 const hermesPython = process.env.OVERDRIVE_HERMES_PYTHON;
 const scope = 'tests/new.txt';
 const patch = `*** Begin Patch\n*** Add File: ${scope}\n+fixture\n*** End Patch`;
-let scratch, project, fixtureHome, packagePath, floorplanPath, baseline, isolated, claudeSettings;
+let scratch, project, fixtureHome, packagePath, baseline, isolated, claudeSettings;
 const execAsync = promisify(execFile);
 
 before(() => {
@@ -37,14 +37,9 @@ before(() => {
   installAgent('codex', project);
   packagePath = join(project, '.agents', 'skills', 'overdrive');
   mkdirSync(join(project, '.overdrive'));
-  if (floorplanSkill) {
-    floorplanPath = join(project, '.agents', 'skills', 'floorplan');
-    cpSync(floorplanSkill, floorplanPath, { recursive: true });
-  }
   if (claudeBin) {
     installAgent('claude-code', project);
     const skillsRoot = join(project, '.claude', 'skills');
-    if (floorplanPath) symlinkSync(floorplanPath, join(skillsRoot, 'floorplan'), 'dir');
     const hooks = join(skillsRoot, 'overdrive', 'hooks');
     const settings = JSON.parse(readFileSync(join(hooks, 'claude-settings.json'), 'utf8'));
     settings.hooks.PreToolUse[0].hooks[0].args[0] = join(hooks, 'guardrail.py');
@@ -192,61 +187,37 @@ for (const [harness, makeDecision] of Object.entries(adapters)) {
   });
 }
 
-test('the supplied Floorplan skill builds an HTML map for a clean fixture repo', {
-  skip: !floorplanSkill && 'unverified in the empty test environment; set OVERDRIVE_FLOORPLAN_SKILL to an installed skill directory',
-}, () => {
-  assert.match(readFileSync(join(floorplanPath, 'SKILL.md'), 'utf8'), /^---\nname: floorplan\n/);
-  const cwd = join(scratch, 'greeting');
-  const map = join(cwd, 'floorplan');
-  mkdirSync(map, { recursive: true });
-  run('git', ['init', '--quiet', '--template='], { cwd });
-  writeFileSync(join(cwd, 'greet.js'), 'export const greet = () => "Hello";\n');
-  run('git', ['add', 'greet.js'], { cwd });
-  writeFileSync(join(map, 'architecture.json'), JSON.stringify({
-    project: { name: 'Hamon smoke fixture', summary: 'A sample greeting.' },
-    nodes: [{ id: 'greeting', kind: 'library', label: 'Greeting', summary: 'Returns a greeting.', paths: ['greet.js'] }],
-  }));
-  for (const script of ['scan', 'build']) {
-    run(process.execPath, [join(floorplanPath, 'scripts', `${script}.mjs`), cwd], { cwd });
-  }
-  assert.match(readFileSync(join(map, 'index.html'), 'utf8'), /Hamon smoke fixture/);
+test('a fresh Overdrive installation builds and verifies its own implementation map', () => {
+  const scenario = join(packagePath, 'tests', 'implementation-map.test.mjs');
+  run(process.execPath, ['--test', scenario]);
 });
 
 test('native Pi SDK discovers the installer’s project skills without an explicit Overdrive path', {
   skip: !piPackage && 'set OVERDRIVE_PI_PACKAGE to the installed Pi package directory',
-}, t => {
+}, () => {
   const cwd = join(scratch, 'pi project');
   mkdirSync(cwd);
   installAgent('pi', cwd);
   const entry = pathToFileURL(join(piPackage, 'dist', 'index.js')).href;
   const output = run(process.execPath, ['--input-type=module', '-e', `
 import { loadSkills } from ${JSON.stringify(entry)};
-const { skills, diagnostics } = loadSkills(${JSON.stringify({cwd, agentDir: fixtureHome,
-    skillPaths: floorplanPath ? [floorplanPath] : [], includeDefaults: true})});
+const { skills, diagnostics } = loadSkills(${JSON.stringify({cwd, agentDir: fixtureHome, includeDefaults: true, skillPaths: []})});
 console.log(JSON.stringify({skills, diagnostics}));
 `], {cwd});
   const { skills, diagnostics } = JSON.parse(output);
   assert.deepEqual(diagnostics, []);
   assert.ok(skills.some(skill => skill.name === 'overdrive' && skill.filePath === join(cwd, '.pi/skills/overdrive/SKILL.md')));
-  if (floorplanPath) assert.ok(skills.some(skill => skill.name === 'floorplan' && skill.filePath === join(floorplanPath, 'SKILL.md')));
-  if (!floorplanPath) t.diagnostic('Floorplan readiness unverified: no skill supplied');
 });
 
 test('native oh-my-pi discovers project skills and enforces the guardrail through built-in write', {
   skip: !(ompPackage && bunBin) && 'set OVERDRIVE_OMP_PACKAGE and OVERDRIVE_BUN_BIN to run the native oh-my-pi test',
-}, t => {
+}, () => {
   installAgent('oh-my-pi', project);
   const skillsRoot = join(project, '.omp', 'skills');
   const ompSkill = join(skillsRoot, 'overdrive');
-  if (floorplanPath) cpSync(floorplanPath, join(skillsRoot, 'floorplan'), {recursive: true});
   const output = run(bunBin, [join(ompPackage, 'dist', 'cli.js'), 'skill', 'list', project, '--json']);
   const { skills } = JSON.parse(output);
   assert.ok(skills.some(skill => skill.filePath === join(ompSkill, 'SKILL.md') && skill.name === 'overdrive'));
-  if (floorplanPath) {
-    assert.ok(skills.some(skill => skill.filePath === join(skillsRoot, 'floorplan', 'SKILL.md') && skill.name === 'floorplan'));
-  } else {
-    t.diagnostic('Floorplan readiness unverified: no skill supplied');
-  }
   recordApproval(false);
   const script = join(scratch, 'omp-write.mjs');
   writeFileSync(script, `
@@ -284,12 +255,11 @@ try {
 
 test('native Hermes discovers the installed skills in a trusted fixture project', {
   skip: !hermesPython && 'set OVERDRIVE_HERMES_PYTHON to an interpreter that can import Hermes Agent modules',
-}, t => {
+}, () => {
   const cwd = join(scratch, 'hermes project');
   mkdirSync(cwd);
   run('git', ['init', '--quiet', '--template='], {cwd});
   installAgent('hermes', cwd);
-  if (floorplanPath) cpSync(floorplanPath, join(cwd, '.hermes/skills/floorplan'), {recursive: true});
   const profile = join(fixtureHome, 'hermes');
   mkdirSync(profile);
   writeFileSync(join(profile, 'config.yaml'), JSON.stringify({ skills: { trusted_project_dirs: [cwd] } }));
@@ -301,8 +271,59 @@ print(json.dumps([skill['name'] for skill in json.loads(skills_list())['skills']
   const env = { ...isolated, HERMES_HOME: profile, PYTHONPATH: process.env.PYTHONPATH ?? '' };
   const names = JSON.parse(run(hermesPython, ['-B', '-c', listSkills], { cwd, env }));
   assert.ok(names.includes('overdrive'));
-  if (floorplanPath) assert.ok(names.includes('floorplan'));
-  else t.diagnostic('Floorplan readiness unverified: no skill supplied');
+});
+
+test('the oh-my-hermes package is discovered and enforced by a native Hermes worker profile', {
+  skip: !hermesPython && 'set OVERDRIVE_HERMES_PYTHON to an interpreter that can import Hermes Agent modules',
+}, () => {
+  const worker = join(scratch, 'oh-my-hermes worker');
+  const workingDirectory = join(worker, 'tests');
+  mkdirSync(workingDirectory, { recursive: true });
+  run('git', ['init', '--quiet', '--template='], { cwd: worker });
+  installAgent('oh-my-hermes', worker);
+  const skill = join(worker, '.hermes/skills/overdrive');
+  const profile = join(fixtureHome, 'hermes', 'profiles', 'delivery');
+  const plugins = join(profile, 'plugins');
+  mkdirSync(plugins, { recursive: true });
+  symlinkSync(join(skill, 'hooks/overdrive-guardrail'), join(plugins, 'overdrive-guardrail'), 'dir');
+  writeFileSync(join(profile, 'config.yaml'), JSON.stringify({
+    skills: { trusted_project_dirs: [worker] },
+    plugins: { enabled: ['overdrive-guardrail'] },
+    terminal: { backend: 'local' },
+  }));
+  mkdirSync(join(worker, '.overdrive'));
+  writeFileSync(join(worker, '.overdrive', 'guardrail-policy.json'), JSON.stringify({
+    required: true, test_patterns: ['tests/*'], production_patterns: ['src/*'],
+  }));
+  const probe = `
+import json
+import sys
+
+from hermes_cli.plugins import discover_plugins
+from model_tools import handle_function_call
+from tools.skills_tool import skills_list
+from tools.terminal_tool import record_session_cwd
+
+worker = 'delivery-fixture'
+record_session_cwd(worker, sys.argv[1])
+discover_plugins()
+skills = [skill['name'] for skill in json.loads(skills_list())['skills']]
+blocked = json.loads(handle_function_call('write_file', {'path': 'native.txt', 'content': 'blocked'}, task_id=worker))
+allowed = json.loads(handle_function_call('write_file', {'path': '../notes.txt', 'content': 'allowed'}, task_id=worker))
+print('OVERDRIVE_RESULTS=' + json.dumps({'skills': skills, 'blocked': blocked, 'allowed': allowed}))
+`;
+  const env = { ...isolated, HERMES_HOME: profile, PYTHONPATH: process.env.PYTHONPATH ?? '',
+    TERMINAL_ENV: 'local', TERMINAL_CWD: '' };
+  const result = run(hermesPython, ['-B', '-c', probe, workingDirectory], { cwd: worker, env });
+  const prefix = 'OVERDRIVE_RESULTS=';
+  const output = result.split('\n').find(line => line.startsWith(prefix));
+  assert.ok(output, result);
+  const { skills, blocked, allowed } = JSON.parse(output.slice(prefix.length));
+  assert.ok(skills.includes('overdrive'));
+  assert.match(blocked.error, /^Overdrive: .*activate the approved task/i);
+  assert.equal(existsSync(join(workingDirectory, 'native.txt')), false);
+  assert.equal(allowed.error, undefined);
+  assert.equal(readFileSync(join(worker, 'notes.txt'), 'utf8'), 'allowed');
 });
 
 function claudeArgs() {
@@ -326,7 +347,7 @@ function claudeEnv(baseUrl) {
 
 test('native Claude Code discovers the registered project skills through its stdio SDK', {
   skip: !claudeBin && 'set OVERDRIVE_CLAUDE_BIN to the Claude Code CLI path',
-}, t => {
+}, () => {
   const initialize = { type: 'control_request', request_id: 'skills-fixture', request: { subtype: 'initialize' } };
   const output = run(claudeBin, [...claudeArgs(), '--input-format', 'stream-json'], {
     input: JSON.stringify(initialize) + '\n', env: claudeEnv('http://127.0.0.1:1'),
@@ -336,8 +357,6 @@ test('native Claude Code discovers the registered project skills through its std
   assert.equal(reply?.response.subtype, 'success');
   const names = reply.response.response.commands.map(command => command.name);
   assert.ok(names.includes('overdrive'));
-  if (floorplanPath) assert.ok(names.includes('floorplan'));
-  else t.diagnostic('Floorplan readiness unverified: no skill supplied');
 });
 
 function mockClaudeMessage(model, toolInput, done) {
@@ -402,14 +421,10 @@ test('native Claude Code Write is denied before approval and writes after approv
   assert.equal(readFileSync(file, 'utf8'), content);
 });
 
-test('native Codex app-server discovers the skills and lists the configured hook', {
-  skip: !codexBin && 'set OVERDRIVE_CODEX_BIN to the Codex CLI path',
-  timeout: 20_000,
-}, async t => {
-  const codexHome = join(fixtureHome, 'codex');
+async function codexCatalog(t, codexHome, trust = false) {
   const projectConfig = join(project, '.codex');
   mkdirSync(codexHome);
-  mkdirSync(projectConfig);
+  mkdirSync(projectConfig, { recursive: true });
   writeFileSync(join(codexHome, 'config.toml'), `[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);
   const hooksPath = join(projectConfig, 'hooks.json');
   cpSync(packageHook('hooks.json'), hooksPath);
@@ -442,19 +457,120 @@ test('native Codex app-server discovers the skills and lists the configured hook
       send({ id: 3, method: 'hooks/list', params: { cwds: [project] } });
     }
     results.set(reply.id, reply.result);
-    if (results.size === 3) break;
+    if (reply.id === 3) {
+      const hook = reply.result.data.flatMap(item => item.hooks)
+        .find(item => item.sourcePath === hooksPath && item.matcher === '^apply_patch$');
+      assert.equal(hook?.eventName, 'preToolUse');
+      assert.equal(hook.trustStatus, 'untrusted');
+      if (trust) {
+        send({ id: 4, method: 'config/batchWrite', params: { edits: [{
+          keyPath: 'hooks.state',
+          mergeStrategy: 'upsert',
+          value: { [hook.key]: { trusted_hash: hook.currentHash } },
+        }] } });
+      }
+    }
+    if (reply.id === 4) send({ id: 5, method: 'hooks/list', params: { cwds: [project] } });
+    if (results.size === (trust ? 5 : 3)) break;
   }
-  assert.equal(results.size, 3, stderr);
+  assert.equal(results.size, trust ? 5 : 3, stderr);
   const skills = results.get(2).data.flatMap(item => item.skills);
   assert.ok(skills.some(skill => skill.name === 'overdrive' && skill.path === join(packagePath, 'SKILL.md')));
-  if (floorplanPath) {
-    assert.ok(skills.some(skill => skill.name === 'floorplan' && skill.path === join(floorplanPath, 'SKILL.md')));
-  } else {
-    t.diagnostic('Floorplan readiness unverified: no skill supplied');
+  if (trust) {
+    const hooks = results.get(5).data.flatMap(item => item.hooks);
+    assert.equal(hooks.find(item => item.sourcePath === hooksPath)?.trustStatus, 'trusted');
   }
-  const hooks = results.get(3).data.flatMap(item => item.hooks);
-  const hook = hooks.find(item => item.sourcePath === hooksPath && item.matcher === '^apply_patch$');
-  assert.equal(hook?.eventName, 'preToolUse');
-  assert.equal(hook.trustStatus, 'untrusted');
-  t.diagnostic('Codex native hook enforcement unverified: hook listed with trust pending');
+}
+
+test('native Codex app-server discovers the skills and lists the configured hook', {
+  skip: !codexBin && 'set OVERDRIVE_CODEX_BIN to the Codex CLI path',
+  timeout: 20_000,
+}, async t => {
+  await codexCatalog(t, join(fixtureHome, 'codex-discovery'));
+});
+
+function mockCodexResponse(model, tool, command, completed) {
+  const id = completed ? 'resp_fixture_done' : 'resp_fixture_edit';
+  const item = completed ? {
+    type: 'message', id: 'message_fixture', role: 'assistant', status: 'completed',
+    content: [{ type: 'output_text', text: 'Fixture complete.', annotations: [] }],
+  } : {
+    id: 'item_fixture', call_id: 'call_fixture', name: 'apply_patch', status: 'completed',
+    ...(tool.type === 'custom'
+      ? { type: 'custom_tool_call', input: command }
+      : { type: 'function_call', arguments: JSON.stringify({ command }) }),
+  };
+  const usage = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
+  const response = { id, model, status: 'completed', output: [item], usage };
+  const events = [
+    { type: 'response.created', response: { ...response, status: 'in_progress', output: [] } },
+    { type: 'response.output_item.added', output_index: 0, item },
+    { type: 'response.output_item.done', output_index: 0, item },
+    { type: 'response.completed', response },
+  ];
+  return events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+}
+
+test('native Codex apply_patch is denied before approval and writes after approval', {
+  skip: !(codexBin && codexLoopback) && 'set OVERDRIVE_CODEX_BIN and OVERDRIVE_CODEX_NATIVE_PATCH=1 to use a loopback model fixture',
+  timeout: 35_000,
+}, async t => {
+  const codexHome = join(fixtureHome, 'codex-patch');
+  await codexCatalog(t, codexHome, true);
+  const relative = 'tests/codex-native.txt';
+  const file = join(project, relative);
+  const content = 'Fixture written through Codex.\n';
+  const command = `*** Begin Patch\n*** Add File: ${relative}\n+${content}*** End Patch`;
+  const toolResults = [];
+  const server = createServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url.split('?')[0] !== '/v1/responses') {
+      response.writeHead(404).end();
+      return;
+    }
+    try {
+      let body = '';
+      request.setEncoding('utf8');
+      for await (const chunk of request) body += chunk;
+      const { model, input, tools } = JSON.parse(body);
+      const result = input.find(item => item.call_id === 'call_fixture' &&
+        ['custom_tool_call_output', 'function_call_output'].includes(item.type));
+      if (result) toolResults.push(JSON.stringify(result.output));
+      const tool = tools?.find(entry => entry.name === 'apply_patch');
+      if (!tool && !result) {
+        response.writeHead(422).end('Codex did not advertise apply_patch');
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      response.end(mockCodexResponse(model, tool, command, Boolean(result)));
+    } catch {
+      response.writeHead(400).end();
+    }
+  });
+  const listening = once(server, 'listening');
+  server.listen(0, '127.0.0.1');
+  await listening;
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const env = { ...isolated, CODEX_HOME: codexHome, HAMON_CODEX_FIXTURE_KEY: 'local-fixture' };
+  const args = [
+    '-a', 'never', 'exec', '--json', '--ephemeral', '-s', 'workspace-write', '-m', 'gpt-5.5',
+    '-c', 'model_provider="hamon_fixture"',
+    '-c', 'model_providers.hamon_fixture.name="Offline test model"',
+    '-c', `model_providers.hamon_fixture.base_url="http://127.0.0.1:${server.address().port}/v1"`,
+    '-c', 'model_providers.hamon_fixture.env_key="HAMON_CODEX_FIXTURE_KEY"',
+    '-c', 'model_providers.hamon_fixture.wire_api="responses"',
+    'Use apply_patch to create the fixture.',
+  ];
+  function promptCodex() {
+    const result = execAsync(codexBin, args, { cwd: project, env, timeout: 12_000 });
+    result.child.stdin.end();
+    return result;
+  }
+  mkdirSync(join(project, 'tests'), { recursive: true });
+  recordApproval(false);
+  await promptCodex();
+  assert.match(toolResults.at(-1), /Overdrive: .*human approval/i);
+  assert.equal(existsSync(file), false);
+  recordApproval(true);
+  await promptCodex();
+  assert.equal(readFileSync(file, 'utf8'), content);
 });

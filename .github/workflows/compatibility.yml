@@ -48,7 +48,7 @@ jobs:
           node --test tests/review-browser.test.mjs
 
   native:
-    name: Native harnesses and Floorplan
+    name: Native harnesses
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -63,21 +63,15 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/hamon-harnesses" --install-strategy=nested --no-audit --no-fund \
             @openai/codex@0.164.0 @anthropic-ai/claude-code@2.1.308 @earendil-works/pi-coding-agent@0.84.4 \
             @oh-my-pi/pi-coding-agent@19.3.0 @oven/bun-linux-x64@1.4.4
-      - name: Fetch Floorplan 0.11.0
-        run: |
-          floorplan="$RUNNER_TEMP/hamon-floorplan"
-          git init --quiet "$floorplan"
-          git -C "$floorplan" fetch --quiet --depth 1 https://github.com/haydenschmitty/floorplan.git 94f81b463b7617e06d873ac71323ce71644c8399
-          git -C "$floorplan" checkout --quiet --detach FETCH_HEAD
-      - name: Check skill discovery, Floorplan rendering, and native mutations
+      - name: Check skill discovery, bundled map rendering, and native mutations
         run: |
           export OVERDRIVE_CODEX_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/.bin/codex"
+          export OVERDRIVE_CODEX_NATIVE_PATCH=1
           export OVERDRIVE_CLAUDE_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/.bin/claude"
           export OVERDRIVE_CLAUDE_NATIVE_WRITE=1
           export OVERDRIVE_PI_PACKAGE="$RUNNER_TEMP/hamon-harnesses/node_modules/@earendil-works/pi-coding-agent"
           export OVERDRIVE_OMP_PACKAGE="$RUNNER_TEMP/hamon-harnesses/node_modules/@oh-my-pi/pi-coding-agent"
           export OVERDRIVE_BUN_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/@oven/bun-linux-x64/bin/bun"
-          export OVERDRIVE_FLOORPLAN_SKILL="$RUNNER_TEMP/hamon-floorplan/skills/floorplan"
           node --test tests/harness_compatibility.test.mjs
           case_dir=$(mktemp -d)
           trap 'rm -rf -- "$case_dir"' EXIT
