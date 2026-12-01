@@ -4,11 +4,15 @@
 
 If the requested outcome is workdir exploration or reading existing documents to gather context, follow [Gather project context](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) and finish with the summary. This applies even when the request uses `$overdrive groom`. Use the roadmap workflow for a requested change, scope decision, or gate revision.
 
+When the user requests **paper-only**, label the roadmap as paper-only and keep its delivery tasks `proposed`. Save and present the roadmap and its review artifacts, then stop at Roadmap Review. The scope is roadmap authoring and review. If the workspace owner later requests implementation, return to grooming and obtain acceptance for the executable roadmap before planning delivery.
+
 ## Explore the workdir
 
 Before interviewing or drafting, resolve the [workdir](task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.overdrive/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
 
-Read only relevant sections and trace them to code or configuration when needed. Capture a short summary of confirmed facts, existing decisions, and unresolved questions in the roadmap or task record. Link the supporting paths and record material conflicts as open. Route research through [Investigation](investigation.md#read-only-investigation) and reproducible unexplained symptoms through [Code Diagnosis](investigation.md#code-diagnosis).
+Read only relevant sections and trace them to code or configuration when needed. Capture confirmed facts, existing decisions, and unresolved questions in the roadmap or task record. Carry the task-specific links and material conflicts into the task record when it is created. [Context sources](task-state.md#context-sources)
+
+Route research through [Investigation](investigation.md#read-only-investigation) and reproducible unexplained symptoms through [Code Diagnosis](investigation.md#code-diagnosis).
 
 ## Grillme
 
@@ -18,7 +22,7 @@ Use this interview for human-owned decisions in the six areas below. Cover areas
 |---|---|
 | Requirements and acceptance criteria | Desired behavior, boundaries, constraints, and concrete acceptance scenarios. |
 | Framework and programming language | Choices and compatibility constraints within the existing stack. |
-| Software architecture | Affected components, contracts, dependencies, and design decisions. |
+| Software architecture and system design | Affected components, contracts, dependencies, system boundaries, data flows, and design decisions. |
 | Deployment method | Target environment, packaging, rollout, and recovery method where relevant. |
 | Infrastructure | Required resources, capacity, and operational dependencies. |
 | Quality Gate metrics | The [measure, numeric target, and verification method](#quality-gate-metrics) for each applicable rule. |
@@ -69,6 +73,8 @@ During delivery, evaluate each applicable target at its enforcement point. Recor
 For every presented draft, including a single task, use [Overdrive Review](../subskills/overdrive-review/SKILL.md) in grooming mode. Invoke it through the harness or read its procedure. Present the exact interactive snapshot alongside the roadmap, Mermaid diagram, and both gates. If the snapshot cannot be built, report the blocker and keep review open.
 
 For each rule, declare when it applies, what passes, what evidence is required, who decides, and where work goes when it fails or evidence is unavailable. Reference versioned shared repo rules where they supply the details.
+
+Use the structured fields for checks the helpers can verify. Use a named reviewer and a saved candidate-bound check for a required manual or independent review. Specify how that reviewer is chosen, what they inspect, and who decides if they are unavailable. The agent follows the declared failure and missing-evidence routes and records the decision owner. [Gate rules and verification](workflow-evidence.md#gate-rule-ownership)
 
 | Gate | What the roadmap declares |
 |---|---|

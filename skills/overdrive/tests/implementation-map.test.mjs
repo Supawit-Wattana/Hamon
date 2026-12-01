@@ -80,7 +80,10 @@ test('builds a source map and blueprint from an approved task before edits', t =
   assert.ok(frozen.candidate.files.some(file => file.path === 'src/report.js' && file.sha256));
   assert.equal(frozen.candidate.qualityDigest, undefined);
   const review = embeddedSnapshot(read('.overdrive/review/index.html'), 'review-data');
-  assert.equal(review.architecture[0].status, 'Implementation map');
+  assert.equal(review.architecture[0].status, 'Blueprint');
+  const hash = snapshot.split('/').at(-2).slice('implementation-'.length);
+  assert.match(hash, /^[a-f0-9]{64}$/);
+  assert.equal(review.architecture[0].version, 'BLUEPRINT-' + hash.slice(0, 12).toUpperCase());
   assert.equal(review.architecture[0].nodes.find(node => node.id === 'export').state, 'Planned');
   assert.equal(review.architecture[0].qualityCandidate, undefined);
   assert.equal(review.architecture[0].handoffStatus, undefined);

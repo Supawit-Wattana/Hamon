@@ -6,7 +6,7 @@ Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan 
 
 - Groom a roadmap with an inline Mermaid diagram and quantitative gate rules. Approve the task scope, test cases and scenarios, and Git endpoint before editing.
 - Build a pre-edit implementation map, verify RED, and protect existing tests. Check the exact candidate and its review before Git handoff.
-- Review Overview, Roadmap, Design, Architecture, and Infrastructure as Code in one offline workspace. Compare saved revisions and inspect dependencies and flows.
+- Review roadmaps, plans, designs, architecture, and infrastructure in one offline workspace. The Changes tab lists current Git worktree changes alongside saved reviews.
 - Resume from a compact checkpoint with evidence links and pending recurrence alerts. Enable project-level guardrails for supported editing tools.
 
 ## Requirements
@@ -196,7 +196,7 @@ The plan defaults to a local commit. A push, pull request, or merge needs author
 
 ## Usage
 
-Open `.overdrive/review/index.html` to use **Hamon Overdrive Review**. The offline page brings Overview, Roadmap, Design, Architecture, and Infrastructure as Code into one workspace. Overdrive refreshes it as it records new review evidence. [Review workspace](skills/overdrive/references/workspace-review.md)
+Open `.overdrive/review/index.html` to use **Hamon Overdrive Review**. Open **Plan** before Approve to read the formatted draft, inspect its scope and checks, and verify the evidence digests. Use **Contents** to jump to a section, **Source** to see the exact Markdown, or **Compare** to review an earlier plan. [Review workspace](skills/overdrive/references/workspace-review.md)
 
 Use the map, inspector, and **Flows** to trace a revision. **Compare** shows changes between saved revisions. The **Theme** selector defaults to **System default** and also offers **Light** and **Dark**. [Review controls](skills/overdrive/references/workspace-review.md#review-tabs)
 

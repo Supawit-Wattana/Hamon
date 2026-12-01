@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { checkRoadmapApproval, embeddedSnapshot, proof, repoJson, repoPath, verifyProof } from './evidence.mjs';
+import { checkRoadmapApproval, embeddedSnapshot, proof, repoJson, repoPath, roadmapSourceModel, verifyProof } from './evidence.mjs';
 import { directories, directFile, entries, writeReview } from './render-review.mjs';
 import { workflowFolder } from './task-checkpoint.mjs';
 
@@ -97,14 +97,17 @@ export async function saveRoadmapAcceptance(root, artifactPath, approval) {
     throw new Error('This roadmap version is already accepted. Propose an amendment with a new version.');
   }
   const filename = join(root, path);
-  await directFile(filename);
+  if (!await directFile(filename) && !roadmapSourceModel(root, roadmap.source)) {
+    throw new Error('New acceptance requires a canonical overdrive-roadmap block in the roadmap source');
+  }
   await writeReview(filename, JSON.stringify(roadmap, null, 2) + '\n');
   return {roadmap, acceptance: proof(root, path)};
 }
 
 export function roadmapOrder(revisions) {
-  if (revisions.every(item => /^R\d+$/i.test(item.version))) {
-    return (a, b) => b.version.localeCompare(a.version, 'en', {numeric: true, sensitivity: 'base'});
+  if (revisions.every(item => /^R\d+(?:-[0-9A-F]{12})?$/i.test(item.version))) {
+    return (a, b) => b.version.split('-', 1)[0].localeCompare(a.version.split('-', 1)[0], 'en',
+      {numeric: true, sensitivity: 'base'});
   }
   if (revisions.every(item => item.revisionDate)) {
     return (a, b) => Date.parse(b.revisionDate) - Date.parse(a.revisionDate);

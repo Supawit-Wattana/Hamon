@@ -1,0 +1,134 @@
+import { checkApprovals, checkRoadmapApproval, qualitySchedule, reviewedTermsDigest, verifyProof } from './evidence.mjs';
+import { assertionValue } from './test-evidence-contract.mjs';
+
+const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
+const revisionOrder = new Intl.Collator('en', {numeric: true});
+const phases = new Map([['test-first', 'Test-first'], ['implementation-exit', 'Implementation exit'],
+  ['quality-gate', 'Quality gate']]);
+const phaseOrder = [...phases.keys()];
+const text = value => typeof value === 'string' && value.trim() ? value : undefined;
+const list = value => Array.isArray(value) ? value.filter(text) : [];
+const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+
+function reviewedPlanSource(root, task, source) {
+  const path = text(source?.path);
+  if (path?.toLowerCase().startsWith('.overdrive/tasks/') && path !== '.overdrive/tasks/' + task + '.md') {
+    throw new Error('The plan source belongs to another task.');
+  }
+  return decoder.decode(verifyProof(root, source));
+}
+
+function targetDetails(target) {
+  return ['cases', 'scenarios'].flatMap(kind => {
+    const group = target?.[kind];
+    const ids = list(group?.ids);
+    if (!ids.length || !Number.isSafeInteger(group.minimumPassed)) return [];
+    return [group.minimumPassed + ' of ' + ids.length + ' ' + kind + ' must pass (' + ids.join(', ') + ')'];
+  });
+}
+
+function plannedChecks({quality, schemaVersion, task}, rules) {
+  const scheduled = new Map(rules.filter(rule => !rule.tasks.length || rule.tasks.includes(task))
+    .map(rule => [rule.id, rule.enforceAt]));
+  const order = id => {
+    const phase = phaseOrder.indexOf(scheduled.get(id));
+    return phase < 0 ? phaseOrder.length : phase;
+  };
+  const checks = [...new Set(list(quality?.checks))].sort((a, b) => order(a) - order(b));
+  return checks.map(name => {
+    const verifier = quality.verifiers?.[name];
+    const details = [['command', 'Command'], ['job', 'Hosted job'], ['reviewer', 'Reviewer']]
+      .flatMap(([key, label]) => text(verifier?.[key]) ? [label + ' · ' + verifier[key]] : []);
+    const targets = schemaVersion >= 3 ? targetDetails(quality.testTargets?.[name]) : [];
+    return {name, targets, detail: [phases.get(scheduled.get(name)),
+      details.length ? details.join('\n') : 'Required check', ...targets].filter(Boolean).join('\n')};
+  });
+}
+
+function expectedRed(red) {
+  if (!text(red?.command)) return '';
+  const assertions = Object.entries(red.assertions ?? {}).flatMap(([id, assertion]) =>
+    text(assertion?.path) && assertionValue(assertion.expected)
+      ? [id + ' · ' + assertion.path + ' · Expected ' + JSON.stringify(assertion.expected)] : []);
+  return [red.command, ...assertions].join('\n');
+}
+
+function prerequisiteDetails(record, task) {
+  const proofs = record.prerequisites ?? {};
+  const carried = new Set(list(record.plan.carryForwardPrerequisites));
+  const ids = new Set([...list(task?.dependencies), ...Object.keys(proofs), ...carried]);
+  return [...ids].map(id => [id, text(proofs[id]?.path), carried.has(id) && 'Carry forward']
+    .filter(Boolean).join(' · ')).join('\n');
+}
+
+function planView(root, path, record, ambiguous, warnings) {
+  const {task, plan, roadmap, quality} = record;
+  let issue = ambiguous ? 'Multiple workflow receipts claim this task and plan version.' : undefined;
+  const verified = (message, read) => {
+    try { return read(); }
+    catch { issue ??= message; }
+  };
+  const body = ambiguous ? undefined : verified('The plan source is missing, stale, or unreadable.',
+    () => reviewedPlanSource(root, task, plan.source));
+  const reviewed = verified('The governing roadmap evidence could not be verified.', () => {
+    const model = checkRoadmapApproval(root, roadmap);
+    const tasks = Array.isArray(model.tasks) ? model.tasks.filter(item => item?.id === task) : [];
+    if (tasks.length !== 1) throw new Error('Expected exactly one matching roadmap task.');
+    return {task: tasks[0], rules: qualitySchedule(model) ?? []};
+  });
+
+  let approval;
+  let status = 'Draft';
+  let termsSha256;
+  if (!issue && plan.approval !== undefined) {
+    const approved = verified('The recorded plan approval could not be verified.', () => checkApprovals(root, record));
+    if (approved) {
+      approval = plan.approval.by + ' · ' + plan.approval.reference;
+      termsSha256 = approved.termsSha256;
+    }
+    status = approved ? 'Approved' : 'Approval unverified';
+  }
+  if (reviewed) {
+    termsSha256 ??= verified('The workflow receipt terms could not be verified.', () => reviewedTermsDigest(root, record));
+  }
+  if (issue) {
+    if (status === 'Draft') status = 'Evidence unverified';
+    warnings.push('Plan evidence: ' + path + ' · ' + issue);
+  }
+
+  const checks = plannedChecks(record, reviewed?.rules ?? []);
+  const planSha256 = digest(plan.source?.sha256);
+  const roadmapVersion = text(roadmap?.id);
+  return {id: path, group: task, task, plan: plan.id, version: plan.id,
+    label: text(reviewed?.task.title) ?? task, note: [task, roadmapVersion && 'Roadmap ' + roadmapVersion].filter(Boolean).join(' · '),
+    status, kind: status === 'Approved' ? 'positive' : 'attention', nodes: [],
+    ...(body === undefined ? {} : {body}), approval, issue,
+    governingRoadmap: reviewed ? roadmap.artifact.path : undefined, roadmapVersion,
+    source: [text(plan.source?.path), planSha256].filter(Boolean).join(' · ') || undefined,
+    artifact: path, termsSha256, planSha256,
+    fields: {'Plan text': body ?? '', Roadmap: roadmapVersion ?? '',
+      Scope: list(plan.scope).join('\n'),
+      'Git endpoint': text(plan.endpoint) ? [text(plan.endpointKind) ?? 'worktree', plan.endpoint].join(' · ') : '',
+      'Test paths': list(quality?.testPaths).join('\n'), 'Production paths': list(quality?.productionPaths).join('\n'),
+      'Non-code paths': list(quality?.nonCodePaths).join('\n'), Prerequisites: prerequisiteDetails(record, reviewed?.task),
+      'Required checks': checks.map(({name, detail}) => name + '\n' + detail).join('\n\n'),
+      'Expected test targets': checks.filter(check => check.targets.length)
+        .map(({name, targets}) => name + '\n' + targets.join('\n')).join('\n\n'),
+      'Expected RED': record.schemaVersion >= 3 ? expectedRed(quality?.red) : ''},
+    testCases: checks.map(({name, detail}) => ({name, status: 'Planned', detail})),
+  };
+}
+
+export function planReviews(root, records, warnings) {
+  const receipts = [];
+  for (const [path, record] of records) {
+    if (!record?.plan || typeof record.plan !== 'object') continue;
+    if (text(record.task) && text(record.plan.id)) receipts.push({path, record});
+    else warnings.push('Plan evidence: ' + path + ' · Missing task or plan version.');
+  }
+  const byVersion = Map.groupBy(receipts, ({record}) => JSON.stringify([record.task, record.plan.id]));
+  return [...byVersion.values()].flatMap(group => group.map(({path, record}) =>
+    planView(root, path, record, group.length > 1, warnings))).sort((a, b) =>
+    revisionOrder.compare(a.task, b.task) || a.task.localeCompare(b.task) ||
+    revisionOrder.compare(b.version, a.version) || b.id.localeCompare(a.id));
+}

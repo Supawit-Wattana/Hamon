@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { roadmapTestTargets, testEvidenceTerms } from './test-evidence-contract.mjs';
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -69,6 +70,27 @@ export function verifyProof(root, reference) {
     throw new Error('Stale source revision: ' + reference.path);
   }
   return bytes;
+}
+
+export function roadmapSourceModel(root, source) {
+  const markdown = verifyProof(root, source).toString('utf8');
+  const starts = [...markdown.matchAll(/^```overdrive-roadmap[ \t]*\r?$/gm)];
+  if (!starts.length) return undefined;
+  const block = markdown.match(/^```overdrive-roadmap[ \t]*\r?\n([^]*?)^```[ \t]*\r?$/m);
+  if (starts.length !== 1 || !block) throw new Error('Expected one complete canonical roadmap block');
+  const model = JSON.parse(block[1]);
+  if (!model || typeof model !== 'object' || Array.isArray(model) ||
+      ['source', 'sourceProof', 'layers'].some(key => Object.hasOwn(model, key))) {
+    throw new Error('Expected a canonical roadmap object without viewer metadata');
+  }
+  return model;
+}
+
+export function checkRoadmapProjection(model, canonical) {
+  const {source, sourceProof, layers, ...projection} = model;
+  if (!isDeepStrictEqual(projection, canonical)) {
+    throw new Error('Viewer projection does not match the canonical roadmap');
+  }
 }
 
 export function embeddedSnapshot(html, id) {
@@ -390,7 +412,7 @@ export function designDecision(data, designSha256) {
 function planDesignApproval(root, record, reviewed) {
   const reviewer = designReviewers(reviewed).get(record.task);
   if (reviewer === undefined) return;
-  if (record.schemaVersion !== 3) throw new Error('Required Design approval needs workflow schemaVersion 3');
+  if (!(record.schemaVersion >= 3)) throw new Error('Required Design approval needs workflow schemaVersion 3 or later');
   if (!record.plan.design) throw new Error('Missing required Design approval for task ' + record.task);
   const artifact = wholeFileProof(record.plan.design.artifact, 'Design artifact');
   const decision = wholeFileProof(record.plan.design.decision, 'Design decision');
@@ -413,11 +435,11 @@ function planDesignApproval(root, record, reviewed) {
 }
 
 export function termsDigest(record, qualityRoadmapDigest, designApproval) {
-  if (record.schemaVersion !== undefined && ![2, 3].includes(record.schemaVersion)) {
+  if (record.schemaVersion !== undefined && ![2, 3, 4].includes(record.schemaVersion)) {
     throw new Error('Unsupported workflow schemaVersion');
   }
   const current = record.schemaVersion >= 2;
-  const decisionBy = record.schemaVersion === 3 && record.quality?.decisionBy !== undefined
+  const decisionBy = record.schemaVersion >= 3 && record.quality?.decisionBy !== undefined
     ? assertText(record.quality.decisionBy, 'approved Quality decision reviewer') : undefined;
   const scope = normalizeScope(record.plan?.scope);
   const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
@@ -437,8 +459,8 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
     if (current && entries.some(path => !inScope(path, scope))) throw new Error('quality.' + key + ' exceeds the approved scope');
     paths[key] = entries;
   }
-  const testTerms = record.schemaVersion === 3 ? testEvidenceTerms(record.quality) : {};
-  if (record.schemaVersion === 3) {
+  const testTerms = record.schemaVersion >= 3 ? testEvidenceTerms(record.quality) : {};
+  if (record.schemaVersion >= 3) {
     if (paths.productionPaths.length && !testTerms.red) throw new Error('Production changes need an approved RED assertion');
     for (const {path} of Object.values(testTerms.red?.assertions ?? {})) {
       if (!inScope(repoPath(path), paths.testPaths)) throw new Error('RED assertion path is outside the approved tests: ' + path);
@@ -490,13 +512,14 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
 }
 
 function reviewedRoadmap(root, roadmap) {
-  verifyProof(root, roadmap.source);
+  const canonical = roadmapSourceModel(root, roadmap.source);
   const reviewed = embeddedSnapshot(verifyProof(root, roadmap.artifact), 'roadmap-data');
   if (roadmap.artifact.begin !== undefined || roadmap.artifact.end !== undefined ||
       reviewed.version !== roadmap.id || reviewed.sourceProof?.sha256 !== roadmap.source.sha256 ||
       ['path', 'begin', 'end'].some(key => reviewed.sourceProof?.[key] !== roadmap.source[key])) {
     throw new Error('Roadmap viewer does not match the approved source revision');
   }
+  if (canonical) checkRoadmapProjection(reviewed, canonical);
   return reviewed;
 }
 
@@ -523,7 +546,7 @@ export function roadmapTaskBlocker(roadmap, task) {
 
 function planQualitySchedule(record, reviewed) {
   const rules = qualitySchedule(reviewed);
-  const plannedTargets = record.schemaVersion === 3 ? record.quality?.testTargets : undefined;
+  const plannedTargets = record.schemaVersion >= 3 ? record.quality?.testTargets : undefined;
   if (rules === undefined && plannedTargets === undefined) return {};
   if (!(record.schemaVersion >= 2)) throw new Error('Scheduled Quality rules require workflow schemaVersion 2 or later');
   const implementationChecks = [];
@@ -537,11 +560,11 @@ function planQualitySchedule(record, reviewed) {
       assertText(record.quality?.verifiers?.[id]?.command, id + ' local command verifier');
       implementationChecks.push(id);
     }
-    if (decisionBy !== undefined && (record.schemaVersion !== 3 || record.quality.decisionBy !== decisionBy)) {
+    if (decisionBy !== undefined && (!(record.schemaVersion >= 3) || record.quality.decisionBy !== decisionBy)) {
       throw new Error('Plan Quality decision reviewer does not match the accepted roadmap for ' + id);
     }
     if (testTargets !== undefined) {
-      if (record.schemaVersion !== 3) throw new Error('Named test targets require workflow schemaVersion 3');
+      if (!(record.schemaVersion >= 3)) throw new Error('Named test targets require workflow schemaVersion 3 or later');
       const approved = roadmapTestTargets(testTargets);
       const planned = Object.hasOwn(plannedTargets ?? {}, id) ? plannedTargets[id] : undefined;
       if (Object.keys(planned ?? {}).length !== Object.keys(approved).length ||
@@ -601,7 +624,7 @@ export function checkApprovals(root, record, {live = false} = {}) {
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
     roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256,
     ...(implementationChecks === undefined ? {} : {implementationChecks}),
-    ...(record.schemaVersion === 3 ? {testRed: testEvidenceTerms(record.quality).red} : {}),
+    ...(record.schemaVersion >= 3 ? {testRed: testEvidenceTerms(record.quality).red} : {}),
     ...(record.schemaVersion === undefined ? {} : {schemaVersion: record.schemaVersion})};
   // The approved thresholds are consumed by gate checks, separate from the serialized approval summary.
   if (metrics?.size) Object.defineProperty(approved, 'metrics', {value: metrics});

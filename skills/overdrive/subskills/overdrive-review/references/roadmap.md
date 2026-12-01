@@ -5,7 +5,7 @@ Add the exact roadmap version to the shared [workspace review](../../../referenc
 ## Build the interactive snapshot
 
 1. Read [Roadmap Review](../../../references/grooming.md#roadmap-review). Use the exact roadmap section or shared roadmap being presented, including its version, dependencies, criteria, and proposed or approved gate rules. Preserve the inline Mermaid diagram in the source record.
-2. Project the draft into the [viewer input](#viewer-input) under `.overdrive/scratch/`. Include its [source proof](../../../references/workflow-evidence.md#roadmap-acceptance) and keep decisions and gate rules faithful to the source.
+2. Put the [canonical model](#viewer-input) inside the proved roadmap section. Save a scratch JSON object with only `sourceProof` from the [proof helper](../../../references/workflow-evidence.md#roadmap-acceptance). The builder reads the model from that source and derives the viewer's layout and source links.
 3. From the active workdir, prepare [workspace storage](../../overdrive-workspace-setup/SKILL.md#prepare-storage) and use the bundled builder. Resolve `<review-skill>` to the `overdrive-review` directory. Use a distinct snapshot name for each changed draft presented to the human, such as `R1-draft-1` and `R1-draft-2`. Keep `version: "R1"` in both inputs. [Draft version rules](../../../references/task-state.md#draft-and-approved-versions)
 
    ```shell
@@ -26,13 +26,13 @@ Capture decisions in the source record and [save explicit acceptance](../../../r
 
 ## Viewer input
 
-Provide a JSON object with these required fields. Use plain text for user-visible values and stable IDs for task references.
+Put one JSON object in a fenced `overdrive-roadmap` block in the marked roadmap section. Author the task criteria, decisions, and gate rules in that block. Use the surrounding Markdown for the outcome, rationale, and Mermaid diagram. For new acceptance, the frozen viewer model must match the block. Older accepted artifacts stay at their saved paths.
 
 | Field | Shape |
 |---|---|
-| `title`, `summary`, `version`, `source` | Roadmap title, outcome, roadmap version ID shared across its draft rounds, and source record path or section |
-| `revisionDate` | Recorded ISO date or UTC timestamp. Supply for custom version IDs so the workspace can order accepted revisions within the stream. Standard `R<number>` versions use numeric order. |
-| `sourceProof`, `scope` | Include the reviewed source proof and `in` and `out` arrays for approval. Legacy inputs without proof remain unverified previews. |
+| `title`, `summary`, `version` | Roadmap title, outcome, and revision ID shared across its draft rounds |
+| `revisionDate` | Recorded ISO date or UTC timestamp. Supply for custom version IDs so the workspace can order accepted revisions within the stream. Standard revisions use numeric order from their `R<number>` prefix. |
+| `scope` | `in` and `out` arrays of plain text. The scratch `sourceProof` wraps the canonical model's Markdown and section markers. |
 | `state` | `proposed` or `accepted` as recorded for this version |
 | `git` | Object with `endpoint` text and `state` of `proposed` or `agreed` |
 | `tasks` | Objects with `id`, `title`, `summary`, `owner`, `priority`, `status`, `dependencies`, and `acceptance` |
@@ -51,9 +51,9 @@ Run the [roadmap history example](../examples/roadmap-history.mjs) with an exist
 node "<review-skill>/examples/roadmap-history.mjs" .overdrive/scratch
 ```
 
-1. Select **R10**. The latest draft adds comma escaping to `REPORT-CSV-EXPORT`. In **Gates → Quality**, verify the `4/4` target, verifier, and failure route.
-2. Select **Compare** and choose **R9** to see the added scenario. The sample's `roadmap.md` lists `R10`, `R9`, and `R8` in that order. Each frozen snapshot links to the proof for its own source section. [Shared roadmap order](../../../references/task-state.md#roadmap-order)
+1. Select **R10-48DB4AC7E8D1**. The latest draft adds comma escaping to `REPORT-CSV-EXPORT-A3AAACA5B556`. In **Gates → Quality**, verify the `4/4` target, verifier, and failure route.
+2. Select **Compare** and choose **R9-6984B1A767B1** to see the added scenario. The sample's roadmap lists revisions in descending numeric prefix order. Each frozen snapshot links to the proof for its own source section. [Shared roadmap order](../../../references/task-state.md#roadmap-order)
 
 Example message for the agent to give the reviewer:
 
-> R10 is ready for Roadmap Review. Compared with R9, it adds CSV comma escaping and raises the required suite result to 4/4 scenarios passing. Open R10 and check the Quality rule. Please accept R10 or tell me what to revise. After acceptance, the next action is to plan `REPORT-CSV-EXPORT`.
+> R10-48DB4AC7E8D1 is ready for Roadmap Review. It adds CSV comma escaping and raises the required suite result to 4/4 scenarios passing. Open that revision and check the Quality rule. Please accept the revision or tell me what to revise. After acceptance, the next action is to plan `REPORT-CSV-EXPORT-A3AAACA5B556`.

@@ -64,11 +64,12 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule]} = {}) {
   const checkpoint = path => write('.overdrive/tasks/T1.md',
     '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'implementation',
       status: 'in-progress', workflow: path}) + '\n```\n');
-  function saveDesign({task = 'T1', revision = 'D1', by = 'Owner', outcome = 'approved', road = artifact.path} = {}) {
+  function saveDesign({task = 'T1', revision = 'D1', by = 'Owner', outcome = 'approved', road = artifact.path,
+    track = 'backend'} = {}) {
     write('design.md', '# CSV design\n');
     write('design.json', {title: 'CSV design', summary: 'Stream CSV rows', sourceProof: proof('design.md'),
-      roadmapArtifact: road, backend: {nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
-        checks: ['Verify header'], contract: {response: '200'}}]}});
+      roadmapArtifact: road, [track]: {nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
+        checks: ['Verify header'], ...(track === 'system' ? {details: {Boundary: 'Reports service'}} : {contract: {response: '200'}})}]}});
     node(design, 'record', task, revision, 'design.json');
     const folder = '.overdrive/evidence/design-review/' + task;
     const designArtifact = proof(folder + '/' + revision + '.json');
@@ -173,7 +174,7 @@ test('required Design review blocks missing, rejected, mismatched, and replaced 
   assert.throws(verify, /Design.*task/i);
   f.record.plan.design = f.saveDesign({revision: 'D3', road: f.freeze('other').path});
   assert.throws(verify, /Design.*roadmap/i);
-  const accepted = f.saveDesign({revision: 'D4'});
+  const accepted = f.saveDesign({revision: 'D4', track: 'system'});
   const replacement = f.saveDesign({revision: 'D5'});
   f.record.plan.design = {...accepted, decision: replacement.decision};
   assert.throws(verify, /Design.*revision/i);

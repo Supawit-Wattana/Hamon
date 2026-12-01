@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { proof } from '../../../scripts/evidence.mjs';
+import { proof, sha256 } from '../../../scripts/evidence.mjs';
 
 const [parent, ...extra] = process.argv.slice(2);
 if (!parent || extra.length) throw new Error('Usage: node roadmap-history.mjs <existing-scratch-directory>');
@@ -13,7 +13,9 @@ const scratch = '.overdrive/scratch';
 mkdirSync(join(root, scratch), {recursive: true});
 
 const title = 'Filtered report CSV export example';
-const taskId = 'REPORT-CSV-EXPORT';
+const withShortHash = (prefix, key) => `${prefix}-${sha256(key).slice(0, 12).toUpperCase()}`;
+const stream = withShortHash('REPORTS', 'reports');
+const taskId = withShortHash('REPORT-CSV-EXPORT', 'report-csv-export');
 const scope = {in: ['Export filtered rows to CSV'], out: ['Scheduled exports']};
 const git = {state: 'proposed', endpoint: 'Local commit'};
 const approve = {title: 'Approve the task plan', applies: taskId,
@@ -23,11 +25,12 @@ const criteria = ['Export only rows matching the filters.', 'Include column head
   'Return only headers when no rows match.', 'Quote any field containing a comma.'];
 
 let history = '';
-for (const [version, summary, count] of [
+for (const [prefix, summary, count] of [
   ['R8', 'Export filtered rows with headers.', 2],
   ['R9', 'Define the empty-result behavior.', 3],
   ['R10', 'Add the comma-escaping scenario.', 4],
 ]) {
+  const version = withShortHash(prefix, `reports:${prefix}`);
   const begin = `<!-- roadmap:${version}:start -->`;
   const end = `<!-- roadmap:${version}:end -->`;
   const acceptance = criteria.slice(0, count);
@@ -37,6 +40,10 @@ for (const [version, summary, count] of [
     pass: `${count}/${count} approved CSV export scenarios passing`,
     evidence: 'Run the CSV export suite on the exact candidate with the approved fixtures.',
     decider: 'Delivery reviewer', onFail: 'Return defects to implementation. Keep Quality open for missing evidence.'};
+
+  const model = {title, summary, version, scope, state: 'proposed', git,
+    next: `Review ${version} and its gate rules.`, decisions: [],
+    tasks: [task], gates: {approve: [approve], quality: [quality]}};
 
   const rules = [approve, quality].map(rule => [
     `### ${rule.title}`, `Applies to ${rule.applies}.`, `Pass condition — ${rule.pass}`,
@@ -48,16 +55,14 @@ for (const [version, summary, count] of [
     acceptance.map(item => `- ${item}`).join('\n'), rules,
     '```mermaid\nflowchart LR\n  Plan --> Approve{Approve}\n  Approve -- Pass --> Implement[Implement with TDD]\n' +
       '  Approve -- Revise --> Plan\n  Implement --> Quality{Quality}\n  Quality -- Pass --> Commit[Local commit]\n' +
-      '  Quality -- Fix --> Implement\n```', end].join('\n\n');
+      '  Quality -- Fix --> Implement\n```',
+    '```overdrive-roadmap\n' + JSON.stringify(model, null, 2) + '\n```', end].join('\n\n');
   history = section + '\n\n' + history;
   writeFileSync(join(root, source), `# ${title}\n\n${history}`);
 
-  const model = {title, summary, version, source, sourceProof: proof(root, source, begin, end), scope,
-    state: 'proposed', git, next: `Review ${version} and its gate rules.`, decisions: [],
-    tasks: [task], gates: {approve: [approve], quality: [quality]}};
   const input = `${scratch}/${version}.json`;
-  const output = `.overdrive/evidence/roadmap-review/reports/${version}/index.html`;
-  writeFileSync(join(root, input), JSON.stringify(model, null, 2) + '\n');
+  const output = `.overdrive/evidence/roadmap-review/${stream}/${version}/index.html`;
+  writeFileSync(join(root, input), JSON.stringify({sourceProof: proof(root, source, begin, end)}, null, 2) + '\n');
   execFileSync(process.execPath, [build, input, output], {cwd: root});
 }
 

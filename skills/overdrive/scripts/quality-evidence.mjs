@@ -116,7 +116,7 @@ export function verifyQualityEvidence(root, record, current, receipts, requiredC
       if (data.exitCode !== 0) throw new Error('Expected a successful verifier exit code for ' + label);
     }
     const testTargets = record.quality.testTargets;
-    if (record.schemaVersion === 3 && testTargets && Object.hasOwn(testTargets, id)) {
+    if (record.schemaVersion >= 3 && testTargets && Object.hasOwn(testTargets, id)) {
       verifyNamedTests(data.testResults, testTargets[id], label);
     }
   }
@@ -217,7 +217,7 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   const classified = policyPaths(root, policy, paths, preexisting);
   const isTest = path => classified.tests.has(path) || inScope(path, knownTests);
   const isProduction = path => !isTest(path) && (classified.production.has(path) || inScope(path, knownProduction));
-  if (record.schemaVersion === 2 || record.schemaVersion === 3) {
+  if (record.schemaVersion >= 2) {
     const nonCode = record.quality.nonCodePaths ?? [];
     const unclassified = current.files.filter(({path}) => !isTest(path) && !isProduction(path) && !inScope(path, nonCode));
     if (unclassified.length) throw new Error('Unclassified candidate paths: ' + unclassified.map(file => file.path).join(', '));
@@ -243,7 +243,7 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
     throw new Error('Missing or stale failing-test evidence for the approved plan');
   }
   assertText(red.evidence, 'failing-test evidence reference');
-  verifyRedResult(root, red, current.base, {normalized, strict: record.schemaVersion === 3, contract: record.quality.red});
+  verifyRedResult(root, red, current.base, {normalized, strict: record.schemaVersion >= 3, contract: record.quality.red});
   const unchanged = witnesses.map(([path]) => path).filter(path => !changed.has(path));
   const committed = current.commit && unchanged.length ?
     new Map(capture(root, unchanged, current.commit, format).files.map(file => [file.path, file])) : new Map();

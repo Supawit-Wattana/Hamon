@@ -173,9 +173,9 @@ test('a current human request for changes blocks Quality and an otherwise valid 
     by: 'Owner', reference: 'Fixture human decision'});
 });
 
-test('new delivery requires a baseline map and candidate review before handoff', t => {
+test('new delivery requires a baseline map, candidate review and findings before handoff', t => {
   const f = fixture(t);
-  f.record.schemaVersion = 3;
+  f.record.schemaVersion = 4;
   f.record.quality.productionPaths = [];
   f.record.quality.nonCodePaths = ['src'];
   f.record.quality.decisionBy = 'Owner';
@@ -215,21 +215,39 @@ test('new delivery requires a baseline map and candidate review before handoff',
   f.node(arch, 'map.json', candidatePath);
   f.record.architecture.candidate = f.run('proof', candidatePath);
   f.write(workflowPath, f.record);
+  assert.throws(() => f.run('quality', workflowPath, checks), /missing.*findings/i);
+  const findingsPath = '.overdrive/evidence/workflow/T1-findings.json';
+  f.write(findingsPath, {task: 'T1', workflow: workflowPath, candidate,
+    planSha256: f.record.plan.source.sha256, termsSha256: f.record.plan.approval.termsSha256, findings: []});
+  const findings = f.run('proof', findingsPath);
+  const checkpoint = {schemaVersion: 2, stage: 'quality', status: 'in-progress',
+    workflow: workflowPath, candidate, checks, findings};
+  const saveCheckpoint = value => f.write('.overdrive/tasks/T1.md',
+    '```overdrive-checkpoint\n' + JSON.stringify(value) + '\n```\n');
+  saveCheckpoint(checkpoint);
+  const progress = f.run('checkpoint', 'T1').progress;
+  assert.equal(progress.blueprint.state, 'verified');
+  assert.equal(progress.implementationExit.state, 'verified');
+  assert.equal(progress.candidateReview.state, 'verified');
   assert.throws(() => f.run('quality', workflowPath, checks), /missing.*Quality decision/i);
   const decisionPath = '.overdrive/evidence/workflow/T1-decision.json';
   f.write(decisionPath, {task: 'T1', workflow: workflowPath, candidate,
     planSha256: f.record.plan.source.sha256, termsSha256: f.record.plan.approval.termsSha256,
     outcome: 'approved', by: 'Owner', reference: 'Fixture approval of the candidate'});
   const qualityDecision = f.run('proof', decisionPath);
-  const checkpoint = {schemaVersion: 1, stage: 'quality', status: 'in-progress',
-    workflow: workflowPath, candidate, checks, qualityDecision};
-  f.write('.overdrive/tasks/T1.md', '```overdrive-checkpoint\n' + JSON.stringify(checkpoint) + '\n```\n');
+  saveCheckpoint({...checkpoint, qualityDecision});
   assert.equal(f.run('quality', workflowPath, checks).ready, true);
   const handoff = {workflow: workflowPath, checks, candidate};
   f.write('handoff.json', handoff);
+  assert.throws(() => f.run('handoff', 'handoff.json'), /missing.*findings/i);
+  f.write('handoff.json', {...handoff, findings});
   assert.throws(() => f.run('handoff', 'handoff.json'), /missing.*Quality decision/i);
-  f.write('handoff.json', {...handoff, qualityDecision});
-  assert.equal(f.run('handoff', 'handoff.json').completed, true);
+  const handoffPath = '.overdrive/evidence/workflow/T1-handoff.json';
+  f.write(handoffPath, {...handoff, findings, qualityDecision});
+  saveCheckpoint({...checkpoint, qualityDecision, stage: 'done', status: 'done', handoff: handoffPath});
+  assert.equal(f.run('handoff', handoffPath).completed, true);
+  assert.equal(f.run('checkpoint', 'T1').handoff.state, 'verified');
+  assert.deepEqual(f.run('checkpoint').unfinished, []);
 });
 
 test('v3 approval binds the frozen named-test threshold and approved RED assertion', t => {

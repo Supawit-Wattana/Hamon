@@ -3,18 +3,20 @@ import { readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
+import { renderPlanDocument } from '../assets/plan-document.mjs';
 import { verifyQualityDecision } from './delivery-evidence.mjs';
 import { readDesignEvidence } from './design-evidence.mjs';
-import { checkApprovals, designReviewers, embeddedSnapshot, qualitySchedule, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { checkApprovals, designReviewers, embeddedSnapshot, git, qualitySchedule, repoJson, repoPath, sha256,
+  verifyProof, worktree } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
+import { planReviews } from './plan-evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, roadmapOrder } from './roadmap-state.mjs';
-import { checkedCandidate, checkHandoff, quality } from './workflow.mjs';
+import { checkedCandidate, checkHandoff, checkpointConsistency, quality, workspaceReviewPath } from './workflow.mjs';
 import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
-const entry = '.overdrive/review/index.html';
 const asset = extension => readFile(new URL('../assets/workspace-review.' + extension, import.meta.url), 'utf8');
 const mapAsset = path => readFile(new URL('../assets/' + path, import.meta.url), 'utf8');
 
@@ -355,26 +357,30 @@ function architectureView(root, snapshot, records, roadmap, checkpoints) {
   }
   const {verification, ...qualityState} = implementation ? {verification: 'Candidate checks follow implementation.'} :
     candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), metrics);
-  const changes = new Map(model.changes.map(change => [change.path, change.status]));
+  const changes = model.changes.map(({path, status}) => ({path, status: status[0].toUpperCase() + status.slice(1)}));
+  const changeByPath = new Map(changes.map(change => [change.path, change.status]));
   const edges = model.edges;
   const nodes = model.nodes.map(node => ({id: node.id, name: node.title, summary: node.summary,
     path: node.kind === 'file' ? node.path : undefined,
-    state: implementation && node.planned ? 'Planned' : changes.get(node.path),
+    state: implementation && node.planned ? 'Planned' : changeByPath.get(node.path),
     component: node.kind === 'file' ? node.component : undefined, checks: [],
     relationships: edges.filter(edge => edge.from === node.id || edge.to === node.id),
     dependencies: edges.filter(edge => edge.from === node.id).map(edge => edge.to)}));
   const {handoff} = qualityState;
-  const status = implementation ? 'Implementation map' : handoff ? 'Handed off' : 'Saved candidate';
-  return {id: path, version: implementation ? version.slice(0, 27) : version, group: scope, time,
+  const status = implementation ? 'Blueprint' : handoff ? 'Handed off' :
+    qualityState.qualityStatus === 'Checks verified' ? 'Passed' : 'Saved candidate';
+  const displayVersion = implementation ? version.replace(/^implementation-([a-f0-9]{12})[a-f0-9]{52}$/,
+    (_, hash) => 'BLUEPRINT-' + hash.toUpperCase()) : version;
+  return {id: path, version: displayVersion, group: scope, time,
     label: model.title, note: model.summary, phase: model.phase,
-    status, kind: handoff ? 'positive' : 'neutral',
+    status, kind: handoff || status === 'Passed' ? 'positive' : 'neutral',
     plan: model.plan, task: model.task, base: candidate.base, qualityCandidate: candidate.qualityDigest, workflow: model.workflow,
-    approval, nodes, ...qualityState,
+    approval, nodes, changes, ...qualityState,
     entryPoints: model.entryPoints, governingRoadmap: linkedRoadmap?.id,
-    source: (implementation ? 'Implementation map ' : 'Candidate ') + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
+    source: (implementation ? 'Blueprint ' : 'Candidate ') + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
     artifact: path + ' · ' + digest,
     fields: {Task: model.task, Plan: model.plan, Summary: model.summary, Verification: verification,
-      Files: model.changes.map(change => change.path + ' · ' + change.status).join('\n'),
+      Files: changes.map(change => change.path + ' · ' + change.status).join('\n'),
       Relationships: edges.map(edge => edge.from + ' → ' + edge.to + ' · ' + edge.label + ' · ' + edge.confidence).join('\n'),
       Coverage: model.coverage.join('\n')},
   };
@@ -402,7 +408,35 @@ function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, che
     fields: {...snapshot.fields, 'Workflow verification': verification}};
 }
 
-async function workspaceData(root) {
+function worktreeChanges(root) {
+  try {
+    if (worktree(root) !== realpathSync(root)) return null;
+  } catch {
+    return null;
+  }
+  const states = {M: 'Modified', T: 'Type changed', A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied'};
+  const conflicts = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
+  try {
+    const records = git(root, '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
+      '--ignore-submodules=none', '--renames', '--', '.', ':(top,exclude).overdrive').toString().split('\0').slice(0, -1);
+    const files = new Map();
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i];
+      const status = record.slice(0, 2);
+      const path = record.slice(3);
+      // Porcelain's NUL-delimited rename and copy entries put the new path first.
+      const previous = /[RC]/.test(status) ? records[++i] : undefined;
+      const change = status === '??' ? {untracked: true} : conflicts.has(status) ? {conflict: true} :
+        {staged: states[status[0]], unstaged: states[status[1]]};
+      files.set(path, {...files.get(path), path, ...(previous ? {previous} : {}), ...change});
+    }
+    return {files: [...files.values()]};
+  } catch {
+    return {error: 'Git could not read the worktree status.'};
+  }
+}
+
+async function workspaceData(root, changes) {
   const warnings = [];
   const [roads, maps, records, infrastructureSnapshots, checkpoints] = await Promise.all([
     snapshots(root, 'roadmap', warnings), snapshots(root, 'architecture', warnings), readWorkflowRecords(root, warnings),
@@ -410,6 +444,7 @@ async function workspaceData(root) {
   ]);
   const accepted = await readAcceptedRoadmaps(root, records, warnings);
   const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(item, accepted)));
+  const plan = planReviews(root, records, warnings);
   const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
     architectureView(root, item, records, roadmap, checkpoints));
   const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
@@ -418,7 +453,18 @@ async function workspaceData(root) {
   try { guardrail = repoJson(root, '.overdrive/guardrail.json'); }
   catch { /* A workspace may not have an active guardrail session. */ }
   const guarded = text(guardrail?.task);
-  const inFlight = [...checkpoints.values()].filter(isUnfinished);
+  const inputs = [];
+  const inFlight = [];
+  const proofDigests = new Map();
+  for (const checkpoint of checkpoints.values()) {
+    if (!checkpoint.stage) continue;
+    const sync = checkpointConsistency(root, checkpoint, {records, proofDigests});
+    inputs.push([checkpoint.id, sync.digest]);
+    for (const {path, evidence, owner, message} of sync.issues) {
+      warnings.push(`${checkpoint.id} · ${message} ${path}${evidence ? ' · ' + evidence : ''} · Owner ${owner}`);
+    }
+    if (isUnfinished(checkpoint, sync.handoff) && checkpoint.stage !== 'done') inFlight.push(checkpoint);
+  }
   const ambiguous = !guarded && inFlight.length > 1;
   if (ambiguous) warnings.push('Multiple unfinished task checkpoints; no current task selected: ' +
     inFlight.map(checkpoint => checkpoint.path).sort().join(', '));
@@ -437,17 +483,21 @@ async function workspaceData(root) {
   const task = governing?.nodes.find(node => node.id === currentId);
   const currentMap = activeMap || (!activeTask && currentId &&
     architecture.find(item => item.task === currentId && item.phase !== 'implementation'));
+  const currentPlan = checkpoint?.stage === 'plan' ?
+    plan.find(item => item.task === currentId && (!governing || item.governingRoadmap === governing.id)) :
+    plan.find(item => item.id === boundWorkflow);
   const currentTask = currentId ? {id: currentId, revision: task ? governing.id : undefined,
-    architecture: currentMap?.id, path: checkpoint?.path, stage: checkpoint?.stage, status: checkpoint?.status,
+    plan: currentPlan?.id, architecture: currentMap?.id,
+    path: checkpoint?.path, stage: checkpoint?.stage, status: checkpoint?.status,
     owner: checkpoint?.owner, next: checkpoint?.next, blocker: checkpoint?.blocker || task?.blocker,
     candidate: checkpoint?.candidate, guarded: currentId === guarded} : null;
-  return {roadmap, design, architecture, infrastructure, governingRoadmap: governing?.id,
-    currentTask, warnings: warnings.sort()};
+  return {roadmap, plan, design, architecture, infrastructure, changes, governingRoadmap: governing?.id,
+    currentTask, checkpointInputs: Object.fromEntries(inputs), warnings: warnings.sort()};
 }
 
 export async function refreshWorkspaceReview(root, {onWarnings} = {}) {
   await directories(root, '.overdrive/review', true);
-  const output = join(root, entry);
+  const output = join(root, workspaceReviewPath);
   await directFile(output);
   const [html, style, client, layout, map, floorplanLicense, elkLicense] = await Promise.all([
     ...['html', 'css', 'js'].map(asset), mapAsset('vendor/elk.bundled.js'), mapAsset('floorplan-map.js'),
@@ -458,15 +508,17 @@ export async function refreshWorkspaceReview(root, {onWarnings} = {}) {
     'Floorplan 0.11.0 viewer source: https://github.com/haydenschmitty/floorplan/blob/94f81b463b7617e06d873ac71323ce71644c8399/skills/floorplan/assets/viewer.html',
     floorplanLicense, 'Unmodified elkjs 0.9.3 source: https://github.com/kieler/elkjs/tree/v0.9.3', elkLicense,
   ].join('\n');
-  const script = `/*\n${notices}\n*/\n${layout}\n${map}\nconst infrastructureReview = (${createInfrastructureReview})();\n${client}`;
-  let data = reviewJson(await workspaceData(root));
+  const script = `/*\n${notices}\n*/\n${layout}\n${map}\nconst infrastructureReview = (${createInfrastructureReview})();\n` +
+    `const planDocument = ${renderPlanDocument};\n${client}`;
+  const changes = worktreeChanges(root);
+  let data = reviewJson(await workspaceData(root, changes));
   // A concurrent writer may have added evidence while this page was being rendered.
   // Reconcile after publishing so the last writer leaves the complete history.
   for (;;) {
     const content = {DATA: data, STYLE: style, SCRIPT: script};
     const rendered = html.replace(/<!-- WORKSPACE_(DATA|STYLE|SCRIPT) -->/g, (_, key) => content[key]);
     await writeReview(output, rendered, {replace: true});
-    const updated = await workspaceData(root);
+    const updated = await workspaceData(root, changes);
     const refreshed = reviewJson(updated);
     if (refreshed === data) {
       onWarnings?.(updated.warnings);

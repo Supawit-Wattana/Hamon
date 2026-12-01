@@ -38,7 +38,7 @@ Present the named list and counts at Plan Review. During implementation, route a
 
 ## Record named test results
 
-For workflow schema 3, declare each named Quality target on the frozen roadmap rule as `testTargets`, for example `{"cases": 8, "scenarios": "all"}`. An integer is the minimum pass count. `"all"` requires every planned ID in that group to pass.
+For workflow schema 3 and later, declare each named Quality target on the frozen roadmap rule as `testTargets`, for example `{"cases": 8, "scenarios": "all"}`. An integer is the minimum pass count. `"all"` requires every planned ID in that group to pass.
 
 - In the workflow receipt, bind the matching check in `quality.testTargets` to its approved `cases` or `scenarios` groups. Each group contains `ids` and `minimumPassed`. Save `testResults` in the checked result JSON with one `{id, outcome}` per approved ID and group. Use `passed`, `failed`, or `skipped`. A missing or repeated ID leaves the check open. An exit status of zero still requires the approved passing count.
 - For production work, bind the baseline command and assertions in `quality.red` as `{command, assertions: {ID: {path, expected}}}`. Save the assertion's `assertionId` in the RED receipt. In its result JSON, record `failure: {kind: "assertion", id, path, expected, actual}` for that failure. Use JSON scalars for `expected` and `actual`. The named assertion must fail for the approved expectation and its path must be a test witness. Resolve setup and import errors before recording RED.

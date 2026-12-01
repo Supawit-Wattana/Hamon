@@ -180,11 +180,11 @@ async function candidateFor(root, model, revision = model.revision) {
     const inspected = checkedCandidate(root, record, model.candidateView, revision, {workflow: model.workflow});
     base = inspected.base;
     commit = inspected.commit;
-    if (record.schemaVersion === 3) approvedTerms = record.plan.approval.termsSha256;
+    if (record.schemaVersion >= 3) approvedTerms = record.plan.approval.termsSha256;
     if (model.phase === 'implementation') {
       const postApprovalChanges = record.plan.adoptPreexisting?.length
         ? candidate(root, record.inventory, 'worktree').files : inspected.files;
-      if (record.schemaVersion === 3 && postApprovalChanges.length) {
+      if (record.schemaVersion >= 3 && postApprovalChanges.length) {
         throw new Error('Build the implementation map before the first approved task edit');
       }
       approvedTerms = record.plan.approval.termsSha256;

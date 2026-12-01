@@ -4,7 +4,7 @@ Send these prompts to your coding agent from the project worktree. Send one mess
 
 ## Open the review workspace
 
-After `$overdrive init` reports readiness, the agent reads the workdir's existing project documents and summarizes the context with source links. Open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. As you collect evidence, use the Roadmap, Design, Architecture, and Infrastructure as Code tabs to inspect the relevant revision or candidate.
+After `$overdrive init` reports readiness, the agent reads the workdir's existing project documents and summarizes the context with source links. Open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. Use the Roadmap, Plan, Design, Architecture, and Infrastructure as Code tabs to inspect the relevant revision or candidate.
 
 To keep the review page dark while your device is in light mode, choose **Dark** in the header’s **Theme** selector. Choose **System default** to follow the device again. [Theme settings](../skills/overdrive/references/workspace-review.md#theme)
 
@@ -45,7 +45,7 @@ Use the task ID from that roadmap to request the plan.
 $overdrive plan REPORT-CSV
 ~~~
 
-Review the exact plan version, scope, named test IDs and counts, required checks, and Git endpoint. A plan for this example can require four scenarios.
+Open **Review plan** from Overview or use the agent's link to the Plan tab. Read the formatted **Document** and use **Contents** to jump to verification. Switch to **Source** if you need the exact Markdown. Inspect **Scope**, **Test cases**, and **Gates**. Confirm the plan and terms digests under **Evidence** before approving. A plan for this example can require four scenarios. [Plan Review](../skills/overdrive/references/workspace-review.md#plan-review)
 
 | Scenario | Expected result |
 | --- | --- |
@@ -78,7 +78,7 @@ If you request changes, identify the criterion or finding to address. The agent 
 
 ## Review a design or infrastructure change
 
-If the roadmap calls for design review, ask the agent to present the exact design before you approve the plan. In **Design**, select the relevant revision and use the **Frontend** track for UI states and interactions or the **Backend** track for contracts. Give your approval or request changes for that revision. A changed design gets a new revision that preserves the prior decision in history. [Record a Design revision](../skills/overdrive/references/workspace-review.md#design-snapshots)
+If the roadmap calls for design review, ask the agent to present the exact design before you approve the plan. In **Design**, select the relevant revision. Use **Frontend** for UI states, **Backend** for service contracts, and **System Design** to trace the export request across the API, worker, and storage boundaries. Select the worker and expand **Data contract** under its incoming queue connection to inspect the message and retry behavior. Check **Decisions** for open tradeoffs, then approve the revision or request changes. A changed design gets a new revision that preserves the prior decision in history. [Record a Design revision](../skills/overdrive/references/workspace-review.md#design-snapshots)
 
 For an infrastructure task with a saved Terraform plan, export the plan JSON into scratch and record it against the approved workflow. This example assumes a project-local Codex install and an existing `REPORT-INFRA` workflow receipt.
 

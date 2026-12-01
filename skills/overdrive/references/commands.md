@@ -30,22 +30,26 @@ node "$workflow" checkpoint TASK_ID
 
 Use the summary first. If the checkpoint is missing or legacy, read the task record and its governing roadmap section. Ask which task to resume when several qualify. Report pending recurrence alerts from the summary. [Acknowledge them during writable delivery](investigation.md#recurring-issues-and-rework).
 
-**Status.** Report stage, evidence gaps, blocker, next action, and owner. For the queue, show `unfinished` and `ready` separately. The ready list requires a verified roadmap and verified prerequisite handoffs. Use the counts to label truncated lists. For environment questions, run `node "$workflow" status TRUST` using observed `trusted`, `untrusted`, `unavailable`, or `unknown` trust. To check Hamon's local installation, run `python3 -B install.py --local --check --project .`.
+**Status.** Report stage, verified milestones, blocker, next action, and owner. Report `needsReconciliation` for invalid checkpoints or unverified completion claims. In the queue, report `unfinished` and `ready` separately. `carryForward` lists earlier verified prerequisites awaiting a reuse decision. `unmetPrerequisites` lists dependencies without a verified handoff. A task can have both. Use the counts when the helper truncates a list. For environment questions, run `node "$workflow" status TRUST` using observed `trusted`, `untrusted`, `unavailable`, or `unknown` trust.
 
-**Run or resume.** Preserve blockers. Resolve missing or stale roadmap acceptance with `groom` and missing or stale plan approval with `plan`. Before live delivery, check the Git base and candidate. Read only the checkpoint's stage below.
+For the selected task, report `syncIssues` with the affected paths and owners, and `reviewSync` if the saved page needs refresh. A verified handoff ahead of the checkpoint is a reconciliation action. Confirm the exact receipt in a writable session before recording completion. If a linked proof is missing or stale, recover or rerun that evidence at the applicable stage. A viewer-only issue calls for refresh and reload. [Checkpoint consistency](workspace-review.md#checkpoint-consistency)
 
-| Stage | Next action |
-|---|---|
-| Groom | Resolve missing or stale roadmap acceptance at [Roadmap Review](grooming.md#roadmap-review). |
-| Plan | Resolve missing, stale, or superseded plan approval at [Approve](delivery.md#plan-and-approve-gate). Keep delivery paused while the human decision is pending. |
-| Implementation | Follow the [map and test-first path](delivery.md#implementation-map) through [exit](delivery.md#implementation-exit). |
-| Review or Quality | Recheck [implementation exit](delivery.md#implementation-exit) for live work. Refresh stale [candidate review](delivery.md#prepare-the-architecture-review) and findings before [Quality](delivery.md#quality-gate-and-git-handoff). |
-| Handoff | If the exact commit exists, verify it and save or verify the receipt. Otherwise [complete the authorized endpoint](delivery.md#quality-gate-and-git-handoff). |
-| Done | [Verify the recorded handoff](workflow-evidence.md#verify-a-recorded-handoff) against its exact candidate or commit. |
+**Run or resume.** Start with the reported sync issues and verify the linked evidence before reconciling the checkpoint. Open the task record's [Context sources](task-state.md#context-sources) and the evidence needed for the next decision. For older tasks, use their existing links and governing roadmap. Verify the Git base and candidate before delivery. Use the next applicable row. Treat recorded paths as leads and use verified states for gate decisions.
+
+| Stage | Read first | Save or report before advancing |
+|---|---|---|
+| Groom | Context sources, open decisions, current roadmap draft | Present the frozen roadmap and gate rules. Save explicit acceptance and bind adopting tasks after the human decides. [Roadmap Review](grooming.md#roadmap-review) |
+| Plan | Accepted roadmap, prior approval if any, starting inventory | Present the exact plan and terms. Save approval and bind the checkpoint only for the accepted terms. While waiting, leave `plan/paused` with the human decision owner. [Approve](delivery.md#plan-and-approve-gate) |
+| Implementation | Approval, Blueprint, RED, required hook on the executing worktree | Save the first missing milestone. Restore bound RED after reactivation and recheck its witnesses. Save passing local checks and verify implementation exit before review. Record the failed check and its owner when blocked. [Implementation](delivery.md#implementation-map) |
+| Review or Quality | Exact candidate, implementation exit, candidate map, findings, declared reviewer inputs | Refresh stale candidate evidence. Save the findings and applicable decisions. Return defects to implementation and changed terms to the owning review. [Quality](delivery.md#quality-gate-and-git-handoff) |
+| Handoff | Approved endpoint, exact staged candidate or recorded commit, pending hosted checks | For a hosted candidate awaiting CI, keep the commit and check link in the task and identify the next owner. Verify final Quality and the endpoint before saving `done`. [Git handoff](delivery.md#quality-gate-and-git-handoff) |
+| Done | Exact handoff receipt | Report the verified endpoint and any next action. If verification fails, report reconciliation and its owner. [Handoff verification](workflow-evidence.md#verify-a-recorded-handoff) |
 
 ## Dispatch the default workflow
 
 Use the command table for setup, adoption, migration, and progression. For a context-only request, use [Gather project context](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) and stop with the summary. For delivery, select the first applicable row.
+
+A paper-only request ends at [Roadmap Review](grooming.md#check-the-request). Apply that boundary before routing an existing task to `plan`, `run`, or `resume` for delivery.
 
 | Current state | Command |
 |---|---|

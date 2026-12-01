@@ -79,6 +79,16 @@ test('governing roadmap uses revision order and gives an explicitly bound task p
   assert.equal(data.currentTask.revision, older);
 });
 
+test('orders SHA-256-suffixed and legacy roadmap revisions by their numeric prefix', async t => {
+  const f = fixture(t);
+  const legacy = roadmap(f, 'reports', 'R8');
+  const older = roadmap(f, 'reports', 'R9-FFFFFFFFFFFF', {receipt: workflow.replace('.json', '-R9.json')});
+  const newer = roadmap(f, 'reports', 'R10-000000000001', {receipt: workflow.replace('.json', '-R10.json')});
+  const view = await f.refresh();
+  assert.equal(view.governingRoadmap, newer);
+  assert.deepEqual(view.roadmap.map(item => item.id), [newer, older, legacy]);
+});
+
 test('custom roadmap versions use saved dates and flag ambiguous older evidence', async t => {
   const f = fixture(t);
   const older = roadmap(f, 'reports', 'zulu', {revisionDate: '2026-11-10'});

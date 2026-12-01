@@ -13,7 +13,7 @@ node "<review-skill>/scripts/build-architecture.mjs" --implementation ".overdriv
 node "<review-skill>/scripts/build-architecture.mjs" --check "<frozen-map-path-from-build>"
 ~~~
 
-The builder verifies approval, binds the map to the approved terms and starting files, and prints its frozen path. Verify and save its [whole-file proof](../../../references/workflow-evidence.md#save-architecture-evidence) before the first schema 3 task edit. Open its **Implementation map** revision and link it in the task. Keep this starting snapshot when implementation changes.
+The builder verifies approval, binds the map to the approved terms and starting files, and prints its frozen path. For schema 3 and later, verify and save its [whole-file proof](../../../references/workflow-evidence.md#save-architecture-evidence) before the first task edit. Open its **Blueprint** revision and link it in the task. Keep this starting snapshot when implementation changes.
 
 ## Prepare the architecture review
 

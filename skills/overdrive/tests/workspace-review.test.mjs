@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { capture, git, proof, termsDigest } from '../scripts/evidence.mjs';
 import { checkedCandidate } from '../scripts/workflow.mjs';
 import { refreshWorkspaceReview } from '../scripts/workspace-review.mjs';
@@ -11,6 +13,7 @@ const roadPath = '.overdrive/evidence/roadmap-review/project/R1/index.html';
 const mapPath = '.overdrive/evidence/architecture-review/T1/M1/index.html';
 const taskPath = '.overdrive/tasks/T1.md';
 const workflow = '.overdrive/evidence/workflow/T1.json';
+const workflowScript = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const checks = '.overdrive/evidence/workflow/T1-checks.json';
 const rule = {title: 'Gate', applies: 'Delivery', pass: 'Requirements met', evidence: 'Results', decider: 'Human', onFail: 'Revise'};
 const roadmap = {title: 'Test roadmap', summary: 'Prepare launch', version: 'R1', state: 'proposed',
@@ -73,6 +76,54 @@ function savedCheck(f, id, candidate, outcome = 'passed', command = id + ' tests
   f.write(path, {...receipt, command, exitCode: outcome === 'passed' ? 0 : 1, result: 'Observed ' + outcome});
   return {...receipt, source: proof(f.root, path)};
 }
+
+const status = f => JSON.parse(execFileSync(process.execPath, [workflowScript, 'checkpoint', 'T1'], {cwd: f.root}));
+
+test('reports a verified handoff ahead of its checkpoint and an out-of-date review without promoting the task', async t => {
+  const f = fixture(t);
+  const {current} = approvedCandidate(f);
+  checkpoint(f, {workflow, candidate: current.digest, owner: 'Mina'});
+  f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
+  assert.equal(status(f).reviewSync.state, 'missing');
+  await f.refresh();
+  assert.equal(status(f).reviewSync.state, 'current');
+
+  const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
+  f.write(handoff, {workflow, checks, candidate: '0'.repeat(64)});
+  assert.ok(!status(f).syncIssues?.some(issue => issue.kind === 'checkpoint'));
+  f.write(handoff, {workflow, checks, candidate: current.digest});
+  const before = readFileSync(join(f.root, taskPath));
+  const interrupted = status(f);
+  assert.equal(interrupted.task.stage, 'quality');
+  assert.equal(interrupted.reviewSync.state, 'stale');
+  assert.ok(interrupted.syncIssues.some(issue => issue.kind === 'checkpoint' &&
+    issue.owner === 'Mina' && issue.evidence === handoff));
+  assert.deepEqual(readFileSync(join(f.root, taskPath)), before);
+
+  assert.ok((await f.refresh()).warnings.some(warning => warning.includes('checkpoint') && warning.includes(handoff)));
+  assert.equal(status(f).reviewSync.state, 'current');
+  checkpoint(f, {schemaVersion: 2, stage: 'done', status: 'done', workflow, candidate: current.digest, handoff});
+  assert.equal(status(f).reviewSync.state, 'stale');
+  assert.ok(!(await f.refresh()).warnings.some(warning => warning.includes(handoff)));
+  assert.equal(status(f).reviewSync.state, 'current');
+});
+
+test('detects a changed underlying check proof even when the checkpoint and checks list are unchanged', async t => {
+  const f = fixture(t);
+  const {current} = approvedCandidate(f);
+  f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
+  await f.refresh();
+  const evidence = '.overdrive/evidence/unit.json';
+  f.write(evidence, {result: 'Overwritten observation'});
+  const interrupted = status(f);
+  assert.equal(interrupted.reviewSync.state, 'stale');
+  assert.ok(interrupted.syncIssues.some(issue => issue.kind === 'evidence' && issue.path === evidence));
+  assert.ok((await f.refresh()).warnings.some(warning => warning.includes(evidence)));
+  assert.equal(status(f).reviewSync.state, 'current');
+
+  f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, '0'.repeat(64))));
+  assert.ok(status(f).syncIssues.some(issue => issue.path === checks && issue.message.includes('different candidate')));
+});
 
 test('quarantines malformed historical snapshots without losing either review history', async t => {
   const f = fixture(t);
@@ -138,6 +189,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
   let [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.status, 'Passed');
   assert.equal(snapshot.qualityDecision, undefined);
   assert.deepEqual(snapshot.testCases.map(item => item.status), ['Passed', 'Passed']);
 
@@ -145,7 +197,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   const decision = {task: 'T1', workflow, candidate: current.digest, termsSha256: record.plan.approval.termsSha256,
     planSha256: record.plan.source.sha256, outcome: 'approved', by: 'Mina', reference: 'review/quality'};
   f.write(path, {...decision, termsSha256: 'b'.repeat(64)});
-  checkpoint(f, {workflow, candidate: current.digest, status: 'done', qualityDecision: proof(f.root, path)});
+  checkpoint(f, {workflow, candidate: current.digest, qualityDecision: proof(f.root, path)});
   [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Checks verified');
   assert.equal(snapshot.qualityDecision, undefined);
@@ -167,6 +219,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Approved');
   assert.equal(snapshot.handoff, 'local worktree');
+  assert.equal(snapshot.status, 'Handed off');
 });
 
 test('marks verified checks as stale for a changed candidate rather than inheriting a pass', async t => {

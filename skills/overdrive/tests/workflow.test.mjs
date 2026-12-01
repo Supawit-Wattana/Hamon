@@ -149,13 +149,23 @@ test('surfaces ambiguous, legacy and malformed checkpoints without selecting fro
   f.write('.overdrive/tasks/invalid.md', '```overdrive-checkpoint\ninvalid\n```\n');
   const summary = f.run('checkpoint');
   assert.equal(summary.task, null);
-  assert.deepEqual(summary.unfinished, ['T1', 'T2']);
+  assert.deepEqual(summary.unfinished, ['T1', 'T2', 'T3']);
   assert.ok(summary.warnings.some(warning => warning.includes('invalid.md')));
   f.write('.overdrive/guardrail.json', {task: 'T1'});
   assert.equal(f.run('checkpoint').task.id, 'T1');
   assert.deepEqual(f.run('checkpoint', 'old').task, {id: 'old', path: '.overdrive/tasks/old.md'});
   assert.equal(f.run('checkpoint', 'missing').task, null);
   assert.throws(() => f.run('checkpoint', '../outside'), /task ID/i);
+});
+
+test('inconsistent checkpoints and ownerless current pauses surface for reconciliation', t => {
+  const f = fixture(t);
+  saveCheckpoint(f, 'T1', {stage: 'quality', status: 'done'});
+  saveCheckpoint(f, 'T2', {schemaVersion: 2, stage: 'plan', status: 'paused', owner: undefined});
+  const summary = f.run('checkpoint');
+  assert.deepEqual(summary.needsReconciliation, ['T1', 'T2']);
+  assert.match(f.run('checkpoint', 'T1').warnings[0], /stage.*status/i);
+  assert.match(f.run('checkpoint', 'T2').warnings[0], /owner.*next/i);
 });
 
 test('refuses to commit another author’s starting changes in the same file', t => {
@@ -282,6 +292,39 @@ test('requires the approved hosted endpoint before unblocking a dependent task',
   assert.equal(f.run('approval', 'dependent.json').task, 'T2');
 });
 
+test('pre-commit verifies the staged candidate before PR-only CI exists', t => {
+  const f = fixture(t);
+  const record = accepted(f);
+  const workflowPath = '.overdrive/evidence/workflow/T1.json';
+  Object.assign(record.plan, {endpointKind: 'pull-request', endpoint: 'https://github.com/example/project#refs/heads/main'});
+  record.quality.checks = ['tests', 'pr-ci'];
+  record.quality.verifiers = {tests: {command: 'fixture tests'}, 'pr-ci': {job: 'PR tests'}};
+  record.plan.approval.termsSha256 = termsDigest(record);
+  f.write(workflowPath, record);
+  f.write('src/main.js', 'export {};\n');
+  const current = f.run('candidate', workflowPath);
+  saveChecks(f, current);
+  assert.throws(() => f.run('pre-commit', workflowPath, 'checks.json'), /staged index/i);
+  f.git('add', 'src');
+  const preCommit = f.run('pre-commit', workflowPath, 'checks.json');
+  assert.equal(preCommit.candidate, current.digest);
+  assert.deepEqual(preCommit.pendingFinalChecks, ['pr-ci']);
+  assert.throws(() => f.run('quality', workflowPath, 'checks.json', 'index'), /missing.*pr-ci/i);
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'candidate');
+  const commit = f.git('rev-parse', 'HEAD').toString().trim();
+  saveCheckpoint(f, 'T1', {schemaVersion: 2, stage: 'handoff', status: 'blocked', workflow: workflowPath,
+    candidate: current.digest, commit, next: 'Wait for required CI'});
+  const resumed = f.run('checkpoint', 'T1');
+  assert.deepEqual(resumed.candidate, {state: 'current', view: 'commit', commit});
+  assert.equal(resumed.handoff.state, 'pending');
+  assert.throws(() => f.run('quality', workflowPath, 'checks.json', 'commit', commit), /missing.*pr-ci/i);
+  const check = {id: 'pr-ci', outcome: 'passed', candidate: current.digest,
+    reference: 'https://github.com/example/project/actions/runs/9'};
+  f.write('pr-result.json', {...check, job: 'PR tests', revision: commit, result: 'Tests passed'});
+  f.write('checks.json', [...f.read('checks.json'), {...check, source: f.run('proof', 'pr-result.json')}]);
+  assert.equal(f.run('quality', workflowPath, 'checks.json', 'commit', commit).ready, true);
+});
+
 test('rejects stale roadmap proof and checks legacy evidence without rewriting history', t => {
   const f = fixture(t);
   const record = accepted(f, true);
@@ -332,6 +375,10 @@ test('required guardrail stays closed without state and permits only one active 
     command: 'fixture test command', evidence: 'red.log', source: f.run('proof', 'red.log'),
     test_sha256: testHashes};
   f.write('.overdrive/guardrail.json', state);
+  assert.deepEqual(checkEdit(['src/main.js']), {});
+  f.write('task.json', {...record, red: state.red});
+  assert.equal(f.run('release', 'task.json').released, 'T1');
+  assert.equal(f.run('activate', 'task.json').red.source.path, 'red.log');
   assert.deepEqual(checkEdit(['src/main.js']), {});
   f.write('red.log', 'Altered log');
   assert.match(checkEdit(['src/main.js']).reason, /stale source/i);

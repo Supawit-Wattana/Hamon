@@ -10,24 +10,26 @@ const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const text = value => typeof value === 'string' && value.trim();
 const arrayOf = (value, valid) => Array.isArray(value) && value.every(valid);
+const textFields = value => value && !Array.isArray(value) && typeof value === 'object' && Object.values(value).every(text);
 
 function designTrack(input, track) {
   const nodes = [];
   const fields = new Map();
-  for (const {id, name, summary, checks, preview, contract} of input?.nodes ?? []) {
+  for (const {id, name, summary, checks, preview, contract, details} of input?.nodes ?? []) {
     if (![id, name, summary].every(text) || fields.has(id) || !arrayOf(checks, text)) {
       throw new Error('Invalid design node');
     }
     if (track === 'frontend' && (!text(preview?.message) || !text(preview?.action)) ||
-        track === 'backend' && (!contract || Array.isArray(contract) || typeof contract !== 'object' ||
-          !Object.values(contract).every(text))) {
-      throw new Error('Invalid screen preview or service contract');
+        track === 'backend' && !textFields(contract) ||
+        track === 'system' && details !== undefined && !textFields(details)) {
+      throw new Error('Invalid screen preview, service contract, or system details');
     }
-    nodes.push({id, name, summary, checks, ...(track === 'frontend' ? {preview: {message: preview.message,
-      action: preview.action, error: preview.error === true}} : {contract})});
-    fields.set(id, [name, summary, ...checks,
-      ...(track === 'frontend' ? [preview.message, preview.action] :
-        Object.entries(contract).map(([key, value]) => key + ': ' + value))].join('\n'));
+    const content = track === 'frontend' ? {preview: {message: preview.message,
+      action: preview.action, error: preview.error === true}} : track === 'backend' ? {contract} : {details: details ?? {}};
+    nodes.push({id, name, summary, checks, ...content});
+    const information = content.preview ? [preview.message, preview.action] :
+      Object.entries(content.contract ?? content.details).map(([key, value]) => key + ': ' + value);
+    fields.set(id, [name, summary, ...checks, ...information].join('\n'));
   }
   const designDecisions = (input?.decisions ?? []).map(({question, owner, rationale}) => {
     if (![question, owner].every(text)) throw new Error('Invalid design decision');
@@ -37,17 +39,24 @@ function designTrack(input, track) {
   if (!arrayOf(edges, edge => text(edge?.label) && fields.has(edge.from) && fields.has(edge.to))) {
     throw new Error('Invalid design connection');
   }
-  const connections = edges.map(({from, to, label}) => ({from, to, label}));
-  for (const {from, to, label} of connections) fields.set(from, fields.get(from) + '\n' + label + ' → ' + to);
+  const connections = edges.map(({from, to, label, contract}) => {
+    if (track !== 'system' || contract === undefined) return {from, to, label};
+    if (!textFields(contract)) throw new Error('Invalid System Design data contract for ' + label);
+    return Object.keys(contract).length ? {from, to, label, contract} : {from, to, label};
+  });
+  for (const {from, to, label, contract} of connections) {
+    const lines = Object.entries(contract ?? {}).map(([name, value]) => '  ' + name + ': ' + value);
+    fields.set(from, [fields.get(from), label + ' → ' + to, ...lines].join('\n'));
+  }
   return {nodes, fields: Object.fromEntries(fields), designDecisions, edges: connections};
 }
 
-function validatedDesign({title, summary, sourceProof, roadmapArtifact, frontend, backend}) {
+function validatedDesign({title, summary, sourceProof, roadmapArtifact, frontend, backend, system}) {
   if (![title, summary, sourceProof?.path].every(text) || !isDigest(sourceProof?.sha256)) {
     throw new Error('Missing design detail or source proof');
   }
   return {title, summary, sourceProof, roadmapArtifact,
-    frontend: designTrack(frontend, 'frontend'), backend: designTrack(backend, 'backend')};
+    frontend: designTrack(frontend, 'frontend'), backend: designTrack(backend, 'backend'), system: designTrack(system, 'system')};
 }
 
 async function savedDecision(root, folder, revision, hash) {
@@ -111,15 +120,16 @@ async function main([mode, task, revision, input, ...extra]) {
   const path = join(root, folder, revision + '.json');
   let result;
   if (mode === 'record') {
-    const {title, summary, sourceProof, roadmapArtifact, frontend, backend} = validatedDesign(data);
-    if (!frontend.nodes.length && !backend.nodes.length) throw new Error('Include a frontend or backend design track');
+    const {title, summary, sourceProof, roadmapArtifact, ...tracks} = validatedDesign(data);
+    if (!Object.values(tracks).some(track => track.nodes.length)) throw new Error('Include at least one populated design track');
     if (roadmapArtifact !== undefined &&
         !/^\.overdrive\/evidence\/roadmap-review\/[^/]+\/[^/]+\/index\.html$/.test(repoPath(roadmapArtifact))) {
       throw new Error('Expected a frozen roadmap artifact path');
     }
     verifyProof(root, sourceProof);
     const roadmapSha256 = roadmapArtifact === undefined ? undefined : proof(root, roadmapArtifact).sha256;
-    const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256, frontend: data.frontend, backend: data.backend};
+    const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256,
+      ...Object.fromEntries(Object.keys(tracks).map(track => [track, data[track]]))};
     const snapshot = {schemaVersion: 1, task, revision, recordedAt: new Date().toISOString(), design};
     const content = reviewJson({...snapshot, snapshotSha256: sha256(reviewJson(snapshot))}) + '\n';
     await directories(root, folder, true);

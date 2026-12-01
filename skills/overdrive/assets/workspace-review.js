@@ -14,6 +14,14 @@
         snapshots: evidence.roadmap || [],
         rows: {decision: 'Roadmap decision', source: 'Roadmap source', artifact: 'Frozen evidence'},
       },
+      plan: {
+        title: 'Plan review',
+        detailLabel: 'Scope',
+        inspectorTabs: candidateInspector,
+        headings: {history: 'Plan revisions', workspace: 'Plan text', inspector: 'Plan inspector'},
+        snapshots: evidence.plan || [],
+        rows: {source: 'Plan source', artifact: 'Workflow record', planSha256: 'Plan digest', termsSha256: 'Terms digest'},
+      },
       design: {
         title: 'Design review',
         inspectorTabs: ['details', 'decisions', 'gates', 'evidence'],
@@ -25,6 +33,9 @@
           backend: {label: 'Backend', heading: 'Service flow', mapLabel: 'Backend service flow',
             caption: 'Select a step to inspect its contract and acceptance criteria',
             detailLabel: 'Contract', flowName: 'Backend service flow', mapIcon: 'server'},
+          system: {label: 'System Design', heading: 'System map', mapLabel: 'System boundaries and data flows',
+            caption: 'Select a component to inspect its boundaries, connections, and acceptance criteria',
+            detailLabel: 'Component', flowName: 'System walkthrough', mapIcon: 'boxes'},
         },
         snapshots: evidence.design || [],
         rows: {decision: 'Design decision', source: 'Design source', artifact: 'Review evidence'},
@@ -56,26 +67,36 @@
     };
     const {sourceLabels, readSources, makeSnapshot} = infrastructureReview;
 
-    function snapshotForTrack(snapshot, track = 'frontend') {
-      return snapshot?.frontend ? {...snapshot, ...snapshot[track]} : snapshot;
+    function snapshotForTrack(snapshot, track) {
+      return snapshot && track ? {...snapshot, ...snapshot[track]} : snapshot;
     }
 
-    const selections = Object.fromEntries(Object.entries(states).map(([mode, data]) => [
-      mode, {id: data.snapshots[0]?.id, comparison: null, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
-        track: data.tracks ? 'frontend' : undefined,
-        node: snapshotForTrack(data.snapshots[0])?.nodes[0]?.id,
-        inspector: mode === 'roadmap' ? 'overview' : 'details'}
-    ]));
+    function designTrack(snapshot, preferred) {
+      const tracks = states.design.tracks;
+      if (Object.hasOwn(tracks, preferred)) return preferred;
+      return Object.keys(tracks).find(track => snapshot?.[track]?.nodes.length) || 'frontend';
+    }
+
+    const selections = Object.fromEntries(Object.entries(states).map(([mode, data]) => {
+      const first = data.snapshots[0];
+      const track = data.tracks ? designTrack(first) : undefined;
+      return [mode, {id: (mode === 'plan' && evidence.currentTask?.plan) || first?.id,
+        comparison: null, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
+        track, node: snapshotForTrack(first, track)?.nodes[0]?.id,
+        inspector: mode === 'roadmap' ? 'overview' : 'details'}];
+    }));
     let mode = 'overview';
     function openHash() {
       const [tab, parameters] = location.hash.slice(1).split('?');
-      mode = Object.hasOwn(states, tab) ? tab : 'overview';
-      const revision = new URLSearchParams(parameters).get('revision');
-      const snapshot = states[mode]?.snapshots.find(item => item.id === revision);
+      mode = tab === 'changes' || Object.hasOwn(states, tab) ? tab : 'overview';
+      const query = new URLSearchParams(parameters);
+      const data = states[mode];
+      const snapshot = data?.snapshots.find(item => item.id === query.get('revision'));
       if (snapshot) {
         const selection = selections[mode];
-        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
-          node: snapshotForTrack(snapshot, selection.track).nodes[0]?.id});
+        const track = data.tracks ? designTrack(snapshot, query.get('track')) : undefined;
+        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null, track,
+          node: snapshotForTrack(snapshot, track).nodes[0]?.id});
       }
     }
     let shownMode;
@@ -150,6 +171,7 @@
       upload: 'M12 16V3m-5 5 5-5 5 5 M4 15v6h16v-6',
       'chevron-left': 'm15 5-7 7 7 7',
       'chevron-right': 'm9 5 7 7-7 7',
+      check: 'm5 12 4 4L19 6',
       'clipboard-check': 'M8 5H5v16h14V5h-3 M8 3h8v4H8z M8 14l3 3 5-5',
       'clipboard-list': 'M8 5H5v16h14V5h-3 M8 3h8v4H8z M8 12h.01 M11 12h5 M8 16h.01 M11 16h5',
       'list-checks': 'm3 6 2 2 3-4 M11 6h10 M3 12l2 2 3-4 M11 12h10 M3 18l2 2 3-4 M11 18h10',
@@ -194,10 +216,11 @@
       value.dataset.kind = kind;
       return value;
     }
+    const revisionGroup = snapshot => snapshot.group || snapshot.scope || snapshot.id;
     function baseline(data, selection) {
       const selected = data.snapshots.find(snapshot => snapshot.id === selection.id);
       if (!selected) return undefined;
-      const peers = data.snapshots.filter(snapshot => (snapshot.group || snapshot.scope) === (selected.group || selected.scope));
+      const peers = data.snapshots.filter(snapshot => revisionGroup(snapshot) === revisionGroup(selected));
       const stored = peers.find(snapshot => snapshot.id === selection.comparison && snapshot.id !== selection.id);
       const position = peers.indexOf(selected);
       return stored || peers[position + 1] || peers[position - 1];
@@ -215,13 +238,15 @@
       const open = button('ov-button ov-icon-label', false);
       open.removeAttribute('aria-pressed');
       open.dataset.openReview = tab;
-      open.dataset.targetRevision = revision;
+      if (revision) open.dataset.targetRevision = revision;
       if (node) open.dataset.targetNode = node;
       if (inspector) open.dataset.targetInspector = inspector;
       if (track) open.dataset.targetTrack = track;
-      const tabIcons = {roadmap: 'clipboard-list', design: 'panels-top-left', architecture: 'file-code', infrastructure: 'file-diff'};
+      const tabIcons = {roadmap: 'clipboard-list', plan: 'file-check', design: 'panels-top-left',
+        architecture: 'file-code', infrastructure: 'file-diff', changes: 'file-diff'};
       open.append(icon(actionIcon || tabIcons[tab]), element('span', '', action));
-      open.setAttribute('aria-label', action + ' for ' + title + ' (' + revision + ')');
+      const target = states[tab]?.snapshots.find(item => item.id === revision);
+      if (target) open.setAttribute('aria-label', action + ' for ' + title + ' (' + snapshotLabel(target) + ')');
       return open;
     }
     function overviewRow(item) {
@@ -248,6 +273,17 @@
       if (['Pending', 'Unverified', 'Stale evidence'].includes(status)) return 'attention';
       return 'neutral';
     }
+    function mapProgression(snapshot) {
+      if (snapshot.planReadiness) return badge(snapshot.planReadiness, snapshot.kind);
+      if (snapshot.handoff) return badge('Handed off', 'positive');
+      if (snapshot.status === 'Passed') return badge(snapshot.status, snapshot.kind);
+      if (snapshot.qualityStatus) {
+        const status = snapshot.qualityStatus;
+        const label = {Pending: 'Quality pending', Approved: 'Quality approved'}[status] ?? status;
+        return badge(label, qualityKind(status));
+      }
+      return badge(snapshot.status, snapshot.kind);
+    }
     function openItemGroup(title, items, empty, decisionGroup = false) {
       const group = element('div', 'ov-open-group');
       group.append(element('h3', '', title));
@@ -269,7 +305,7 @@
       const decisions = [];
       const issues = [];
       if (roadmap) {
-        const context = 'Roadmap ' + roadmap.version + ' · ' + roadmap.status;
+        const context = 'Roadmap ' + snapshotLabel(roadmap) + ' · ' + roadmap.status;
         const target = {tab: 'roadmap', revision: roadmap.id};
         for (const decision of roadmap.review.decisions) {
           decisions.push({...target, title: decision.question, context: context + ' · ' + decision.owner,
@@ -284,26 +320,27 @@
         for (const [track, profile] of Object.entries(states.design.tracks)) {
           for (const decision of design[track].designDecisions.filter(item => item.status === 'Open')) {
             decisions.push({tab: 'design', revision: design.id, title: decision.question,
-              context: 'Design ' + design.id + ' · ' + decision.owner + ' · ' + profile.label, evidence: decision.rationale,
+              context: design.task + ' · Design ' + snapshotLabel(design) + ' · ' + decision.owner + ' · ' + profile.label,
+              evidence: decision.rationale,
               inspector: 'decisions', track, action: 'Review decision', actionIcon: 'circle-help'});
           }
         }
       }
       if (architecture?.phase !== 'implementation' && architecture?.plan && !architecture.approval) {
-        issues.push({title: 'Approve decision missing for ' + architecture.plan, context: 'Architecture ' + architecture.version,
+        issues.push({title: 'Approve decision missing for ' + architecture.plan, context: 'Architecture ' + snapshotLabel(architecture),
           evidence: architecture.source, status: 'Not recorded', kind: 'attention', tab: 'architecture', revision: architecture.id,
           inspector: 'gates', action: 'View gates', actionIcon: 'shield-check'});
       }
       if (architecture?.phase !== 'implementation' && architecture?.approval &&
           !['Approved', 'Checks verified'].includes(architecture.qualityStatus)) {
-        issues.push({title: 'Quality needs attention', context: architecture.task + ' · ' + architecture.version,
+        issues.push({title: 'Quality needs attention', context: architecture.task + ' · ' + snapshotLabel(architecture),
           evidence: architecture.fields.Verification || architecture.readiness, status: architecture.qualityStatus,
           kind: qualityKind(architecture.qualityStatus), tab: 'architecture', revision: architecture.id,
           inspector: 'gates', action: 'View gates', actionIcon: 'shield-check'});
       }
       for (const plan of plans) {
         if (plan.planReadiness) {
-          issues.push({title: plan.planReadiness, context: 'IaC ' + (plan.version || plan.id) + ' · ' + plan.scope,
+          issues.push({title: plan.planReadiness, context: 'IaC ' + snapshotLabel(plan) + ' · ' + plan.scope,
             evidence: [plan.fields['Plan completeness'], plan.fields['Plan applyability']].filter(Boolean).join(' · ') ||
               plan.fields.Verification, status: plan.planReadiness, kind: plan.kind,
             tab: 'infrastructure', revision: plan.id, inspector: 'evidence', action: 'View evidence', actionIcon: 'file-search'});
@@ -314,7 +351,7 @@
         const failed = checks.some(test => test.status === 'Failed' || test.status === 'Error');
         const only = checks.length === 1 ? checks[0] : null;
         issues.push({title: only?.name || checks.length + ' checks need attention',
-          context: 'IaC ' + (plan.version || plan.id) + ' · ' + (plan.scope),
+          context: 'IaC ' + snapshotLabel(plan) + ' · ' + plan.scope,
           evidence: only?.detail, status: only?.status || (failed ? 'Check failures' : 'Pending'),
           kind: failed ? 'destructive' : 'attention', tab: 'infrastructure', revision: plan.id,
           inspector: 'tests', action: 'View test cases', actionIcon: 'flask-conical'});
@@ -329,16 +366,17 @@
       panel.append(element('h2', '', 'Open decisions & issues'), columns);
       return panel;
     }
-    function currentTaskRow(checkpoint, roadmap, architecture) {
+    function currentTaskRow(checkpoint, roadmap, architecture, plan) {
       if (!checkpoint) return element('p', 'ov-home-empty', 'No current workspace task recorded.');
       const task = roadmap?.nodes.find(node => node.id === checkpoint.id);
       const statuses = {pending: 'Pending', 'in-progress': 'In progress', blocked: 'Blocked', paused: 'Paused', done: 'Done (recorded)'};
       const stages = {groom: 'Groom', plan: 'Plan', implementation: 'Implementation', review: 'Review',
         quality: 'Quality', handoff: 'Handoff', done: 'Done'};
       const status = statuses[checkpoint.status] || (task ? task.state + ' in ' + roadmap.version : 'Status not recorded');
-      const action = architecture ? {tab: 'architecture', revision: architecture.id,
+      const action = checkpoint.stage === 'plan' && plan ? {tab: 'plan', revision: plan.id,
+        inspector: 'details', action: 'Review plan'} : architecture ? {tab: 'architecture', revision: architecture.id,
         inspector: architecture.phase === 'implementation' ? 'details' : 'gates',
-        action: architecture.phase === 'implementation' ? 'View implementation map' : 'View candidate gates'} :
+        action: architecture.phase === 'implementation' ? 'View blueprint' : 'View candidate gates'} :
         task ? {tab: 'roadmap', revision: roadmap.id, node: task.id, action: 'Open task'} : {};
       const details = [
         ['Stage', stages[checkpoint.stage]], ['Owner', checkpoint.owner || task?.owner], ['Blocker', checkpoint.blocker],
@@ -355,49 +393,195 @@
       const version = snapshot.version || snapshot.id;
       return snapshot.round ? version + ' · Round ' + snapshot.round : version;
     }
+    const revisionDate = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeZone: 'UTC'});
+    const revisionDateTime = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
+    function revisionTimestamp(value) {
+      const date = new Date(value);
+      const formatter = value.length === 10 ? revisionDate : revisionDateTime;
+      const time = element('time', 'ov-time', Number.isFinite(date.getTime()) ? formatter.format(date) : value);
+      time.dateTime = value;
+      time.title = value;
+      return time;
+    }
+    function showHistory(snapshots, selected, working) {
+      const history = part('history');
+      const sameMode = history.dataset.historyMode === mode;
+      const revealSelection = !sameMode || history.dataset.selectedRevision !== selected.id;
+      const scrollTop = sameMode ? history.scrollTop : 0;
+      const expanded = sameMode ? new Set(Array.from(history.querySelectorAll('details[open]'),
+        group => group.dataset.group)) : new Set();
+      history.dataset.historyMode = mode;
+      history.dataset.selectedRevision = selected.id;
+      const groups = [];
+      for (const [id, items] of Map.groupBy(snapshots, revisionGroup)) {
+        const group = element('details', 'ov-history-group');
+        group.dataset.group = id;
+        const activeGroup = id === revisionGroup(selected);
+        group.open = activeGroup || expanded.has(id);
+        group.toggleAttribute('data-selected', activeGroup);
+        const heading = element('summary', 'cursor-interaction');
+        const title = element('span', 'ov-history-identity');
+        const label = items[0].scope || id;
+        const commonTitle = items.every(item => item.label === items[0].label) ? items[0].label : undefined;
+        title.append(element('strong', '', mode === 'infrastructure' && !items[0].artifact ? label + ' (local imports)' : label));
+        if (commonTitle && commonTitle !== label) title.append(element('span', 'ov-time', commonTitle));
+        const meta = element('span', 'ov-history-meta');
+        meta.append(element('span', 'ov-time', items.length + (items.length === 1 ? ' revision' : ' revisions')));
+        if (items.some(item => working.has(item.id))) meta.append(workInProgressBadge());
+        heading.append(icon('chevron-right'), title, meta);
+        const revisions = element('div', 'ov-history-revisions');
+        for (const item of items) {
+          const activeRevision = item.id === selected.id;
+          const option = button('ov-revision', activeRevision);
+          option.dataset.revision = item.id;
+          const revisionMeta = element('span', 'ov-pair ov-revision-meta');
+          const statuses = element('span', 'ov-revision-status');
+          statuses.append(badge(item.status, item.kind));
+          if (working.has(item.id)) statuses.append(workInProgressBadge());
+          revisionMeta.append(withIcon(activeRevision ? 'check' : 'git-commit-horizontal',
+            element('strong', '', snapshotLabel(item))), statuses);
+          option.append(revisionMeta);
+          if (!commonTitle) option.append(element('span', 'ov-revision-label', item.label));
+          if (item.time) option.append(revisionTimestamp(item.time));
+          revisions.append(option);
+        }
+        group.append(heading, revisions);
+        groups.push(group);
+      }
+      history.replaceChildren(...groups);
+      paintIcons(history);
+      history.scrollTop = scrollTop;
+      if (revealSelection) {
+        const viewport = history.getBoundingClientRect();
+        const active = history.querySelector('.ov-revision[aria-pressed="true"]').getBoundingClientRect();
+        if (active.bottom > viewport.bottom) history.scrollTop += active.bottom - viewport.bottom + 6;
+        else if (active.top < viewport.top) history.scrollTop += active.top - viewport.top - 6;
+      }
+    }
+    function workInProgressBadge() {
+      const pill = badge('WIP', 'wip');
+      pill.title = 'Work in progress';
+      return pill;
+    }
+    function changedFileCount(files) {
+      return files.length + (files.length === 1 ? ' changed file' : ' changed files');
+    }
+    function changeList(label, entries) {
+      const list = element('ul', 'ov-change-list');
+      list.setAttribute('aria-label', label);
+      for (const {path, previous, node, badges} of entries) {
+        const row = element('li', 'ov-change-row ov-pair');
+        const file = element('div', 'ov-change-path');
+        file.append(node ? taskLink(node, path) : element('code', '', path));
+        if (previous) file.append(element('p', 'ov-time', 'From ' + previous));
+        const statuses = element('div', 'ov-change-status');
+        statuses.append(...badges);
+        row.append(file, statuses);
+        list.append(row);
+      }
+      return list;
+    }
+    function candidateChangeKind(status) {
+      return status === 'Deleted' ? 'destructive' : 'positive';
+    }
+    function showCandidateChanges(snapshot) {
+      const panel = part('candidate-changes');
+      panel.hidden = !snapshot;
+      if (!snapshot || panel.dataset.revision === snapshot.id) return;
+      panel.dataset.revision = snapshot.id;
+      panel.open = false;
+      const nodes = new Map(snapshot.nodes.filter(node => node.path).map(node => [node.path, node.id]));
+      const counts = Map.groupBy(snapshot.changes, file => file.status);
+      const badges = ['Added', 'Modified', 'Deleted'].filter(status => counts.has(status))
+        .map(status => badge(counts.get(status).length + ' ' + status.toLowerCase(), candidateChangeKind(status)));
+      part('candidate-change-counts').replaceChildren(...(badges.length ? badges : [badge('0 changed files')]));
+      const body = snapshot.changes.length ? changeList('Candidate changed files', snapshot.changes.map(file => ({
+        path: file.path, node: nodes.get(file.path), badges: [badge(file.status, candidateChangeKind(file.status))],
+      }))) : element('p', 'ov-home-empty', 'No changed files recorded for this candidate.');
+      part('candidate-change-files').replaceChildren(body);
+    }
+    function showChanges() {
+      const snapshot = evidence.changes;
+      const panel = element('section', 'ov-panel');
+      part('title').textContent = 'Current code changes';
+      part('context').textContent = snapshot ? 'Git worktree · Captured when this review was generated' : '';
+      if (snapshot?.files?.length) {
+        const header = element('header', 'ov-section');
+        header.append(element('h2', '', changedFileCount(snapshot.files)));
+        const files = snapshot.files.map(file => {
+          const badges = [];
+          if (file.conflict) badges.push(badge('Conflict', 'destructive'));
+          if (file.untracked) badges.push(badge('Untracked'));
+          if (file.staged) badges.push(badge('Staged · ' + file.staged, 'positive'));
+          if (file.unstaged) badges.push(badge('Unstaged · ' + file.unstaged, 'attention'));
+          return {...file, badges};
+        });
+        panel.append(header, changeList('Changed files', files));
+      } else {
+        const message = !snapshot ? 'No Git worktree is available for this workspace.' : snapshot.error || 'No code changes in this worktree.';
+        panel.append(element('p', 'ov-home-empty', message));
+      }
+      part('changes').replaceChildren(panel);
+    }
+    function latestBy(snapshots, key) {
+      return Array.from(Map.groupBy(snapshots, item => item[key]).values(), ([first]) => first);
+    }
+    function mapReviewQueue() {
+      const roadmap = latestBy(states.roadmap.snapshots.filter(item => item.status === 'Draft'), 'group');
+      const design = latestBy(states.design.snapshots, 'group')
+        .filter(item => ['In review', 'Changes requested'].includes(item.status));
+      const latestPlans = latestBy(states.infrastructure.snapshots.filter(item => item.scope && item.sources.plan), 'scope');
+      const infrastructure = latestPlans.filter(item => item.planReadiness ||
+        (item.hasChanges && item.qualityStatus !== 'Approved' && !item.handoff));
+      const checkpoint = evidence.currentTask;
+      const activeCandidate = states.architecture.snapshots.find(item => item.id === checkpoint?.architecture);
+      const architecture = activeCandidate && !activeCandidate.handoff && checkpoint.stage !== 'done' && checkpoint.status !== 'done'
+        ? [activeCandidate] : [];
+      return {roadmap, design, architecture, infrastructure, activeCandidate, latestPlans};
+    }
     function showOverview() {
       const roadmap = states.roadmap;
       const current = roadmap.snapshots.find(item => item.id === evidence.governingRoadmap);
       const checkpoint = evidence.currentTask;
-      const latestDesigns = new Map();
-      for (const item of states.design.snapshots) if (!latestDesigns.has(item.group)) latestDesigns.set(item.group, item);
-      const designs = [...latestDesigns.values()].filter(item => ['In review', 'Changes requested'].includes(item.status));
-      const activeCandidate = states.architecture.snapshots.find(item => item.id === checkpoint?.architecture);
+      const latestTaskPlans = latestBy(states.plan.snapshots, 'task');
+      const currentPlan = states.plan.snapshots.find(item => item.id === checkpoint?.plan);
+      const {roadmap: drafts, design: designs, infrastructure, activeCandidate, latestPlans} = mapReviewQueue();
       const architecture = activeCandidate || states.architecture.snapshots.find(item => item.phase !== 'implementation' && !item.handoff);
-      const snapshots = states.infrastructure.snapshots;
-      const local = snapshots.filter(item => item.scope);
-      const latestPlans = new Map();
-      for (const item of local) {
-        if (item.sources.plan && !latestPlans.has(item.scope)) latestPlans.set(item.scope, item);
-      }
-      const infrastructure = [...latestPlans.values()].filter(item => item.planReadiness ||
-        (item.hasChanges && item.qualityStatus !== 'Approved' && !item.handoff));
+      const local = states.infrastructure.snapshots.some(item => item.scope);
 
       part('title').textContent = 'Review overview';
-      part('context').textContent = local.length ? 'Saved workspace evidence and local IaC snapshots' : 'Saved workspace evidence';
+      part('context').textContent = local ? 'Saved workspace evidence and local IaC snapshots' : 'Saved workspace evidence';
       const currentSection = element('section', 'ov-home-section ov-home-feature');
       const currentPanel = element('div', 'ov-panel');
-      currentPanel.append(currentTaskRow(checkpoint, current, activeCandidate));
+      currentPanel.append(currentTaskRow(checkpoint, current, activeCandidate, currentPlan));
       currentSection.append(element('h2', '', 'Current task'), currentPanel);
 
       const pending = element('section', 'ov-home-section');
       const pendingPanel = element('div', 'ov-panel ov-review-queue');
-      const draft = roadmap.snapshots.find(item => item.status === 'Draft');
+      const [draft] = drafts;
       if (draft) pendingPanel.append(overviewRow({
         type: 'Roadmap', title: draft.label, context: snapshotLabel(draft), evidence: draft.note,
         status: draft.status, kind: draft.kind, tab: 'roadmap', revision: draft.id, action: 'Review roadmap',
       }));
+      for (const plan of latestTaskPlans) {
+        if (plan.status !== 'Draft') continue;
+        pendingPanel.append(overviewRow({
+          type: 'Plan', title: plan.label, context: snapshotLabel(plan), evidence: plan.note, status: plan.status,
+          kind: plan.kind, tab: 'plan', revision: plan.id, inspector: 'details', action: 'Review plan',
+        }));
+      }
       for (const design of designs) {
         pendingPanel.append(overviewRow({
-          type: 'Design', title: design.label, context: design.version + ' · ' + design.task,
+          type: 'Design', title: design.label, context: snapshotLabel(design) + ' · ' + design.task,
           evidence: design.note, status: design.status, kind: qualityKind(design.status),
           tab: 'design', revision: design.id, action: 'Review design',
         }));
       }
       if (architecture && architecture.phase !== 'implementation' && !architecture.handoff) {
         pendingPanel.append(overviewRow({
-          type: 'Architecture', title: architecture.label, context: architecture.version + ' · ' + architecture.task,
-          evidence: architecture.fields.Verification, status: architecture.qualityStatus || architecture.status,
+          type: 'Architecture', title: architecture.label, context: snapshotLabel(architecture) + ' · ' + architecture.task,
+          evidence: architecture.fields.Verification,
+          status: architecture.status === 'Passed' ? architecture.status : architecture.qualityStatus || architecture.status,
           kind: qualityKind(architecture.qualityStatus),
           tab: 'architecture', revision: architecture.id, action: 'Review architecture',
         }));
@@ -405,7 +589,7 @@
       for (const item of infrastructure) {
         pendingPanel.append(overviewRow({
           type: 'Infrastructure as Code', title: 'Review Terraform changes',
-          context: (item.version || item.id) + ' · ' + item.scope,
+          context: snapshotLabel(item) + ' · ' + item.scope,
           evidence: item.fields['Planned changes'],
           status: item.planReadiness || item.qualityStatus || 'Review status unknown',
           kind: item.planReadiness ? item.kind : qualityKind(item.qualityStatus),
@@ -415,8 +599,16 @@
       if (!pendingPanel.childElementCount) pendingPanel.append(element('p', 'ov-home-empty', 'No changes awaiting review.'));
       pending.append(element('h2', '', 'Needs review'), pendingPanel);
       const home = part('home');
-      const proposed = roadmap.snapshots.find(item => item.status === 'Draft');
-      home.replaceChildren(currentSection, pending, openItemsPanel(proposed || current, designs, architecture, [...latestPlans.values()]));
+      home.replaceChildren(currentSection);
+      if (evidence.changes?.files?.length) {
+        const changes = element('section', 'ov-home-section');
+        const summary = element('div', 'ov-panel ov-change-row ov-pair');
+        summary.append(element('p', '', changedFileCount(evidence.changes.files)),
+          overviewAction({tab: 'changes', action: 'View changes'}));
+        changes.append(element('h2', '', 'Current code changes'), summary);
+        home.append(changes);
+      }
+      home.append(pending, openItemsPanel(draft || current, designs, architecture, latestPlans));
       if (evidence.warnings.length) home.append(section('Evidence that could not be loaded',
         ...evidence.warnings.map(warning => element('p', '', warning))));
       paintIcons(home);
@@ -426,11 +618,11 @@
       group.append(element('h3', '', title), ...contents);
       return group;
     }
-    function taskLink(id) {
+    function taskLink(id, label = id) {
       const control = button('ov-task-link ov-icon-label', false);
       control.removeAttribute('aria-pressed');
       control.dataset.node = id;
-      control.append(icon('corner-down-right'), element('span', '', id));
+      control.append(icon('corner-down-right'), element('span', '', label));
       return control;
     }
     function showRoadmapReview(pane, snapshot) {
@@ -445,7 +637,7 @@
             ['Impact', decision.impact],
           ]));
           const affected = element('div', 'ov-side-actions');
-          affected.append(...decision.tasks.map(taskLink));
+          affected.append(...decision.tasks.map(id => taskLink(id)));
           callout.append(affected);
           pane.append(callout);
         }
@@ -484,7 +676,7 @@
       return disclosure;
     }
     function showRoadmapGates(pane, snapshot, activeGate = 'approve') {
-      pane.append(element('h3', '', snapshot.version + ' gate rules'));
+      pane.append(element('h3', '', snapshotLabel(snapshot) + ' gate rules'));
       for (const [key, rules] of Object.entries(snapshot.gates)) {
         for (const rule of rules) {
           const name = key === 'approve' ? 'Approve' : 'Quality';
@@ -505,21 +697,23 @@
       const roadmap = states.roadmap.snapshots.find(item => item.id === snapshot.governingRoadmap);
       const rules = roadmap?.gates || {};
       const reviewingDesign = mode === 'design';
+      const reviewingPlan = mode === 'plan';
       const implementation = snapshot.phase === 'implementation';
-      pane.append(element('h3', '', (snapshot.version || snapshot.id) + ' gate decisions'), element('p', 'ov-time',
+      pane.append(element('h3', '', snapshotLabel(snapshot) + ' gate decisions'), element('p', 'ov-time',
         roadmap ? 'Rules from governing roadmap ' + roadmap.version : 'Governing roadmap and gate rules unavailable.'));
       if (reviewingDesign) pane.append(facts([['Design review', snapshot.decision || 'No design review decision verified']]));
 
-      const approve = [['Decision', snapshot.approval || 'No Approve decision recorded']];
+      const approve = [['Decision', snapshot.approval || (reviewingPlan ? snapshot.status : 'No Approve decision recorded')]];
       if (snapshot.plan) approve.push(['Task plan', snapshot.plan]);
-      approve.push(...declaredGateFacts(rules.approve));
+      approve.push(...declaredGateFacts(reviewingPlan ? rules.approve?.filter(rule =>
+        !rule.tasks?.length || rule.tasks.includes(snapshot.task)) : rules.approve));
 
-      const quality = [['Decision', implementation ? 'Awaiting implementation candidate' :
+      const quality = [['Decision', implementation || reviewingPlan ? 'Evaluate on the delivery candidate' :
         qualityDecisionLabel(snapshot)]];
-      if (!reviewingDesign && !implementation && snapshot.source) quality.push(['Candidate and base', snapshot.source]);
+      if (!reviewingDesign && !reviewingPlan && !implementation && snapshot.source) quality.push(['Candidate and base', snapshot.source]);
       if (snapshot.qualityCandidate) quality.push(['Workflow candidate', snapshot.qualityCandidate]);
       if (reviewingDesign) quality.push(['Implementation evidence', 'No implementation candidate linked']);
-      else quality.push(['Check results', snapshot.fields['Workflow verification'] || snapshot.fields.Verification]);
+      else if (!reviewingPlan) quality.push(['Check results', snapshot.fields['Workflow verification'] || snapshot.fields.Verification]);
       if (snapshot.readiness) quality.push(['Gate verification', snapshot.readiness]);
       if (snapshot.sources) {
         quality.push(
@@ -536,8 +730,9 @@
       quality.push(...declaredGateFacts(rules.quality?.filter(rule =>
         !snapshot.task || !rule.enforceAt || !rule.tasks?.length || rule.tasks.includes(snapshot.task))));
       pane.append(
-        gateDisclosure('Approve', approve, reviewingDesign, snapshot.approval ? 'Passed' : 'Not recorded'),
-        gateDisclosure('Quality', quality, !reviewingDesign, snapshot.qualityStatus || 'Not recorded'),
+        gateDisclosure('Approve', approve, reviewingDesign || reviewingPlan,
+          snapshot.approval ? 'Passed' : reviewingPlan ? snapshot.status : 'Not recorded'),
+        gateDisclosure('Quality', quality, !reviewingDesign && !reviewingPlan, snapshot.qualityStatus || 'Not recorded'),
       );
     }
     function showRoadmapTask(pane, snapshot, task) {
@@ -551,7 +746,7 @@
       const criteria = element('ul');
       criteria.append(...task.checks.map(check => element('li', '', check)));
       pane.append(section('Acceptance criteria', criteria));
-      if (task.dependencies.length) pane.append(section('Prerequisites', ...task.dependencies.map(taskLink)));
+      if (task.dependencies.length) pane.append(section('Prerequisites', ...task.dependencies.map(id => taskLink(id))));
       const downstream = snapshot.nodes.filter(node => node.dependencies.includes(task.id));
       if (downstream.length) pane.append(section('Unlocks', ...downstream.map(node => taskLink(node.id))));
       const decisions = snapshot.review.decisions.filter(decision => decision.tasks.includes(task.id));
@@ -564,20 +759,24 @@
       }
     }
     function showTestCases(pane, snapshot) {
-      pane.append(element('h3', '', (snapshot.version || snapshot.id) + ' test cases'));
+      pane.append(element('h3', '', snapshotLabel(snapshot) + ' test cases'));
       const cases = snapshot.testCases || [];
       if (!cases.length) {
-        pane.append(element('p', '', snapshot.sources?.plan
+        pane.append(element('p', '', mode === 'plan' ? 'No planned checks are available.' : snapshot.sources?.plan
           ? 'This plan contains no readable check results.'
           : 'No test or check results recorded for this snapshot.'));
       } else {
-        const source = mode === 'architecture' ? 'Recorded candidate check results' : 'Plan-time checks · ' + snapshot.sources.plan;
+        const source = mode === 'plan' ? 'Planned checks and verifiers' :
+          mode === 'architecture' ? 'Recorded candidate check results' : 'Plan-time checks · ' + snapshot.sources.plan;
         showCheckResults(pane, source, cases);
+      }
+      if (mode === 'plan' && snapshot.fields['Expected RED']) {
+        pane.append(section('Expected RED', element('p', 'ov-test-detail', snapshot.fields['Expected RED'])));
       }
       if (snapshot.workflowChecks?.length) showCheckResults(pane, 'Approved workflow checks', snapshot.workflowChecks);
     }
     function showCheckResults(pane, source, cases) {
-      const counts = ['Passed', 'Failed', 'Error', 'Pending', 'Stale', 'Unverified', 'Unknown', 'Not recorded']
+      const counts = ['Passed', 'Failed', 'Error', 'Planned', 'Pending', 'Stale', 'Unverified', 'Unknown', 'Not recorded']
         .map(status => [status, cases.filter(item => item.status === status).length])
         .filter(([, count]) => count)
         .map(([status, count]) => count + ' ' + status.toLowerCase());
@@ -595,27 +794,26 @@
       }
       pane.append(rows);
     }
-    function showDesignScreen(pane, screen) {
-      pane.append(element('code', '', screen.id), element('h3', '', screen.name), element('p', '', screen.summary));
-      const preview = element('figure', 'ov-screen-preview');
-      const content = element('div', 'ov-pair');
-      const message = element('p', '', screen.preview.message);
-      if (screen.preview.error) message.dataset.kind = 'error';
-      content.append(message, element('span', 'ov-screen-action', screen.preview.action));
-      preview.append(element('figcaption', '', 'Screen preview'), content);
-      const criteria = element('ul');
-      criteria.append(...screen.checks.map(check => element('li', '', check)));
-      pane.append(preview, section('Acceptance criteria', criteria));
-    }
-    function showDesignContract(pane, node) {
+    function showDesignNode(pane, node) {
       pane.append(element('code', '', node.id), element('h3', '', node.name), element('p', '', node.summary));
-      pane.append(section('Contract', facts(Object.entries(node.contract))));
+      if (node.preview) {
+        const preview = element('figure', 'ov-screen-preview');
+        const content = element('div', 'ov-pair');
+        const message = element('p', '', node.preview.message);
+        if (node.preview.error) message.dataset.kind = 'error';
+        content.append(message, element('span', 'ov-screen-action', node.preview.action));
+        preview.append(element('figcaption', '', 'Screen preview'), content);
+        pane.append(preview);
+      } else {
+        const fields = Object.entries(node.contract ?? node.details);
+        if (node.contract || fields.length) pane.append(section(node.contract ? 'Contract' : 'System details', facts(fields)));
+      }
       const criteria = element('ul');
       criteria.append(...node.checks.map(check => element('li', '', check)));
       pane.append(section('Acceptance criteria', criteria));
     }
     function showDesignDecisions(pane, snapshot) {
-      pane.append(element('h3', '', snapshot.version + ' design decisions'));
+      pane.append(element('h3', '', snapshotLabel(snapshot) + ' design decisions'));
       if (!snapshot.designDecisions.length) pane.append(element('p', '', 'No open decisions saved for this discipline.'));
       for (const decision of snapshot.designDecisions) {
         const card = element('section', 'ov-review-callout');
@@ -638,7 +836,7 @@
         return;
       }
       if (selection.inspector === 'evidence') {
-        pane.append(element('h3', '', (snapshot.version || snapshot.id) + ' evidence'));
+        pane.append(element('h3', '', snapshotLabel(snapshot) + ' evidence'));
         const rows = Object.entries(data.rows).filter(([key]) => snapshot[key]).map(([key, label]) => [label, snapshot[key]]);
         if (mode === 'architecture') {
           rows.unshift(['Verification', snapshot.fields.Verification]);
@@ -660,6 +858,20 @@
         else showSnapshotGates(pane, snapshot);
         return;
       }
+      if (mode === 'plan') {
+        const roadmap = states.roadmap.snapshots.find(item => item.id === snapshot.governingRoadmap);
+        const task = roadmap?.nodes.find(item => item.id === snapshot.task);
+        pane.append(element('h3', '', 'Plan scope'), facts([
+          ['Task', snapshot.task],
+          ['Roadmap', snapshot.roadmapVersion],
+          ...(task?.checks.length ? [['Acceptance criteria', task.checks.join('\n')]] : []),
+          ...['Scope', 'Git endpoint', 'Test paths', 'Production paths', 'Non-code paths', 'Prerequisites'].map(label =>
+            [label, snapshot.fields[label]]).filter(([, value]) => value),
+        ]));
+        if (roadmap) pane.append(overviewAction({tab: 'roadmap', revision: roadmap.id, node: snapshot.task,
+          action: 'Review roadmap task', title: snapshot.label}));
+        return;
+      }
       const selected = snapshot.nodes.find(node => node.id === selection.node) || snapshot.nodes[0];
       if (!selected) {
         pane.append(element('p', '', 'No items in this snapshot.'));
@@ -670,14 +882,24 @@
         return;
       }
       if (mode === 'design') {
-        if (selected.contract) showDesignContract(pane, selected);
-        else showDesignScreen(pane, selected);
+        showDesignNode(pane, selected);
         const connections = (snapshot.edges || []).filter(edge => edge.from === selected.id || edge.to === selected.id);
         if (connections.length) {
           pane.append(section('Connections', ...connections.map(edge => {
-            const row = element('p', '', edge.label + ' · ');
-            row.append(taskLink(edge.from === selected.id ? edge.to : edge.from));
-            return row;
+            const outbound = edge.from === selected.id;
+            const system = selection.track === 'system';
+            const direction = system ? (outbound ? 'Outgoing · ' : 'Incoming · ') : '';
+            const row = element('p', '', direction + edge.label + ' · ');
+            const peer = outbound ? edge.to : edge.from;
+            row.append(taskLink(peer, system ? snapshot.nodes.find(node => node.id === peer)?.name : undefined));
+            if (!edge.contract) return row;
+            const connection = element('div', 'ov-review-callout');
+            const disclosure = element('details', 'ov-data-contract');
+            const heading = element('summary', 'cursor-interaction', 'Data contract');
+            heading.setAttribute('aria-label', 'Data contract for ' + edge.label);
+            disclosure.append(heading, facts(Object.entries(edge.contract)));
+            connection.append(row, disclosure);
+            return connection;
           })));
         }
         return;
@@ -698,7 +920,13 @@
         ]));
       } else {
         if (selected.summary) pane.append(element('p', '', selected.summary));
-        if (selected.path) pane.append(facts([[selected.state === 'Planned' ? 'Planned path' : 'Source path', selected.path]]));
+        if (selected.path) {
+          const pathFacts = [[selected.state === 'Planned' ? 'Planned path' : 'Source path', selected.path]];
+          if (mode === 'architecture' && selected.state && selected.state !== 'Planned') {
+            pathFacts.push(['Candidate change', selected.state]);
+          }
+          pane.append(facts(pathFacts));
+        }
         if (selected.component) pane.append(section('Component', taskLink(selected.component)));
         if (selected.relationships?.length) {
           const edges = selected.relationships.map(edge => {
@@ -708,7 +936,7 @@
               ...(edge.source ? [['Source', edge.source.path + ':' + edge.source.line]] : [])]);
           });
           const links = [...new Set(selected.relationships.map(edge => edge.from === selected.id ? edge.to : edge.from))];
-          pane.append(section('Relationships', ...links.map(taskLink), ...edges));
+          pane.append(section('Relationships', ...links.map(id => taskLink(id)), ...edges));
         }
       }
       const items = element('ul');
@@ -758,12 +986,12 @@
             else choice.dataset.node = node.id;
             const nodeIcon = node.gate ? 'shield-check' : node.inspector === 'evidence' ? 'file-check' : mapIcon;
             choice.append(withIcon(nodeIcon, element('strong', '', node.name)));
-            const source = node.path || (node.id !== node.name ? node.id : '');
+            const source = node.path || (!node.gate && node.inspector !== 'evidence' && node.id !== node.name ? node.id : '');
             if (source) choice.append(element('code', '', source));
             const summary = node.summary || node.note;
             if (summary) choice.append(element('span', 'ov-node-summary', summary));
             if (node.state) {
-              const kind = node.kind || (node.state === 'Blocked' ? 'destructive' :
+              const kind = node.kind || (['Blocked', 'Deleted'].includes(node.state) ? 'destructive' :
                 ['Ready', 'Modified', 'Added'].includes(node.state) ? 'positive' : 'neutral');
               choice.append(badge(node.state, kind));
             }
@@ -841,7 +1069,9 @@
         const values = element('div', 'ov-diff-value');
         for (const [id, text] of [[snapshotLabel(prior), before], [snapshotLabel(snapshot), after]]) {
           const cell = element('div');
-          cell.append(element('span', '', id), element('p', 'ov-diff-text', text ?? '—'));
+          const content = mode === 'plan' && key === 'Plan text' && text
+            ? planDocument(text, {outline: false}) : element('p', 'ov-diff-text', text ?? '—');
+          cell.append(element('span', 'ov-diff-version', id), content);
           values.append(cell);
         }
         row.append(element('h3', '', key), values);
@@ -862,11 +1092,13 @@
     }
     function render() {
       const onHome = mode === 'overview';
+      const onChanges = mode === 'changes';
       const review = part('review');
       part('home').hidden = !onHome;
+      part('changes').hidden = !onChanges;
       part('empty').hidden = true;
       part('sources').hidden = mode !== 'infrastructure';
-      review.hidden = onHome;
+      review.hidden = onHome || onChanges;
       const trackControls = part('design-tracks');
       trackControls.hidden = mode !== 'design';
       if (shownMode !== mode) {
@@ -874,9 +1106,10 @@
         shownMode = mode;
       }
       root.querySelectorAll('[data-mode]').forEach(control => control.setAttribute('aria-pressed', String(control.dataset.mode === mode)));
-      if (onHome) {
+      if (onHome || onChanges) {
         map.clear();
-        showOverview();
+        if (onChanges) showChanges();
+        else showOverview();
         return;
       }
       const data = states[mode];
@@ -886,7 +1119,8 @@
       const prior = snapshot ? snapshotForTrack(baseline(data, selection), selection.track) : undefined;
       const comparing = selection.view === 'compare' && prior;
       const flows = snapshot ? walkthroughs(profile, snapshot) : [];
-      const playing = selection.view === 'flows' && flows.length;
+      if (selection.view === 'flows' && !flows.length) selection.view = 'snapshot';
+      const playing = selection.view === 'flows';
       part('title').textContent = data.title;
       part('context').textContent = snapshot?.scope ?
         (snapshot.artifact ? 'Workspace evidence' : 'Local files') + ' · Terraform · ' + snapshot.scope : snapshot?.label || '';
@@ -899,6 +1133,7 @@
         empty.hidden = false;
         empty.textContent = {
           roadmap: 'No roadmap revisions saved yet.',
+          plan: 'No task plans saved yet.',
           design: 'No design review evidence saved yet.',
           architecture: 'No architecture snapshots saved yet.',
           infrastructure: 'Load a state file, plan file, or parsed IaC AST to start review.',
@@ -908,6 +1143,7 @@
       part('history-heading').textContent = data.headings.history;
       part('workspace-heading').textContent = comparing ? 'Compare' : profile.heading || data.headings.workspace;
       part('inspector-heading').textContent = data.headings.inspector;
+      showCandidateChanges(mode === 'architecture' && !snapshot.phase && !comparing && !playing ? snapshot : null);
       if (data.tracks) {
         trackControls.querySelectorAll('[data-track]').forEach(control =>
           control.setAttribute('aria-pressed', String(control.dataset.track === selection.track)));
@@ -938,21 +1174,24 @@
           chain.append(badge(label + (snapshot.sources[source] ? '' : ' unavailable'), snapshot.sources[source] ? 'neutral' : 'attention'));
         });
       }
-      const history = part('history');
-      history.replaceChildren();
-      for (const item of data.snapshots) {
-        const option = button('ov-revision', item.id === selection.id);
-        option.dataset.revision = item.id;
-        const meta = element('span', 'ov-pair');
-        meta.append(withIcon('git-commit-horizontal', element('strong', '', snapshotLabel(item))), badge(item.status, item.kind));
-        option.append(meta, element('span', 'ov-revision-label', item.label), element('span', 'ov-time', item.time));
-        history.append(option);
-      }
+      const working = new Set((mapReviewQueue()[mode] || []).map(item => item.id));
+      showHistory(data.snapshots, snapshot, working);
       const label = snapshotLabel(snapshot);
       part('snapshot-heading').textContent = comparing ? snapshotLabel(prior) + ' → ' + label : label;
+      const status = part('map-status');
+      status.hidden = mode === 'plan' || Boolean(comparing);
+      part('map-wip').hidden = Boolean(comparing) || !working.has(snapshot.id);
+      if (!status.hidden) {
+        const pill = mapProgression(snapshot);
+        if (status.textContent !== pill.textContent || status.firstElementChild?.dataset.kind !== pill.dataset.kind) {
+          status.replaceChildren(pill);
+        }
+      }
       part('snapshot-note').textContent = snapshot.note;
+      part('snapshot-button-label').textContent = mode === 'plan' ? 'Document' : 'Snapshot';
       root.querySelectorAll('[data-view]').forEach(control => {
-        control.hidden = (control.dataset.view === 'compare' && !prior) || (control.dataset.view === 'flows' && !flows.length);
+        control.hidden = (control.dataset.view === 'compare' && !prior) || (control.dataset.view === 'flows' && !flows.length) ||
+          (control.dataset.view === 'source' && mode !== 'plan');
         control.setAttribute('aria-pressed', String(control.dataset.view === selection.view));
       });
       part('compare-controls').hidden = !comparing;
@@ -960,7 +1199,7 @@
       part('caption').hidden = playing;
       const select = part('compare-base');
       select.replaceChildren();
-      for (const item of data.snapshots.filter(item => item.id !== snapshot.id && (item.group || item.scope) === (snapshot.group || snapshot.scope))) {
+      for (const item of data.snapshots.filter(item => item.id !== snapshot.id && revisionGroup(item) === revisionGroup(snapshot))) {
         const option = element('option', '', snapshotLabel(item) + ' · ' + item.status);
         option.value = item.id;
         option.selected = item.id === prior?.id;
@@ -975,10 +1214,23 @@
       } else if (playing) {
         const step = showFlow(flows, selection, Boolean(snapshot.scope));
         inspectorSelection = {
+          track: selection.track,
           node: step.node || selection.node,
           inspector: selection.flowInspector || step.inspector,
           gate: step.gate,
         };
+      } else if (mode === 'plan') {
+        map.clear();
+        const body = part('snapshot-body');
+        const content = !snapshot.body ? element('p', 'ov-home-empty', 'The plan text could not be verified.') :
+          selection.view === 'source' ? element('pre', 'ov-plan-text', snapshot.body) : planDocument(snapshot.body);
+        body.replaceChildren(content);
+        part('caption').textContent = snapshot.issue || '';
+        part('caption').hidden = !snapshot.issue;
+      } else if (selection.track === 'system' && !snapshot.nodes.length) {
+        map.clear();
+        part('snapshot-body').replaceChildren(element('p', 'ov-home-empty', 'No system design saved for this revision.'));
+        part('caption').hidden = true;
       } else {
         showGraph(snapshot.nodes, selection.node, {edges: mapEdges(snapshot)});
         part('caption').textContent = profile.caption;
@@ -1033,11 +1285,14 @@
       } else if (control.dataset.openReview) {
         mode = control.dataset.openReview;
         const data = states[mode];
-        const track = data.tracks ? control.dataset.targetTrack || 'frontend' : undefined;
-        const target = snapshotForTrack(data.snapshots.find(item => item.id === control.dataset.targetRevision), track);
-        Object.assign(selections[mode], {id: target.id, view: 'snapshot', step: 0, flow: 0,
-          flowInspector: null, track, node: control.dataset.targetNode || target.nodes[0]?.id,
-          inspector: control.dataset.targetInspector || (['roadmap', 'design'].includes(mode) ? 'details' : 'evidence')});
+        if (data) {
+          const revision = data.snapshots.find(item => item.id === control.dataset.targetRevision);
+          const track = data.tracks ? designTrack(revision, control.dataset.targetTrack) : undefined;
+          const target = snapshotForTrack(revision, track);
+          Object.assign(selections[mode], {id: target.id, view: 'snapshot', step: 0, flow: 0,
+            flowInspector: null, track, node: control.dataset.targetNode || target.nodes[0]?.id,
+            inspector: control.dataset.targetInspector || (['roadmap', 'design'].includes(mode) ? 'details' : 'evidence')});
+        }
         render();
         root.querySelector('[data-mode="' + mode + '"]').focus();
       } else if (control.dataset.track) {
@@ -1051,13 +1306,13 @@
         selection.view = control.dataset.view;
         render();
       } else if (control.dataset.revision) {
-        if (selection.id === control.dataset.revision) return;
-        selection.id = control.dataset.revision;
-        const snapshot = snapshotForTrack(states[mode].snapshots.find(item => item.id === selection.id), selection.track);
+        const data = states[mode];
+        const revision = data.snapshots.find(item => item.id === control.dataset.revision);
+        const track = data.tracks && !revision[selection.track]?.nodes.length ? designTrack(revision) : selection.track;
+        if (selection.id === revision.id && selection.view === 'snapshot' && selection.track === track) return;
+        Object.assign(selection, {id: revision.id, track, view: 'snapshot', flow: 0, flowInspector: null});
+        const snapshot = snapshotForTrack(revision, track);
         if (!snapshot.nodes.some(node => node.id === selection.node)) selection.node = snapshot.nodes[0]?.id;
-        selection.flow = 0;
-        if (selection.view === 'flows' && !walkthroughs(states[mode].tracks?.[selection.track] || states[mode], snapshot).length) selection.view = 'snapshot';
-        if (!baseline(states[mode], selection) && selection.view === 'compare') selection.view = 'snapshot';
         showStep(selection, 0);
         Array.from(part('history').querySelectorAll('button')).find(option => option.dataset.revision === selection.id)?.focus();
       } else if (control.dataset.move) {
@@ -1147,7 +1402,7 @@
         const documents = Object.fromEntries(await Promise.all(files.map(async ([source, file]) =>
           [source, await readSource(file, sourceLabels[source])])));
         const projection = readSources(sources, documents, {transientAttributes: true});
-        const id = 'Local ' + ++localCount;
+        const id = 'LOCAL-' + ++localCount;
         const snapshot = makeSnapshot(projection, {id, scope});
         states.infrastructure.snapshots.unshift(snapshot);
         Object.assign(selections.infrastructure, {id, comparison: null, view: 'snapshot', flow: 0, step: 0,

@@ -5,7 +5,7 @@ The hooks use one policy and one worktree state file across the supported harnes
 1. Test and production edits require a recorded human approval matching the current roadmap and plan.
 2. Editing, deleting, renaming, or replacing a test present at the start of the task requires an exact-path correction record citing the approved requirement and the conflict.
 3. Production edits require failing-test evidence for the current plan and matching hashes for the tests that established the failure. Apply and run tests before submitting a separate production edit.
-4. In required mode, schema 3 plans also require the verified pre-edit map before covered edits and the approved assertion failure before production edits.
+4. In required mode, schema 3 and later require the verified Blueprint before covered edits and the approved assertion failure before production edits.
 
 ## Register in your harness
 

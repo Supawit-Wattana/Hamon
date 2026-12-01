@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
-import { readRepoFile } from './evidence.mjs';
+import { proof, readRepoFile, repoJson, sha256 } from './evidence.mjs';
 
 export const workflowFolder = '.overdrive/evidence/workflow';
 const taskFolder = '.overdrive/tasks';
@@ -10,6 +10,7 @@ const stages = ['groom', 'plan', 'implementation', 'review', 'quality', 'handoff
 const statuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
 const text = value => typeof value === 'string' && value.trim();
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const commitId = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 const wholeFileProof = proof => text(proof?.path) && digest(proof.sha256) &&
   proof.begin === undefined && proof.end === undefined;
 
@@ -24,14 +25,26 @@ function parseCheckpoint(body, id, path) {
   const block = body.match(/^```overdrive-checkpoint[ \t]*\r?\n([^]*?)^```[ \t]*\r?$/m);
   if (starts.length !== 1 || !block) throw new Error('Expected one complete checkpoint block');
   const saved = JSON.parse(block[1]);
-  if (saved?.schemaVersion !== 1 || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
+  if (![1, 2].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
       !['owner', 'next', 'blocker'].every(key => saved[key] === undefined || text(saved[key])) ||
-      !['workflow', 'checks'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
+      !['workflow', 'checks', 'handoff'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
       (saved.candidate !== undefined && !digest(saved.candidate)) ||
+      (saved.commit !== undefined && !commitId(saved.commit)) ||
       (saved.roadmap !== undefined && !wholeFileProof(saved.roadmap)) ||
       !['qualityDecision', 'findings'].every(key => saved[key] === undefined ||
         (wholeFileProof(saved[key]) && saved.workflow && saved.candidate))) {
     throw new Error('Invalid or unsupported checkpoint');
+  }
+  if ((saved.stage === 'done') !== (saved.status === 'done')) {
+    throw new Error('Checkpoint stage and status must both be done to claim completion');
+  }
+  if (saved.schemaVersion === 2) {
+    if (['blocked', 'paused'].includes(saved.status) && (!saved.owner || !saved.next)) {
+      throw new Error('A blocked or paused checkpoint needs an owner and next action');
+    }
+    if (saved.stage === 'done' && (!saved.workflow || !saved.candidate || !saved.handoff)) {
+      throw new Error('A completed checkpoint needs a workflow, candidate and handoff receipt');
+    }
   }
   return {...saved, id, path};
 }
@@ -61,10 +74,17 @@ export async function taskCheckpoint(root, id, warnings) {
 }
 
 async function load(root, id, warnings) {
-  try { return await readCheckpoint(root, id); }
-  catch {
-    warnings.push(`Unreadable task checkpoint: ${taskFolder}/${id}.md`);
-    return null;
+  const path = `${taskFolder}/${id}.md`;
+  try {
+    const saved = await readCheckpoint(root, id);
+    if (saved?.schemaVersion === 1 && ['blocked', 'paused'].includes(saved.status) && (!saved.owner || !saved.next)) {
+      warnings.push(`Legacy checkpoint needs an owner and next action: ${path}`);
+    }
+    return saved;
+  } catch (error) {
+    const issue = 'Unreadable task checkpoint: ' + path + ' · ' + error.message;
+    warnings.push(issue);
+    return {id, path, issue};
   }
 }
 
@@ -75,9 +95,75 @@ export async function taskCheckpoints(root, warnings) {
     const id = file.name.slice(0, -3);
     if (!taskId.test(id)) continue;
     const checkpoint = await load(root, id, warnings);
-    if (checkpoint?.stage) result.set(id, checkpoint);
+    if (checkpoint?.stage || checkpoint?.issue) result.set(id, checkpoint);
   }
   return result;
 }
 
-export const isUnfinished = ({stage, status}) => stage !== 'done' && status !== 'done';
+export const isUnfinished = (checkpoint, handoff) =>
+  Boolean(checkpoint.stage) && (checkpoint.stage !== 'done' || handoff?.state !== 'verified');
+
+export function checkpointInputs(root, task, {records, proofDigests = new Map()} = {}) {
+  const inputs = new Map();
+  const issues = new Map();
+  const owner = task.owner ?? 'Task owner';
+  const evidenceIssue = (path, message) => issues.set(path, {kind: 'evidence', path, owner, message});
+
+  function json(path, label, required = false) {
+    if (!path) return undefined;
+    try {
+      const data = records?.has(path) ? records.get(path) : repoJson(root, path);
+      inputs.set(path, sha256(JSON.stringify(data)));
+      return data;
+    } catch (error) {
+      const missing = error.code === 'ENOENT';
+      inputs.set(path, missing ? 'missing' : 'unreadable');
+      if (required || !missing) evidenceIssue(path, label + (missing ? ' is missing.' : ' could not be read.'));
+    }
+  }
+
+  function linked(reference, label) {
+    if (!reference?.path) return;
+    const {path, begin, end, sha256: expected} = reference;
+    const key = JSON.stringify([path, begin, end]);
+    if (!proofDigests.has(key)) {
+      try { proofDigests.set(key, proof(root, path, begin, end).sha256); }
+      catch { proofDigests.set(key, 'unverified'); }
+    }
+    const actual = proofDigests.get(key);
+    inputs.set(key, actual);
+    if (actual !== expected) evidenceIssue(path, label + ' no longer matches its saved proof.');
+  }
+
+  const record = json(task.workflow, 'Workflow receipt', true);
+  const handoffPath = task.handoff ?? task.workflow?.replace(/\.json$/, '-handoff.json');
+  const handoff = json(handoffPath, 'Handoff receipt', task.handoff !== undefined || task.stage === 'done');
+  const taskChecks = task.checks ?? task.workflow?.replace(/\.json$/, '-checks.json');
+  const checkPaths = new Set([taskChecks, handoff?.checks]);
+  for (const path of checkPaths) {
+    const checks = json(path, 'Checks receipt', Boolean(path && (path === task.checks || path === handoff?.checks)));
+    if (checks === undefined) continue;
+    if (!Array.isArray(checks)) {
+      evidenceIssue(path, 'Checks receipt must contain a list of check results.');
+      continue;
+    }
+    if (path === taskChecks && task.candidate && checks.some(check =>
+      check?.outcome === 'passed' && check.candidate !== task.candidate)) {
+      evidenceIssue(path, 'Passing check results refer to a different candidate than the checkpoint.');
+    }
+    for (const check of checks) linked(check?.source, 'Check result');
+  }
+  for (const [reference, label] of [
+    [task.roadmap, 'Roadmap acceptance'], [record?.roadmap?.source, 'Roadmap source'],
+    [record?.roadmap?.artifact, 'Roadmap snapshot'], [record?.plan?.source, 'Approved plan source'],
+    [record?.plan?.design?.artifact, 'Design snapshot'], [record?.plan?.design?.decision, 'Design decision'],
+    [record?.architecture?.implementation, 'Blueprint'], [record?.architecture?.candidate, 'Architecture review'],
+    [record?.red?.source, 'RED result'], [record?.quality?.policy, 'Guardrail policy'],
+    [task.findings, 'Candidate findings'], [task.qualityDecision, 'Quality decision'],
+    [handoff?.endpoint, 'Hosted endpoint observation'], [handoff?.findings, 'Handoff findings'],
+    [handoff?.qualityDecision, 'Handoff Quality decision'],
+  ]) linked(reference, label);
+  for (const reference of Object.values(record?.prerequisites ?? {})) linked(reference, 'Prerequisite handoff');
+  // Hash the parsed checkpoint and the actual bytes of its proved sources, excluding the generated page.
+  return {digest: sha256(JSON.stringify([task, [...inputs].sort()])), issues: [...issues.values()]};
+}

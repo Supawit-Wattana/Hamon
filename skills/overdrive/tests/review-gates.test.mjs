@@ -31,14 +31,16 @@ function fixture(t, {git = true} = {}) {
   write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['docs/*-test.md'], production_patterns: ['src/**']});
   const task = (id, overrides = {}) => ({id, title: id, summary: 'Report fixture', owner: 'Owner', priority: 'normal',
     status: 'ready', dependencies: [], acceptance: ['Verify report'], ...overrides});
-  function draft(version, round, tasks = [task('T1')], group = 'reports') {
-    const sourcePath = version + '.md';
-    write(sourcePath, '# Report draft ' + round + '\n');
+  function draft(version, round, tasks = [task('T1')], group = 'reports', {legacy = false, projected = tasks} = {}) {
+    const sourcePath = group + '-' + version + '.md';
+    const model = {title: 'Reports', summary: 'Draft ' + round, version,
+      state: 'proposed', git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['Reports'], out: []},
+      tasks, decisions: [], gates: {approve: [rule], quality: [rule]}};
+    write(sourcePath, '# Report draft ' + round + '\n' + (legacy ? '' :
+      '\n```overdrive-roadmap\n' + JSON.stringify(model) + '\n```\n'));
     const source = run('proof', sourcePath);
     const artifactPath = '.overdrive/evidence/roadmap-review/' + group + '/' + version + '-draft-' + round + '/index.html';
-    write('roadmap.json', {title: 'Reports', summary: 'Draft ' + round, version, source: sourcePath, sourceProof: source,
-      state: 'proposed', git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['Reports'], out: []},
-      tasks, decisions: [], gates: {approve: [rule], quality: [rule]}});
+    write('roadmap.json', {...model, source: sourcePath, sourceProof: source, tasks: projected});
     node(buildRoadmap, 'roadmap.json', artifactPath);
     const artifact = run('proof', artifactPath);
     const approval = {by: 'Owner', reference: 'Human decision ' + version, sha256: source.sha256, artifactSha256: artifact.sha256};
@@ -102,6 +104,16 @@ test('roadmap acceptance is visible before planning and clears earlier draft rou
   assert.throws(() => f.run('roadmap-accept', second.artifact.path, 'decision.json'), /stale roadmap artifact approval/i);
 });
 
+test('a roadmap approval requires a canonical model and rejects divergent projected criteria', t => {
+  const f = fixture(t, {git: false});
+  const task = f.task('T1');
+  assert.throws(() => f.draft('R1', 1, [task], 'reports', {
+    projected: [{...task, acceptance: ['Permit incomplete reports']}],
+  }), /does not match.*roadmap/i);
+  const legacy = f.draft('R1', 2, [task], 'reports', {legacy: true});
+  assert.throws(() => f.accept(legacy), /canonical.*roadmap/i);
+});
+
 test('accepted amendment scope binds the checkpoint until the amended plan is approved', t => {
   const f = fixture(t);
   const old = f.draft('R1', 1);
@@ -131,16 +143,24 @@ test('checkpoint lists ready tasks without saved checkpoints and leaves unresolv
   const result = f.run('checkpoint');
   assert.deepEqual(result.ready, ['T1', 'T5']);
   assert.equal(result.readyCount, 2);
+  assert.deepEqual(result.unfinished, ['T4']);
+  assert.equal(f.run('checkpoint', 'T4').handoff.state, 'unverified');
   const {digest: candidate} = f.run('candidate', path);
   const check = {id: 'review', candidate, outcome: 'passed', reference: 'result.json'};
   f.write(check.reference, {...check, reviewer: 'Owner', result: 'Review checklist passed'});
   f.write('checks.json', [{...check, source: f.run('proof', check.reference)}]);
   f.write('.overdrive/evidence/workflow/T1-handoff.json', {workflow: path, candidate, checks: 'checks.json'});
   assert.deepEqual(f.run('checkpoint').ready, ['T2', 'T5']);
+  const amendment = f.draft('R2', 1, [f.task('T1', {status: 'done'}), f.task('T2', {dependencies: ['T1']})]);
+  const amendedAcceptance = f.accept(amendment);
+  assert.deepEqual(f.run('checkpoint').carryForward, [{task: 'T2', prerequisites: ['T1']}]);
   f.accept(f.draft('R1', 1, [f.task('T6')], 'another'));
   const ambiguous = f.run('checkpoint');
   assert.deepEqual(ambiguous.ready, []);
   assert.match(ambiguous.warnings.join(' '), /multiple accepted roadmap streams/i);
+  f.checkpoint({schemaVersion: 2, stage: 'plan', status: 'paused', roadmap: amendedAcceptance,
+    owner: 'Owner', next: 'Review reuse of T1'}, 'T2');
+  assert.deepEqual(f.run('checkpoint').carryForward, [{task: 'T2', prerequisites: ['T1']}]);
 });
 
 test('Quality and handoff block an open finding until disposition is verified for the exact candidate', t => {

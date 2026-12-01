@@ -6,7 +6,7 @@ Run the Node.js helper from the project or Git worktree root. Replace `<installe
 workflow="<installed-overdrive>/scripts/workflow.mjs"
 ~~~
 
-Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the same draft record during review and leave `plan.approval` unset until the human approves. Preserve earlier approved receipts with their original inventory and digests. Use `schemaVersion: 3` for new and revised terms. [Draft and approved versions](task-state.md#draft-and-approved-versions)
+Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the same draft record during review and leave `plan.approval` unset until the human approves. Preserve earlier approved receipts with their original inventory and digests. Use `schemaVersion: 4` for new and revised terms. Schema 4 requires a candidate findings proof at Quality and handoff. [Draft and approved versions](task-state.md#draft-and-approved-versions)
 
 ## Roadmap review and Approve
 
@@ -18,13 +18,13 @@ Keep one workflow record per plan version under `.overdrive/evidence/workflow/`.
    node "$workflow" proof .overdrive/tasks/T1.md '<!-- roadmap:R1:start -->' '<!-- roadmap:R1:end -->'
    ~~~
 
-2. Supply that object as `sourceProof` in the Roadmap Review input. Supply `scope.in` and `scope.out` as arrays of plain text. Build the shared review page and present the exact frozen snapshot with its source and artifact digests. After explicit acceptance, write `by`, `reference`, `sha256` (source digest), and `artifactSha256` to the decision JSON under scratch. Record the acceptance before planning.
+2. Put one canonical `overdrive-roadmap` JSON block inside the proved section. Supply `{ "sourceProof": ... }` to the Roadmap Review builder, which derives the review model from that block. Present the exact frozen snapshot and digests. After explicit acceptance, write `by`, `reference`, `sha256` (source digest), and `artifactSha256` to the decision JSON under scratch. Record the acceptance before planning. [Canonical roadmap input](../subskills/overdrive-review/references/roadmap.md#viewer-input)
 
    ~~~shell
    node "$workflow" roadmap-accept .overdrive/evidence/roadmap-review/reports/R1-draft-2/index.html .overdrive/scratch/R1-decision.json
    ~~~
 
-   The helper validates both digests, freezes one acceptance per roadmap version and stream, and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to `roadmap` in the checkpoint of each task that adopts this version. For an amendment, keep any earlier `workflow` receipt for history and pause the affected task at `plan` when it needs new approval.
+   The helper validates both digests and compares the frozen model with the canonical block. It freezes one acceptance per roadmap version and stream and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to the checkpoint of each adopting task. For an amendment, retain the prior workflow and pause affected tasks at `plan` when they need new approval. Earlier accepted roadmaps remain verifiable in their saved form.
 
 ### Plan approval
 
@@ -54,7 +54,7 @@ The receipt uses these fields. Each proof is the JSON object printed by proof. T
 
 | Field | Content |
 |---|---|
-| schemaVersion | `3` for new or revised terms |
+| schemaVersion | `4` for new or revised terms |
 | task | Stable task ID |
 | roadmap | id, source proof, artifact proof for the whole HTML, and approval with by, reference, sha256 for the source, and artifactSha256 |
 | plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, `design` proofs when required, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
@@ -73,9 +73,16 @@ When standing guardrail patterns apply, save a copy of the policy with the task 
 
 Verify dependencies from the same accepted roadmap revision. To reuse an earlier handoff after a roadmap revision, review that task's outcome and gate evidence against the revised requirements. If the human accepts reuse, include its exact handoff proof in prerequisites and list the task ID in plan.carryForwardPrerequisites for the new plan approval.
 
+### Gate rule ownership
+
+| Rule | Verification |
+|---|---|
+| Roadmap and plan approval, Design approval, scheduled checks, metric targets, named test counts, and final Quality reviewer | The helper checks the structured references, digests, values, and candidate bindings. The named human supplies decisions and the approved verifier supplies observations. |
+| Project-specific Approve conditions, independent review, and failure or missing-evidence routes | The agent follows the roadmap rule and records its outcome or the named reviewer's decision. For an independent Quality review, bind the reviewer to a required check and save their candidate-bound observation. If the reviewer or decision is unavailable, follow the declared missing-evidence route. |
+
 ## Save architecture evidence
 
-After verifying the [pre-edit map](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map), run `proof` on its frozen HTML and save it as `architecture.implementation` in the workflow receipt. For schema 3, `approval` reports `implementationMap: true` when it matches the approved starting inventory. Required hooks check this before covered edits. Keep the map for the life of the approved plan.
+After verifying the [pre-edit map](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map), run `proof` on its frozen HTML and save it as `architecture.implementation` in the workflow receipt. For schema 3 and later, `approval` reports `implementationMap: true` when it matches the approved starting inventory. Required hooks check this before covered edits. Keep the map for the life of the approved plan.
 
 After implementation exit, build and verify the [candidate review](../subskills/overdrive-review/references/architecture.md#prepare-the-architecture-review). Save the whole-file proof as `architecture.candidate` before final Quality. Update it if the candidate changes.
 
@@ -89,7 +96,7 @@ For test-count targets, save [named outcomes](test-design.md#record-named-test-r
 node "$workflow" implementation-exit .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json
 ~~~
 
-The helper verifies approval, the schema 3 pre-edit map, test integrity, and scheduled receipts against the worktree candidate. Omit the checks path when no local checks are scheduled. Keep failures in implementation. Reuse current local receipts at final Quality.
+The helper verifies approval, the required Blueprint, test integrity, and scheduled receipts against the worktree candidate. Omit the checks path when no local checks are scheduled. Keep failures in implementation. Reuse current local receipts at final Quality.
 
 ## Candidate and Quality
 
@@ -122,11 +129,18 @@ Save a findings JSON for the reviewed candidate. Include `task`, `workflow`, `ca
 
 Quality rejects a stale or unresolved findings proof. Mark blocked work in the checkpoint and clear the blocker after resolution. Copy the final findings proof into the handoff receipt.
 
-For a commit or hosted endpoint, run quality with `index` immediately before committing the approved tree. The helper checks the staged candidate against the verified worktree and detects out-of-scope paths and earlier edits without explicit adoption. Run quality with `commit` and the full recorded candidate commit ID to check that exact commit. The commit check covers one direct child of the approved base or the first root commit. For integrations with a different tree or history, verify the integration under the approved review procedure.
+For a commit or hosted endpoint, run `pre-commit` immediately before committing. It checks the staged candidate against the verified worktree, detects out-of-scope or unadopted changes, and verifies required non-hosted evidence. With a required hosted check, it lists the hosted checks and defers any required final Quality decision until their results are available. Otherwise it verifies any required decision before the commit. Record the authorized candidate commit's full ID and run final Quality on that commit.
+
+~~~shell
+node "$workflow" pre-commit .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json
+node "$workflow" quality .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json commit '<full-commit-id>'
+~~~
+
+The commit check covers one direct child of the approved base or the first root commit. For integrations with a different tree or history, verify the integration under the approved review procedure.
 
 ## Verify a recorded handoff
 
-Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the whole-file `findings` and `qualityDecision` proofs from the candidate checkpoint when recorded. The human decision is required when the terms specify `decisionBy`.
+Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the candidate checkpoint's whole-file `findings` proof for schema 4 and its `qualityDecision` proof when recorded. The human decision is required when the terms specify `decisionBy`. Verify the receipt before saving `done/done` with its path in `handoff`.
 
 For a hosted endpoint, add endpoint as a proof of a saved JSON observation from the hosting service. Include kind, target, commit, candidate, reference, and state. Match target to the approved endpoint and reference to an HTTPS result in that repository. Record `published` for a push, `open` or `merged` for a pull request, or `merged` with a full mergeCommit ID for a merge. Capture the status from the authorized hosting interface. The helper validates the saved observation against the approved target and candidate.
 
@@ -146,9 +160,9 @@ node "$workflow" activate .overdrive/evidence/workflow/T1.json
 node "$workflow" release .overdrive/evidence/workflow/T1.json
 ~~~
 
-On a covered edit, the hook verifies approved revisions and scope. With schema 3, save the [pre-edit map proof](#save-architecture-evidence) before editing tests or production files. For RED, save an observation JSON with `command`, `base`, `outcome: "failed"`, the nonzero `exitCode`, and `result` describing the observed assertion failure. Record `plan`, `planSha256`, `termsSha256`, `command`, `evidence`, and the observation's `source` proof in `red`. Put the current `red` record in both the durable workflow receipt and the active `guardrail.json` before a covered production edit. Rerun RED if witnesses or results change.
+On a covered edit, the hook verifies approved revisions and scope. With schema 3 and later, save the [Blueprint proof](#save-architecture-evidence) before editing tests or production files. For RED, save an observation JSON with `command`, `base`, `outcome: "failed"`, the nonzero `exitCode`, and `result` describing the observed assertion failure. Record `plan`, `planSha256`, `termsSha256`, `command`, `evidence`, and the observation's `source` proof in `red`. Put the current `red` record in both the durable workflow receipt and the active `guardrail.json` before a covered production edit. On reactivation, the helper restores recorded RED bound to the same approval and the hook rechecks it and its witnesses on covered edits.
 
-Run `capture` on the witness paths. Copy each file’s `sha256` into `test_sha256` and `blob` into `test_blobs` in both RED files. Worktree and index checks verify local bytes. Commit checks use the Git blob. Under schema 3, add the [approved assertion and observed failure](test-design.md#record-named-test-results).
+Run `capture` on the witness paths. Copy each file’s `sha256` into `test_sha256` and `blob` into `test_blobs` in both RED files. Worktree and index checks verify local bytes. Commit checks use the Git blob. Under schema 3 and later, add the [approved assertion and observed failure](test-design.md#record-named-test-results). If the witnesses changed after implementation started, reproduce the failure on the approved baseline before updating RED.
 
 For an existing-test correction, keep the exact path's test_corrections record with plan, requirement, conflict, and source proof. The saved correction JSON also includes path, candidate, planSha256, and termsSha256 for the candidate being reviewed. Review the requirement conflict before editing and attach the candidate-bound proof at Quality. Include active preexisting_tests overrides in the approved testPaths for durable verification. Final candidate checks apply test integrity rules to classified paths, including work edited through other tools. Project-local registration, trust, and tool coverage determine when the live hook runs.
 

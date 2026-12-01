@@ -15,7 +15,7 @@ export function verifyQualityDecision(root, proof, {record, workflow, candidate}
     throw new Error('Quality decision does not match this candidate or approved plan');
   }
   const by = assertText(saved.by, 'Quality reviewer');
-  if (record.schemaVersion === 3 && record.quality.decisionBy !== undefined && by !== record.quality.decisionBy) {
+  if (record.schemaVersion >= 3 && record.quality.decisionBy !== undefined && by !== record.quality.decisionBy) {
     throw new Error('Quality decision does not match the approved reviewer');
   }
   return {outcome: saved.outcome, by, reference: assertText(saved.reference, 'Quality decision reference')};

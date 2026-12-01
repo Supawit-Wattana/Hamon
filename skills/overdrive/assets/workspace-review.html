@@ -50,9 +50,11 @@
     <nav class="ov-modes" aria-label="Review navigation">
       <button type="button" class="cursor-interaction" data-mode="overview" aria-pressed="true">Overview</button>
       <button type="button" class="cursor-interaction" data-mode="roadmap" aria-pressed="false">Roadmap</button>
+      <button type="button" class="cursor-interaction" data-mode="plan" aria-pressed="false">Plan</button>
       <button type="button" class="cursor-interaction" data-mode="design" aria-pressed="false">Design</button>
       <button type="button" class="cursor-interaction" data-mode="architecture" aria-pressed="false">Architecture</button>
       <button type="button" class="cursor-interaction" data-mode="infrastructure" aria-pressed="false">Infrastructure as Code</button>
+      <button type="button" class="cursor-interaction" data-mode="changes" aria-pressed="false">Changes</button>
     </nav>
   </header>
   <main class="ov-inner" data-part="viewport">
@@ -67,6 +69,9 @@
         </button>
         <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="backend" aria-pressed="false">
           <i class="ov-icon" data-lucide="server" aria-hidden="true"></i><span>Backend</span>
+        </button>
+        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="system" aria-pressed="false">
+          <i class="ov-icon" data-lucide="boxes" aria-hidden="true"></i><span>System Design</span>
         </button>
       </nav>
     </div>
@@ -94,6 +99,7 @@
         </section>
     <p class="ov-home-empty" data-part="empty" hidden></p>
     <div class="ov-home" data-part="home"></div>
+    <div data-part="changes" hidden></div>
     <div class="ov-grid" data-part="review" hidden>
       <section class="ov-panel" data-part="history-panel" aria-labelledby="ov-review-history-heading">
         <header class="ov-section"><h2 id="ov-review-history-heading" data-part="history-heading">Roadmap revisions</h2></header>
@@ -104,12 +110,17 @@
           <div>
             <h2 class="ov-workspace-title" id="ov-review-snapshot-heading">
               <span data-part="workspace-heading">Task map</span><span data-part="snapshot-heading"></span>
+              <span data-part="map-status" role="status" aria-label="Map progression" hidden></span>
+              <span class="ov-badge" data-kind="wip" data-part="map-wip" title="Work in progress" hidden>WIP</span>
             </h2>
             <p class="ov-time" data-part="snapshot-note"></p>
           </div>
           <nav class="ov-side-actions ov-tab-group" aria-label="Snapshot view">
             <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="snapshot" aria-pressed="true">
-              <i class="ov-icon" data-lucide="app-window" aria-hidden="true"></i><span>Snapshot</span>
+              <i class="ov-icon" data-lucide="app-window" aria-hidden="true"></i><span data-part="snapshot-button-label">Snapshot</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="source" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="file-code" aria-hidden="true"></i><span>Source</span>
             </button>
             <button type="button" class="ov-button ov-icon-label cursor-interaction" data-view="flows" aria-pressed="false">
               <i class="ov-icon" data-lucide="route" aria-hidden="true"></i><span>Flows</span>
@@ -119,6 +130,15 @@
             </button>
           </nav>
         </header>
+        <details class="ov-candidate-changes" data-part="candidate-changes" hidden>
+          <summary class="cursor-interaction">
+            <span class="ov-gate-title">
+              <span class="ov-icon-label"><i class="ov-icon" data-lucide="file-diff" aria-hidden="true"></i><span>Changed files</span></span>
+              <span class="ov-change-status" data-part="candidate-change-counts"></span>
+            </span>
+          </summary>
+          <div data-part="candidate-change-files"></div>
+        </details>
         <section class="ov-plan-summary" data-part="plan-summary" aria-labelledby="ov-review-plan-heading" hidden>
           <h3 id="ov-review-plan-heading" data-part="plan-heading">Plan summary</h3>
           <div class="ov-plan-body" data-part="plan-body"></div>

@@ -45,7 +45,7 @@ jobs:
       - name: Check roadmap, theme, and saved IaC evidence in the browser
         run: |
           export OVERDRIVE_PLAYWRIGHT_PATH="$RUNNER_TEMP/overdrive-browser/node_modules/playwright"
-          node --test tests/review-browser.test.mjs
+          node --test tests/*review-browser.test.mjs
 
   native:
     name: Native harnesses

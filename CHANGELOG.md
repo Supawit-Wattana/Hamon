@@ -12,6 +12,11 @@
 - Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
 - Quality and handoff verify recorded candidate findings. Scheduled numeric targets compare proved observations to the accepted threshold.
 - Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.
+- The shared Plan tab formats draft and approved plans as navigable documents, preserves exact Markdown in **Source**, and compares saved versions alongside scope, checks, gates, and approval evidence.
+- The Design tab adds a System Design track for reviewing component boundaries, data flows and contracts, failure and recovery behavior, and open tradeoffs.
+- The Changes tab shows staged, unstaged, and untracked Git paths, including renamed files and merge conflicts, from the worktree at review generation.
+- Architecture’s Code map shows the selected candidate’s changed files and links mapped paths to their cards.
+- Review history groups revisions by roadmap stream, task ID, or stack. On wide screens it sits beside the map, with a clearer selection marker and readable dates. Selecting a revision opens its map or plan document.
 
 ## v0.1.2-beta
 

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { designReviewers, qualitySchedule, verifyProof } from '../../../scripts/evidence.mjs';
+import { checkRoadmapProjection, designReviewers, qualitySchedule, roadmapSourceModel } from '../../../scripts/evidence.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
 import { saveWorkspaceSnapshot, validRoadmapDate } from '../../../scripts/workspace-review.mjs';
 
@@ -75,7 +75,6 @@ function validate(roadmap) {
     throw new Error('Roadmap.revisionDate must be an ISO date or UTC timestamp');
   }
   if (roadmap.sourceProof !== undefined) {
-    verifyProof(process.cwd(), roadmap.sourceProof);
     object(roadmap.scope, 'Roadmap.scope');
     for (const key of ['in', 'out']) {
       for (const item of array(roadmap.scope[key], 'Roadmap.scope.' + key, key === 'in' ? 1 : 0)) {
@@ -130,7 +129,10 @@ function validate(roadmap) {
 async function main(args) {
   if (args.length !== 2) throw new Error('Usage: node build-roadmap.mjs <roadmap.json> <output.html>');
   const [input, output] = args.map(path => resolve(path));
-  const roadmap = validate(JSON.parse(await readFile(input, 'utf8')));
+  const data = JSON.parse(await readFile(input, 'utf8'));
+  const canonical = data?.sourceProof && roadmapSourceModel(process.cwd(), data.sourceProof);
+  if (canonical && Object.keys(data).length > 1) checkRoadmapProjection(data, canonical);
+  const roadmap = validate(canonical ? {...canonical, source: data.sourceProof.path, sourceProof: data.sourceProof} : data);
   const template = new URL('../assets/roadmap.html', import.meta.url);
   const result = await saveWorkspaceSnapshot(process.cwd(), 'roadmap', roadmap, output) ??
     await renderReview(template, '<!-- ROADMAP_DATA -->', roadmap, output);

@@ -8,22 +8,39 @@ Use `.overdrive/scratch/` for temporary inputs and commands, with separate subdi
 
 ## Naming
 
-- **Task IDs.** Assign an ID during grooming or when adopting a task that has none. Reuse an existing Overdrive ID or a filename-safe project issue ID such as `PAY-42`. Use ASCII letters, digits, periods, underscores, and hyphens, starting with a letter or digit. Keep external references in the task record.
-- **Convert a title when there is no usable ID.** Choose a short phrase that identifies the outcome. Uppercase ASCII letters, replace each run of other characters with `-`, and trim leading and trailing hyphens. For a title in another script, use a short romanized phrase. For example, “Report CSV export” becomes `REPORT-CSV-EXPORT`. Check the roadmap and stored task IDs case-insensitively. For a distinct task with the same ID, append the first unused suffix starting at `-2`. Keep the chosen ID and spelling stable across title edits, resumes, and migrations.
-- **Records and artifacts.** Use the exact task ID in `<task-id>.md` and task-specific snapshot paths. Use a shared basename for the workflow receipt and its matching `-checks.json` and `-handoff.json` receipts, such as `REPORT-CSV-EXPORT` for the initial plan and `REPORT-CSV-EXPORT-P2` for its amendment. Keep earlier receipts at their saved paths. [Evidence layout](workflow-evidence.md) · [Snapshot paths](workspace-review.md)
+- **Short SHA-256 suffix.** For each ID newly assigned by Overdrive, append `-` and the first 12 uppercase hexadecimal characters of a SHA-256 digest. Hash a stable creation key, such as the parent ID and revision number or an existing source reference. Use a fresh UUID as the key when there is no stable source. Check the full ID for case-insensitive collisions within its scope. If another record uses it, choose a distinct creation key and recompute the suffix. Preserve the assigned spelling across edits, draft rounds, resumes, and migrations. Preserve existing Overdrive IDs and identifiers supplied by external systems.
+- **Task IDs.** Assign an ID during grooming or when adopting a task that has none. Use a filename-safe source ID such as `PAY-42` or a short outcome phrase as the prefix. Uppercase ASCII letters, replace each run of other characters with `-`, and trim leading and trailing hyphens. For a title in another script, use a short romanized phrase. For example, `REPORT-CSV-EXPORT-A3AAACA5B556` uses `REPORT-CSV-EXPORT` as the prefix and `report-csv-export` as the creation key. Keep external references in the task record.
+- **Records and artifacts.** Use the exact task ID in `<task-id>.md` and task-specific snapshot paths. Use a shared basename for the workflow receipt and its matching `-checks.json` and `-handoff.json` receipts. Use the task ID for the initial plan and `<TASK-ID>-<PLAN-ID>` for an amendment. Keep earlier receipts at their saved paths. [Evidence layout](workflow-evidence.md) · [Snapshot paths](workspace-review.md)
 - **Repository changes.** Follow the project's naming conventions for source files, symbols, tests, and Git refs. Use nearby code as a guide when conventions are implicit. Include planned renames and affected paths in the approved scope.
 
 ## Draft and approved versions
 
-Start with roadmap `R1` and plan `P1` unless the project has a version scheme. While a version awaits approval, incorporate feedback in the same draft section and keep its version ID. Refresh the source and review proofs for the updated content and ask for approval of that exact draft.
+Start with roadmap prefix `R1` and plan prefix `P1`, each with its SHA-256 suffix, unless the project has a version scheme. While a version awaits approval, incorporate feedback in the same draft section and keep its full version ID. Refresh the source and review proofs for the updated content and ask for approval of that exact draft.
 
 Advance the version ID only when proposing a change to a previously approved version. For example, preserve approved `R1` and `P1`, then draft `R2` and `P2` in separate marked sections when each needs an amendment. Further feedback updates the pending draft under its existing ID. Apply it only after the human accepts its exact evidence. Keep earlier approved text and proofs intact. When a task adopts an accepted roadmap amendment, bind the checkpoint to its roadmap acceptance proof. If it needs a new plan, pause at Approve and preserve its earlier plan receipt until the new plan is approved. [Approval evidence](workflow-evidence.md#roadmap-review-and-approve)
 
 ## Roadmap order
 
-In `.overdrive/roadmap.md`, put the newest roadmap entry or revision directly below the document heading. Sort standard `R<number>` revision IDs by descending number, for example `R10`, `R9`, `R8`. For custom IDs, order by the recorded revision date, newest first. Within each revision, keep tasks in dependency order. The roadmap governs delivery once its exact version has been accepted.
+In `.overdrive/roadmap.md`, put the newest roadmap entry or revision directly below the document heading. Sort standard revisions by the numeric `R<number>` prefix, including legacy revisions without a suffix. For custom IDs, order by the recorded revision date, newest first. Within each revision, keep tasks in dependency order. The roadmap governs delivery once its exact version has been accepted.
 
 Keep each revision in its own marked section. When reordering history, move approved sections with markers and contents intact, then recheck their [source proofs](workflow-evidence.md#roadmap-review-and-approve). When an older approval covers the whole file, keep that source intact and link it from a new versioned roadmap. Supply a recorded [revision date](../subskills/overdrive-review/references/roadmap.md#viewer-input) for custom IDs in the viewer.
+
+## Context sources
+
+When creating, planning, or adopting a task, keep one `## Context sources` section in `.overdrive/tasks/<TASK-ID>.md` outside the marked roadmap and plan sections. Link the smallest set of authoritative sources the next agent needs. Use links relative to the task file for local documents and include a section anchor when useful. Summarize the task-relevant requirement, constraint, or decision in one line per source. For a material open question or unavailable source, record what is unknown and who can resolve it. Keep sensitive details in their source.
+
+For example, a task record could include these entries.
+
+```markdown
+## Context sources
+
+- Export must include every matching row. [Export requirements](../../docs/reports.md#csv-export)
+- Open — Is the staging fixture representative? Data Platform owns confirmation. [Staging fixture](../../test/fixtures/export.csv)
+```
+
+Refresh the section when relevant context changes during an authorized task update, including pause or handoff. For existing tasks, add it at the next such update. Preserve any source covered by whole-file approval and use the existing revision process when its contents need to change. Route changes to approved requirements or terms through their owning review. [Draft and approved versions](#draft-and-approved-versions)
+
+When a source controls an approval, quote the minimum exact requirement in the marked roadmap or plan, or cite an immutable commit, release, or decision and the relevant section. Keep links to current documents in **Context sources** for navigation. If a source moves or becomes unavailable, verify the cited version before using a replacement. Treat newer requirements as proposed until the owning review accepts them. Reopen Roadmap Review for changes to requirements or gate rules and Approve for changes confined to plan terms.
 
 ## Record a checkpoint
 

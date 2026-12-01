@@ -3,18 +3,19 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertText, candidate, capture, checkApprovals, gitBase, GIT_INVENTORY_FORMAT, proof,
-  repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
+  assertText, candidate, capture, checkApprovals, embeddedSnapshot, gitBase, GIT_INVENTORY_FORMAT, proof,
+  readRepoFile, repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
 } from './evidence.mjs';
 import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './delivery-evidence.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
   verifyRoadmapAcceptance } from './roadmap-state.mjs';
-import { currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
+import { checkpointInputs, currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
 const statePath = '.overdrive/guardrail.json';
+export const workspaceReviewPath = '.overdrive/review/index.html';
 
 function optional(root, path, read) {
   try {
@@ -77,7 +78,7 @@ export function checkedCandidate(root, record, view, revision, approvalOptions) 
 }
 
 export function quality(root, record, receipts, view = 'worktree', revision, options = {}) {
-  const {workflow, qualityDecision, findings, lineage, handoff} = options;
+  const {workflow, qualityDecision, findings, lineage, handoff, preCommit} = options;
   if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
@@ -87,8 +88,10 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
     {adoptPreexisting: record.plan.adoptPreexisting}).digest) {
     throw new Error('Staged index differs from the worktree candidate');
   }
-  const result = verifyCandidateQuality(root, record, current, receipts, {view, revision, metrics: approved.metrics});
-  if (record.schemaVersion === 3) {
+  const pendingFinalChecks = preCommit ? record.quality.checks.filter(id => record.quality.verifiers?.[id]?.job) : [];
+  const checks = pendingFinalChecks.length ? record.quality.checks.filter(id => !pendingFinalChecks.includes(id)) : undefined;
+  const result = verifyCandidateQuality(root, record, current, receipts, {view, revision, checks, metrics: approved.metrics});
+  if (record.schemaVersion >= 3) {
     verifyArchitecture(root, record, workflow, 'implementation');
     verifyArchitecture(root, record, workflow, 'candidate', current);
   }
@@ -113,8 +116,13 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
     }
   }
   if (findingProof) verifyFindings(root, findingProof, context);
-  if (record.schemaVersion === 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
+  else if (record.schemaVersion >= 4) throw new Error('Missing candidate findings proof');
+  if (!pendingFinalChecks.length && record.schemaVersion >= 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
     throw new Error('Missing approved Quality decision for the current candidate');
+  }
+  if (preCommit) {
+    return {preCommit: true, candidate: result.candidate, view: result.view, pendingFinalChecks,
+      ...(pendingFinalChecks.length && record.quality.decisionBy ? {finalDecisionBy: record.quality.decisionBy} : {})};
   }
   return result;
 }
@@ -128,7 +136,7 @@ function checkpointDecision(root, context, checkpoint = currentTaskCheckpoint(ro
 
 function implementationExit(root, record, workflow, evidencePath) {
   const approved = checkedApproval(root, record, {workflow});
-  if (record.schemaVersion === 3) verifyArchitecture(root, record, workflow, 'implementation');
+  if (record.schemaVersion >= 3) verifyArchitecture(root, record, workflow, 'implementation');
   const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const checks = approved.implementationChecks ?? [];
   const receipts = checks.length && evidencePath ? repoJson(root, evidencePath) : [];
@@ -218,6 +226,56 @@ export function checkHandoff(root, receipt, lineage, expectedTask) {
     ...(endpoint ? {reference: endpoint.reference, state: endpoint.state} : {})};
 }
 
+export function checkpointHandoff(root, checkpoint, {inspectEarly = false} = {}) {
+  if (!checkpoint) return undefined;
+  const expected = checkpoint.handoff || ['handoff', 'done'].includes(checkpoint.stage);
+  if (!expected && !(inspectEarly && checkpoint.candidate && checkpoint.workflow)) return undefined;
+  const path = checkpoint.handoff ?? checkpoint.workflow?.replace(/\.json$/, '-handoff.json');
+  try {
+    if (!path) throw new Error('Missing handoff receipt reference');
+    const receipt = optional(root, path, repoJson);
+    if (!expected && (!receipt || receipt.workflow !== checkpoint.workflow || receipt.candidate !== checkpoint.candidate)) {
+      return undefined;
+    }
+    if (!receipt && checkpoint.stage !== 'done') return {state: 'pending', path};
+    if (!receipt || receipt.workflow !== checkpoint.workflow ||
+        (checkpoint.candidate && receipt.candidate !== checkpoint.candidate) ||
+        (checkpoint.commit && receipt.commit !== checkpoint.commit)) {
+      throw new Error('Handoff receipt is missing or does not match the checkpoint');
+    }
+    const {kind, target, candidate, commit, reference} = checkHandoff(root, receipt, undefined, checkpoint.id);
+    return {state: 'verified', path, kind, target, candidate, commit, reference};
+  } catch (error) {
+    return {state: 'unverified', path, reason: excerpt(error.message)};
+  }
+}
+
+export function checkpointConsistency(root, checkpoint, inputs) {
+  const {digest, issues} = checkpointInputs(root, checkpoint, inputs);
+  const handoff = checkpointHandoff(root, checkpoint, {inspectEarly: true});
+  const owner = checkpoint.owner ?? 'Task owner';
+  if (handoff?.state === 'verified' && checkpoint.stage !== 'done') {
+    issues.push({kind: 'checkpoint', path: checkpoint.path, evidence: handoff.path, owner,
+      message: 'The verified handoff is ahead of the saved checkpoint. Reconcile the checkpoint with the receipt.'});
+  } else if (handoff?.state === 'unverified' && !issues.some(issue => issue.path === handoff.path)) {
+    issues.push({kind: 'evidence', path: handoff.path ?? checkpoint.path, owner,
+      message: 'Handoff could not be verified. ' + handoff.reason});
+  }
+  return {digest, issues, handoff};
+}
+
+function reviewSync(root, task, digest) {
+  const path = workspaceReviewPath;
+  try {
+    const {checkpointInputs: saved} = embeddedSnapshot(readRepoFile(root, path), 'review-data');
+    if (saved?.[task] === digest) return {state: 'current', path};
+    return {state: 'stale', path, owner: 'Agent', next: 'Refresh the workspace review and reload it.'};
+  } catch (error) {
+    return {state: error.code === 'ENOENT' ? 'missing' : 'unverified', path, owner: 'Agent',
+      next: 'Check the review path, refresh the workspace review, and reload it.'};
+  }
+}
+
 function guardrailState(root, path, record, action) {
   const policy = readPolicy(root, policyPath);
   if (!policy.required) throw new Error('Required guardrail policy is not enabled for this worktree');
@@ -251,10 +309,14 @@ function guardrailState(root, path, record, action) {
       return current;
     }
     if (action === 'release') return {released: null};
+    const red = record.red;
+    const boundRed = red?.plan === approved.plan && red.planSha256 === approved.planSha256 &&
+      red.termsSha256 === approved.termsSha256;
     const state = {
       task: approved.task, baseline: record.inventory.base, roadmap: approved.roadmap, plan: approved.plan,
       test_patterns: policy.test_patterns, production_patterns: policy.production_patterns,
-      test_corrections: {},
+      test_corrections: record.test_corrections ?? {},
+      ...(boundRed ? {red} : {}),
       approval: {...approved, record: path},
     };
     const temporary = mkdtempSync(join(lock, 'state-'));
@@ -317,41 +379,122 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
   const governing = governingRoadmap(root, accepted, records, {
     task, acceptance: checkpoint?.roadmap, workflow: checkpoint?.workflow ?? activeWorkflow,
   }, warnings);
-  if (!governing) return [];
+  const queue = {ready: [], carryForward: [], unmetPrerequisites: []};
+  if (!governing) return queue;
   const completed = new Set();
+  const earlier = new Set();
+  const prerequisiteIds = new Set(governing.nodes.flatMap(task => task.dependencies));
   for (const receipt of records.values()) {
     const approved = records.get(receipt?.workflow);
-    if (!receipt?.candidate || !receipt.checks || !approved?.task || completed.has(approved.task) ||
-        !sameRoadmap(approved.roadmap, governing.roadmap)) continue;
-    try { completed.add(checkHandoff(root, receipt).task); }
+    if (!receipt?.candidate || !receipt.checks || !approved?.task) continue;
+    const current = sameRoadmap(approved.roadmap, governing.roadmap);
+    if (!current && !prerequisiteIds.has(approved.task)) continue;
+    const outcomes = current ? completed : earlier;
+    if (outcomes.has(approved.task)) continue;
+    try { outcomes.add(checkHandoff(root, receipt).task); }
     catch { /* Only verified handoffs satisfy prerequisites. */ }
   }
-  return governing.nodes.filter(task => task.status === 'ready' && !checkpoints.has(task.id) &&
-    !completed.has(task.id) && !roadmapTaskBlocker(governing.model, task) &&
-    task.dependencies.every(id => completed.has(id))).map(task => task.id);
+  for (const task of governing.nodes) {
+    const saved = checkpoints.get(task.id);
+    if (task.status !== 'ready' || (saved && !['groom', 'plan'].includes(saved.stage)) || completed.has(task.id) ||
+        roadmapTaskBlocker(governing.model, task)) continue;
+    const unmet = task.dependencies.filter(id => !completed.has(id));
+    const plan = records.get(saved?.workflow);
+    if (unmet.length && plan?.task === task.id && sameRoadmap(plan.roadmap, governing.roadmap)) {
+      try {
+        checkedApproval(root, plan);
+        continue;
+      } catch { /* Report the prerequisite decision or evidence still needed. */ }
+    }
+    const prior = unmet.filter(id => earlier.has(id));
+    const missing = unmet.filter(id => !earlier.has(id));
+    if (!unmet.length && !saved) queue.ready.push(task.id);
+    if (prior.length) queue.carryForward.push({task: task.id, prerequisites: prior});
+    if (missing.length) queue.unmetPrerequisites.push({task: task.id, prerequisites: missing});
+  }
+  return queue;
+}
+
+function checkpointProgress(root, saved, record, approved, active) {
+  const progress = {};
+  if (!['implementation', 'review', 'quality'].includes(saved.stage)) return progress;
+  const verify = (path, check) => {
+    try { check(); return {state: 'verified', path}; }
+    catch (error) { return {state: path ? 'unverified' : 'missing', path, reason: excerpt(error.message)}; }
+  };
+  if (record.schemaVersion >= 3) {
+    progress.blueprint = verify(record.architecture?.implementation?.path,
+      () => verifyArchitecture(root, record, saved.workflow, 'implementation'));
+  }
+  if (approved.testRed || record.red) {
+    progress.red = verify(record.red?.source?.path, () => {
+      const red = record.red;
+      if (red?.plan !== approved.plan || red.planSha256 !== approved.planSha256 || red.termsSha256 !== approved.termsSha256) {
+        throw new Error('Missing or stale RED for the approved plan');
+      }
+      verifyRedResult(root, red, approved.base,
+        {normalized: record.schemaVersion >= 2, strict: record.schemaVersion >= 3, contract: approved.testRed});
+      const witnesses = capture(root, Object.keys(red.test_sha256), undefined, GIT_INVENTORY_FORMAT).files;
+      if (witnesses.length !== Object.keys(red.test_sha256).length ||
+          witnesses.some(file => file.sha256 !== red.test_sha256[file.path])) throw new Error('RED witness files changed');
+    });
+  }
+  const checks = saved.checks ?? saved.workflow.replace(/\.json$/, '-checks.json');
+  if (saved.stage !== 'implementation' || saved.candidate) {
+    progress.implementationExit = verify(checks, () => implementationExit(root, record, saved.workflow, checks));
+  }
+  if (record.architecture?.candidate || ['review', 'quality'].includes(saved.stage)) {
+    if (record.schemaVersion >= 3) {
+      progress.candidateReview = verify(record.architecture?.candidate?.path, () => {
+        const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
+        verifyArchitecture(root, record, saved.workflow, 'candidate', current);
+      });
+    }
+  }
+  try {
+    const policy = optional(root, policyPath, readPolicy);
+    if (active || policy?.required) {
+      const bound = active?.task === saved.id && active.approval?.record === saved.workflow &&
+        active.approval?.termsSha256 === approved.termsSha256 && active.baseline === approved.base;
+      progress.guardrail = {state: active ? (bound ? 'active' : 'different-or-stale') : 'required-idle',
+        task: active?.task, workflow: active?.approval?.record};
+    }
+  } catch (error) {
+    progress.guardrail = {state: 'unverified', reason: excerpt(error.message)};
+  }
+  return progress;
 }
 
 async function checkpointSummary(id) {
   const {root, base} = workspaceGit();
   const warnings = [];
   const summary = {root, gitBase: base, ...await pendingRecurrence(root, warnings)};
+  let active;
+  try { active = optional(root, statePath, repoJson); }
+  catch { warnings.push('Unreadable active guardrail: ' + statePath); }
   let saved;
   if (id !== undefined) {
     saved = await taskCheckpoint(root, id, warnings);
   } else {
     const checkpoints = await taskCheckpoints(root, warnings);
-    const unfinished = [...checkpoints.values()].filter(isUnfinished).map(task => task.id).sort();
-    let active;
-    try { active = optional(root, statePath, repoJson); }
-    catch { warnings.push('Unreadable active guardrail: ' + statePath); }
-    const selected = active?.task || (unfinished.length === 1 ? unfinished[0] : undefined);
-    if (active?.task && !checkpoints.has(active.task)) warnings.push('Active guardrail has no readable task checkpoint.');
+    const tasks = [...checkpoints.values()];
+    const unfinished = tasks.filter(task => isUnfinished(task, checkpointHandoff(root, task)));
+    const actionable = unfinished.filter(task => task.stage !== 'done');
+    const selected = active?.task || (actionable.length === 1 ? actionable[0].id : undefined);
+    if (active?.task && !checkpoints.get(active.task)?.stage) warnings.push('Active guardrail has no readable task checkpoint.');
     saved = checkpoints.get(selected);
-    summary.unfinished = unfinished.slice(0, 20);
+    summary.unfinished = unfinished.map(task => task.id).sort().slice(0, 20);
     summary.unfinishedCount = unfinished.length;
-    const ready = await readyTasks(root, checkpoints, selected, saved, active?.approval?.record, warnings);
-    summary.ready = ready.slice(0, 20);
-    summary.readyCount = ready.length;
+    const needsReconciliation = tasks.filter(task => task.issue || (task.stage === 'done' && unfinished.includes(task)));
+    if (needsReconciliation.length) {
+      summary.needsReconciliation = needsReconciliation.map(task => task.id).sort().slice(0, 20);
+      summary.needsReconciliationCount = needsReconciliation.length;
+    }
+    const queue = await readyTasks(root, checkpoints, selected, saved, active?.approval?.record, warnings);
+    for (const [key, list] of Object.entries(queue)) {
+      summary[key] = list.slice(0, 20);
+      summary[key + 'Count'] = list.length;
+    }
   }
   summary.warningCount = warnings.length;
   summary.warnings = warnings.sort().slice(0, 10);
@@ -359,26 +502,46 @@ async function checkpointSummary(id) {
     id: saved.id, path: saved.path, stage: saved.stage, status: saved.status,
     owner: excerpt(saved.owner), next: excerpt(saved.next), blocker: excerpt(saved.blocker),
     workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap, findings: saved.findings,
+    handoff: saved.handoff, commit: saved.commit, issue: saved.issue,
   } : null;
+  let handoff;
+  if (saved?.stage) {
+    const sync = checkpointConsistency(root, saved);
+    handoff = sync.handoff;
+    if (sync.issues.length) {
+      summary.syncIssues = sync.issues.slice(0, 10);
+      summary.syncIssueCount = sync.issues.length;
+    }
+    summary.reviewSync = reviewSync(root, saved.id, sync.digest);
+  }
+  if (handoff) summary.handoff = handoff;
   if (!saved?.workflow) return summary;
 
   let record;
   try {
     record = repoJson(root, saved.workflow);
     if (record?.task !== saved.id) throw new Error('Workflow receipt belongs to a different task');
-    const approved = checkedApproval(root, record, {workflow: isUnfinished(saved) ? saved.workflow : undefined});
+    const approved = checkedApproval(root, record, {workflow: saved.stage === 'done' ? undefined : saved.workflow});
     summary.approval = {state: 'verified', roadmap: approved.roadmap, plan: approved.plan, base: approved.base};
+    const progress = checkpointProgress(root, saved, record, approved, active);
+    if (Object.keys(progress).length) summary.progress = progress;
   } catch (error) {
     summary.approval = {state: 'unverified', reason: excerpt(error.message)};
   }
   if (!saved.candidate) return summary;
-  if (summary.approval.state !== 'verified' || summary.approval.base !== base) {
+  if (handoff?.state === 'verified') {
+    summary.candidate = {state: 'verified', view: handoff.commit ? 'commit' : 'worktree', commit: handoff.commit};
+    return summary;
+  }
+  const revision = saved.stage === 'handoff' ? saved.commit : undefined;
+  if (summary.approval.state !== 'verified' || (!revision && summary.approval.base !== base)) {
     summary.candidate = {state: 'unverified', reason: 'Open the receipt and verify the approved base or exact recorded revision.'};
     return summary;
   }
   try {
-    const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
-    summary.candidate = {state: current.digest === saved.candidate ? 'current' : 'stale', view: 'worktree'};
+    const view = revision ? 'commit' : 'worktree';
+    const current = candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
+    summary.candidate = {state: current.digest === saved.candidate ? 'current' : 'stale', view, commit: current.commit};
     if (summary.candidate.state === 'current' && saved.qualityDecision) {
       try {
         summary.qualityDecision = checkpointDecision(root, {record, workflow: saved.workflow, candidate: saved.candidate}, saved);
@@ -413,7 +576,7 @@ async function main([command, ...args]) {
   }
   if (command === 'verify-red' && args.length === 1) {
     const {red, base, schemaVersion, testRed} = JSON.parse(args[0]);
-    verifyRedResult(root, red, base, {normalized: schemaVersion >= 2, strict: schemaVersion === 3, contract: testRed});
+    verifyRedResult(root, red, base, {normalized: schemaVersion >= 2, strict: schemaVersion >= 3, contract: testRed});
     return {verified: true};
   }
   if (command === 'handoff' && args.length === 1) return checkHandoff(root, repoJson(root, args[0]));
@@ -423,14 +586,14 @@ async function main([command, ...args]) {
   if (command === 'terms' && args.length === 1) {
     const digest = reviewedTermsDigest(root, record);
     if (!(record.schemaVersion >= 2) && record.plan.approval?.termsSha256 !== digest) {
-      throw new Error('New or revised plan terms require workflow schemaVersion 3');
+      throw new Error('Use workflow schemaVersion 4 for new or revised plan terms');
     }
     return {sha256: digest};
   }
   if (command === 'approval' && args.length === 1) {
     const approved = checkedApproval(root, record, {workflow: path});
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
-    if (record.schemaVersion === 3) {
+    if (record.schemaVersion >= 3) {
       const implementationMap = record.architecture?.implementation !== undefined;
       if (implementationMap) verifyArchitecture(root, record, path, 'implementation');
       return {...approved, implementationMap};
@@ -441,11 +604,14 @@ async function main([command, ...args]) {
     return checkedCandidate(root, record, evidence, view, {workflow: path});
   }
   if (command === 'implementation-exit' && [1, 2].includes(args.length)) return implementationExit(root, record, path, evidence);
+  if (command === 'pre-commit' && args.length === 2) {
+    return quality(root, record, repoJson(root, evidence), 'index', undefined, {workflow: path, preCommit: true});
+  }
   if (command === 'quality' && [2, 3, 4].includes(args.length)) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path});
   }
   if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
-  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|implementation-exit|quality|handoff|status|checkpoint|activate|release');
+  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|activate|release');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&
