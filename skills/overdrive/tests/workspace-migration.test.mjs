@@ -20,11 +20,11 @@ function fixture(t) {
   return {root, write, read: path => readFileSync(join(root, path), 'utf8')};
 }
 
-function migrate(cwd) {
-  return JSON.parse(execFileSync(process.execPath, [helper, 'migrate'], {cwd, encoding: 'utf8'}));
+function workspaceCommand(cwd, mode = 'migrate') {
+  return JSON.parse(execFileSync(process.execPath, [helper, mode], {cwd, encoding: 'utf8'}));
 }
 
-test('upgrades a legacy workspace from a subdirectory and preserves saved evidence and the Git index', t => {
+function checkExistingWorkspace(t, mode) {
   const {root, read, write} = fixture(t);
   git(root, 'init', '-q', '--template=');
   const ignore = '# Older workspace\r\n/scratch/\r\n/guardrail.json\r\n!/scratch/\r\n/custom';
@@ -46,9 +46,10 @@ test('upgrades a legacy workspace from a subdirectory and preserves saved eviden
   write(frozen, '<script type="application/json" id="roadmap-data">' + JSON.stringify(model) + '</script>');
   const artifact = proof(root, frozen);
   const task = '.overdrive/tasks/T1.md';
+  const missingChecks = '.overdrive/evidence/workflow/T1-checks.json';
   const saved = {
     [task]: '# Approved plan\n\n```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1,
-      stage: 'plan', status: 'pending', owner: 'Human', next: 'Review plan', workflow: receipt}) + '\n```\n',
+      stage: 'plan', status: 'pending', owner: 'Human', next: 'Review plan', workflow: receipt, checks: missingChecks}) + '\n```\n',
     [road]: read(road),
     [receipt]: JSON.stringify({task: 'T1', roadmap: {id: 'R1', source, artifact, approval: {by: 'Human',
       reference: 'R1 acceptance', sha256: source.sha256, artifactSha256: artifact.sha256}}}),
@@ -62,13 +63,15 @@ test('upgrades a legacy workspace from a subdirectory and preserves saved eviden
   git(root, 'add', '-f', '--', '.overdrive/scratch/notes.txt');
   const index = git(root, 'ls-files', '--stage');
 
-  const result = migrate(join(root, '.overdrive', 'tasks'));
+  const subdirectory = join(root, '.overdrive', 'tasks');
+  const result = workspaceCommand(subdirectory, mode);
   assert.equal(result.workdir, root);
   assert.equal(result.review, join(root, review));
+  assert.ok(!existsSync(join(subdirectory, '.overdrive')));
   assert.deepEqual(result.tracked, ['.overdrive/scratch/notes.txt']);
   const updatedIgnore = read('.overdrive/.gitignore');
   assert.ok(updatedIgnore.startsWith(ignore + '\r\n'));
-  for (const path of ['scratch/', 'review/', 'guardrail.json', 'custom']) {
+  for (const path of ['scratch/', 'review/', 'guardrail.json', 'multi-agent/', 'custom']) {
     git(root, 'check-ignore', '--no-index', '-q', '--', '.overdrive/' + path);
   }
   const html = read(review);
@@ -76,27 +79,61 @@ test('upgrades a legacy workspace from a subdirectory and preserves saved eviden
   assert.equal(data.currentTask.path, task);
   assert.equal(data.roadmap[0].status, 'Accepted');
   assert.ok(data.warnings.some(warning => warning.includes('project/R2/index.html')));
+  assert.ok(data.warnings.some(warning => warning.includes('Checks receipt is missing.') &&
+    warning.includes(missingChecks) && warning.includes('Owner Human')));
   assert.equal(result.warningCount, data.warnings.length);
   assert.deepEqual(result.warnings, data.warnings);
   for (const reference of refs) assert.equal(verifyProof(root, reference).toString(), saved[reference.path]);
+  assert.ok(!existsSync(join(root, missingChecks)));
   assert.equal(read('.overdrive/scratch/notes.txt'), 'Keep scratch notes');
   assert.deepEqual(git(root, 'ls-files', '--stage'), index);
 
-  assert.deepEqual(migrate(root), result);
+  assert.deepEqual(workspaceCommand(root, mode), result);
   assert.equal(read('.overdrive/.gitignore'), updatedIgnore);
   assert.equal(read(review), html);
-});
+}
+
+test('migrate preserves saved evidence and the Git index from a subdirectory', t => checkExistingWorkspace(t, 'migrate'));
+
+test('init resolves existing evidence from the worktree and reports missing receipts', t => checkExistingWorkspace(t, 'init'));
 
 test('creates missing workspace storage before Git exists and can be repeated', t => {
   const {root, read, write} = fixture(t);
   write('.overdrive/.gitignore', '/review/\n!/review/\n');
-  assert.equal(migrate(root).workdir, root);
+  assert.equal(workspaceCommand(root).workdir, root);
   assert.ok(existsSync(join(root, '.overdrive/tasks')));
   assert.ok(existsSync(join(root, '.overdrive/scratch')));
   const ignore = read('.overdrive/.gitignore');
   assert.ok(ignore.lastIndexOf('/review/') > ignore.lastIndexOf('!/review/') + 1);
-  assert.deepEqual(migrate(root).tracked, []);
+  assert.deepEqual(workspaceCommand(root).tracked, []);
   assert.equal(read('.overdrive/.gitignore'), ignore);
+});
+
+test('init generates the initial review in a new workspace before Git exists', t => {
+  const {root, read} = fixture(t);
+  const result = workspaceCommand(root, 'init');
+  assert.equal(result.review, join(root, '.overdrive/review/index.html'));
+  assert.deepEqual(result.warnings, []);
+  assert.match(read('.overdrive/review/index.html'), /Hamon Overdrive Review/);
+  assert.ok(!existsSync(join(root, '.overdrive/evidence')));
+});
+
+test('init reports a conflicting evidence folder and loads the other saved history', t => {
+  const {root, write, read} = fixture(t);
+  const workflow = '.overdrive/evidence/workflow';
+  const road = '.overdrive/evidence/roadmap-review/reports/R1/index.html';
+  write(workflow, 'Legacy evidence manifest');
+  const rule = {title: 'Review', applies: 'Delivery', pass: 'Pass', evidence: 'Receipt', decider: 'Owner', onFail: 'Revise'};
+  write(road, '<script type="application/json" id="roadmap-data">' + JSON.stringify({
+    version: 'R1', title: 'Reports', summary: 'Saved roadmap', source: '.overdrive/roadmap.md', state: 'proposed',
+    git: {endpoint: 'worktree'}, decisions: [], tasks: [], gates: {approve: [rule], quality: [rule]},
+  }) + '</script>');
+  const result = workspaceCommand(root, 'init');
+  const data = JSON.parse(read('.overdrive/review/index.html').match(/id="review-data">([^]*?)<\/script>/)[1]);
+  assert.equal(data.roadmap[0].id, road);
+  assert.ok(data.warnings.some(warning => warning.includes(workflow)));
+  assert.equal(result.warningCount, data.warnings.length);
+  assert.equal(read(workflow), 'Legacy evidence manifest');
 });
 
 test('prepares a new Git workspace for init and task adoption', t => {
@@ -105,7 +142,7 @@ test('prepares a new Git workspace for init and task adoption', t => {
   const result = JSON.parse(execFileSync(process.execPath, [helper, 'prepare'], {cwd: root, encoding: 'utf8'}));
   assert.equal(result.workdir, root);
   assert.deepEqual(result.tracked, []);
-  assert.equal(read('.overdrive/.gitignore'), '/scratch/\n/review/\n/guardrail.json\n');
+  assert.equal(read('.overdrive/.gitignore'), '/scratch/\n/review/\n/guardrail.json\n/multi-agent/\n');
   assert.ok(!existsSync(join(root, '.overdrive', 'review')));
 });
 

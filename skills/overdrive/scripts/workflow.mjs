@@ -3,19 +3,20 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertText, candidate, capture, checkApprovals, embeddedSnapshot, gitBase, GIT_INVENTORY_FORMAT, proof,
-  readRepoFile, repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
+  assertText, candidate, capture, checkApprovals, gitBase, GIT_INVENTORY_FORMAT, proof,
+  repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
 } from './evidence.mjs';
 import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './delivery-evidence.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
+import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
   verifyRoadmapAcceptance } from './roadmap-state.mjs';
 import { checkpointInputs, currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
 const statePath = '.overdrive/guardrail.json';
-export const workspaceReviewPath = '.overdrive/review/index.html';
+export { workspaceReviewPath } from './review-page.mjs';
 
 function optional(root, path, read) {
   try {
@@ -77,12 +78,29 @@ export function checkedCandidate(root, record, view, revision, approvalOptions) 
   return candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
 }
 
+function requirePlanReview(root, record, approved, workflow) {
+  if (!(record.schemaVersion >= 5)) return;
+  const items = [
+    {tab: 'plan', label: 'Plan revision', fields: {id: workflow, task: approved.task,
+      body: verifyProof(root, record.plan.source).toString('utf8'),
+      planSha256: approved.planSha256, termsSha256: approved.termsSha256, governingRoadmap: record.roadmap.artifact.path}},
+    frozenReviewItem('roadmap', 'accepted Roadmap revision', record.roadmap.artifact, {status: 'Accepted'}),
+  ];
+  if (approved.designArtifact) items.push(frozenReviewItem('design', 'linked Design revision', approved.designArtifact));
+  if (record.architecture?.implementation) {
+    items.push(frozenReviewItem('architecture', 'Blueprint', record.architecture.implementation,
+      {phase: 'implementation', workflow}));
+  }
+  requireReviewItems(root, ...items);
+}
+
 export function quality(root, record, receipts, view = 'worktree', revision, options = {}) {
-  const {workflow, qualityDecision, findings, lineage, handoff, preCommit} = options;
+  const {workflow, qualityDecision, findings, lineage, handoff, preCommit, reviewChecksPath} = options;
   if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
   const approved = checkedApproval(root, record, {lineage, workflow: handoff ? undefined : workflow});
+  if (approved.paperOnly) throw new Error('Paper-only work has no delivery handoff');
   const current = candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
   if (view === 'index' && current.digest !== candidate(root, record.inventory, 'worktree',
     {adoptPreexisting: record.plan.adoptPreexisting}).digest) {
@@ -105,20 +123,32 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
   let findingProof = findings;
   const matchingCheckpoint = checkpoint?.workflow && checkpoint.workflow === workflow &&
     (!handoff || checkpoint.candidate === current.digest || (view === 'worktree' && checkpoint.candidate === undefined));
+  if ((!handoff || matchingCheckpoint) && checkpoint?.stage === 'quality' && ['blocked', 'paused'].includes(checkpoint.status)) {
+    throw new Error('Blocking Quality checkpoint: ' + (checkpoint.blocker || 'resolve the blocker and update the checkpoint'));
+  }
   if (matchingCheckpoint) {
     if (checkpoint.findings) {
       if (handoff && (findings?.path !== checkpoint.findings.path || findings.sha256 !== checkpoint.findings.sha256)) {
         throw new Error('Missing or stale candidate findings proof in the handoff');
       }
       findingProof = checkpoint.findings;
-    } else if (checkpoint.stage === 'quality' && ['blocked', 'paused'].includes(checkpoint.status)) {
-      throw new Error('Blocking Quality checkpoint: ' + (checkpoint.blocker || 'resolve the blocker and update the checkpoint'));
     }
   }
   if (findingProof) verifyFindings(root, findingProof, context);
   else if (record.schemaVersion >= 4) throw new Error('Missing candidate findings proof');
   if (!pendingFinalChecks.length && record.schemaVersion >= 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
     throw new Error('Missing approved Quality decision for the current candidate');
+  }
+  if (reviewChecksPath !== undefined && record.schemaVersion >= 5) {
+    const page = requireReviewItems(root, frozenReviewItem('architecture', 'candidate Architecture revision',
+      record.architecture.candidate, {workflow, qualityCandidate: current.digest}));
+    const checkpointChecks = checkpoint?.checks ?? workflow.replace(/\.json$/, '-checks.json');
+    if (checkpoint?.candidate !== current.digest ||
+        checkpointChecks !== reviewChecksPath ||
+        page.checkpointInputs?.[record.task] !== checkpointInputs(root, checkpoint).digest) {
+      throw new Error('Review UI is stale for the candidate checkpoint. Record the exact candidate and checks receipt, refresh ' +
+        workspaceReviewPath + ', and reopen the Architecture revision.');
+    }
   }
   if (preCommit) {
     return {preCommit: true, candidate: result.candidate, view: result.view, pendingFinalChecks,
@@ -137,6 +167,7 @@ function checkpointDecision(root, context, checkpoint = currentTaskCheckpoint(ro
 function implementationExit(root, record, workflow, evidencePath) {
   const approved = checkedApproval(root, record, {workflow});
   if (record.schemaVersion >= 3) verifyArchitecture(root, record, workflow, 'implementation');
+  requirePlanReview(root, record, approved, workflow);
   const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const checks = approved.implementationChecks ?? [];
   const receipts = checks.length && evidencePath ? repoJson(root, evidencePath) : [];
@@ -267,7 +298,7 @@ export function checkpointConsistency(root, checkpoint, inputs) {
 function reviewSync(root, task, digest) {
   const path = workspaceReviewPath;
   try {
-    const {checkpointInputs: saved} = embeddedSnapshot(readRepoFile(root, path), 'review-data');
+    const {checkpointInputs: saved} = readWorkspaceReview(root);
     if (saved?.[task] === digest) return {state: 'current', path};
     return {state: 'stale', path, owner: 'Agent', next: 'Refresh the workspace review and reload it.'};
   } catch (error) {
@@ -280,7 +311,10 @@ function guardrailState(root, path, record, action) {
   const policy = readPolicy(root, policyPath);
   if (!policy.required) throw new Error('Required guardrail policy is not enabled for this worktree');
   const approved = action === 'activate' ? checkedApproval(root, record, {workflow: path}) : null;
-  if (approved) candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
+  if (approved) {
+    requirePlanReview(root, record, approved, path);
+    candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
+  }
   const destination = join(root, statePath);
   const scratch = join(root, '.overdrive', 'scratch');
   mkdirSync(scratch, {recursive: true});
@@ -379,7 +413,7 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
   const governing = governingRoadmap(root, accepted, records, {
     task, acceptance: checkpoint?.roadmap, workflow: checkpoint?.workflow ?? activeWorkflow,
   }, warnings);
-  const queue = {ready: [], carryForward: [], unmetPrerequisites: []};
+  const queue = {ready: [], carryForward: [], unmetPrerequisites: [], awaitingRoadmapDecision: []};
   if (!governing) return queue;
   const completed = new Set();
   const earlier = new Set();
@@ -396,8 +430,11 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
   }
   for (const task of governing.nodes) {
     const saved = checkpoints.get(task.id);
-    if (task.status !== 'ready' || (saved && !['groom', 'plan'].includes(saved.stage)) || completed.has(task.id) ||
-        roadmapTaskBlocker(governing.model, task)) continue;
+    if ((saved && !['groom', 'plan'].includes(saved.stage)) || completed.has(task.id)) continue;
+    if (task.status === 'proposed' || (governing.model.paperOnly && ['ready', 'in-progress'].includes(task.status))) {
+      queue.awaitingRoadmapDecision.push(task.id);
+    }
+    if (task.status !== 'ready' || roadmapTaskBlocker(governing.model, task)) continue;
     const unmet = task.dependencies.filter(id => !completed.has(id));
     const plan = records.get(saved?.workflow);
     if (unmet.length && plan?.task === task.id && sameRoadmap(plan.roadmap, governing.roadmap)) {
@@ -586,7 +623,7 @@ async function main([command, ...args]) {
   if (command === 'terms' && args.length === 1) {
     const digest = reviewedTermsDigest(root, record);
     if (!(record.schemaVersion >= 2) && record.plan.approval?.termsSha256 !== digest) {
-      throw new Error('Use workflow schemaVersion 4 for new or revised plan terms');
+      throw new Error('Use workflow schemaVersion 5 for new or revised plan terms');
     }
     return {sha256: digest};
   }
@@ -596,6 +633,7 @@ async function main([command, ...args]) {
     if (record.schemaVersion >= 3) {
       const implementationMap = record.architecture?.implementation !== undefined;
       if (implementationMap) verifyArchitecture(root, record, path, 'implementation');
+      requirePlanReview(root, record, approved, path);
       return {...approved, implementationMap};
     }
     return approved;
@@ -605,10 +643,11 @@ async function main([command, ...args]) {
   }
   if (command === 'implementation-exit' && [1, 2].includes(args.length)) return implementationExit(root, record, path, evidence);
   if (command === 'pre-commit' && args.length === 2) {
-    return quality(root, record, repoJson(root, evidence), 'index', undefined, {workflow: path, preCommit: true});
+    return quality(root, record, repoJson(root, evidence), 'index', undefined,
+      {workflow: path, preCommit: true, reviewChecksPath: evidence});
   }
   if (command === 'quality' && [2, 3, 4].includes(args.length)) {
-    return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path});
+    return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path, reviewChecksPath: evidence});
   }
   if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
   throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|activate|release');

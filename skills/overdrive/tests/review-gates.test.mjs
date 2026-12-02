@@ -31,11 +31,11 @@ function fixture(t, {git = true} = {}) {
   write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['docs/*-test.md'], production_patterns: ['src/**']});
   const task = (id, overrides = {}) => ({id, title: id, summary: 'Report fixture', owner: 'Owner', priority: 'normal',
     status: 'ready', dependencies: [], acceptance: ['Verify report'], ...overrides});
-  function draft(version, round, tasks = [task('T1')], group = 'reports', {legacy = false, projected = tasks} = {}) {
+  function draft(version, round, tasks = [task('T1')], group = 'reports', {legacy = false, projected = tasks, paperOnly} = {}) {
     const sourcePath = group + '-' + version + '.md';
     const model = {title: 'Reports', summary: 'Draft ' + round, version,
       state: 'proposed', git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['Reports'], out: []},
-      tasks, decisions: [], gates: {approve: [rule], quality: [rule]}};
+      tasks, decisions: [], gates: {approve: [rule], quality: [rule]}, paperOnly};
     write(sourcePath, '# Report draft ' + round + '\n' + (legacy ? '' :
       '\n```overdrive-roadmap\n' + JSON.stringify(model) + '\n```\n'));
     const source = run('proof', sourcePath);
@@ -86,6 +86,38 @@ test('a planning pause stops old approval, activation, and candidate verificatio
   for (const command of ['approval', 'activate', 'candidate']) {
     assert.throws(() => f.run(command, path), /delivery.*paused/i);
   }
+  const [plan] = f.view().plan;
+  assert.equal(plan.status, 'Approved');
+  assert.equal(plan.readiness, 'Blocked');
+  assert.equal(plan.readinessReason, 'Awaiting the amended plan');
+});
+
+test('paper-only roadmap and plan terms prevent delivery until exact promotion', t => {
+  const f = fixture(t);
+  const paper = f.draft('R1', 1, [f.task('T1', {status: 'proposed'})], 'reports', {paperOnly: true});
+  f.accept(paper);
+  f.approve(paper);
+  assert.equal(f.view().roadmap[0].paperOnly, true);
+  assert.throws(() => f.run('approval', path), /paper-only roadmap/i);
+  const delivery = f.draft('R2', 1);
+  const acceptance = f.accept(delivery);
+  const record = f.approve(delivery, revisedPath);
+  record.plan.paperOnly = true;
+  f.write(revisedPath, record);
+  const paperTerms = f.run('terms', revisedPath).sha256;
+  assert.notEqual(paperTerms, record.plan.approval.termsSha256);
+  record.plan.approval.termsSha256 = paperTerms;
+  f.write(revisedPath, record);
+  f.checkpoint({workflow: revisedPath, roadmap: acceptance, stage: 'plan', status: 'pending'});
+  assert.equal(f.view().plan.find(plan => plan.id === revisedPath).readiness, 'Paper-only');
+  assert.throws(() => f.run('approval', revisedPath), /paper-only plan/i);
+  delete record.plan.paperOnly;
+  f.write(revisedPath, record);
+  assert.throws(() => f.run('approval', revisedPath), /stale approval/i);
+  record.plan.approval.termsSha256 = f.run('terms', revisedPath).sha256;
+  f.write(revisedPath, record);
+  assert.equal(f.run('approval', revisedPath).plan, 'P2');
+  assert.equal(f.view().plan.find(plan => plan.id === revisedPath).readiness, 'Ready to implement');
 });
 
 test('roadmap acceptance is visible before planning and clears earlier draft rounds from the review queue', t => {
@@ -102,6 +134,15 @@ test('roadmap acceptance is visible before planning and clears earlier draft rou
   ]);
   f.write('decision.json', {...second.approval, artifactSha256: first.artifact.sha256});
   assert.throws(() => f.run('roadmap-accept', second.artifact.path, 'decision.json'), /stale roadmap artifact approval/i);
+});
+
+test('roadmap acceptance requires the exact round in the shared Review UI', t => {
+  const f = fixture(t, {git: false});
+  const road = f.draft('R1', 1);
+  f.write('.overdrive/review/index.html', '<h1>Old generated page</h1>');
+  assert.throws(() => f.accept(road), /Review UI.*Roadmap/i);
+  assert.equal(f.view().roadmap[0].status, 'Draft');
+  assert.ok(f.accept(road).path.endsWith('R1-approval.json'));
 });
 
 test('a roadmap approval requires a canonical model and rejects divergent projected criteria', t => {
@@ -137,20 +178,25 @@ test('accepted amendment scope binds the checkpoint until the amended plan is ap
 test('checkpoint lists ready tasks without saved checkpoints and leaves unresolved dependencies out', t => {
   const f = fixture(t);
   const road = f.draft('R1', 1, [f.task('T1'), f.task('T2', {dependencies: ['T1']}),
-    f.task('T3', {status: 'blocked'}), f.task('T4'), f.task('T5')]);
+    f.task('T3', {status: 'blocked'}), f.task('T4'), f.task('T5'),
+    f.task('T6', {status: 'proposed', dependencies: ['T1']})]);
   f.approve(road);
   f.checkpoint({stage: 'done', status: 'done'}, 'T4');
   const result = f.run('checkpoint');
   assert.deepEqual(result.ready, ['T1', 'T5']);
   assert.equal(result.readyCount, 2);
   assert.deepEqual(result.unfinished, ['T4']);
+  assert.deepEqual(result.unmetPrerequisites, [{task: 'T2', prerequisites: ['T1']}]);
+  assert.deepEqual(result.awaitingRoadmapDecision, ['T6']);
   assert.equal(f.run('checkpoint', 'T4').handoff.state, 'unverified');
   const {digest: candidate} = f.run('candidate', path);
   const check = {id: 'review', candidate, outcome: 'passed', reference: 'result.json'};
   f.write(check.reference, {...check, reviewer: 'Owner', result: 'Review checklist passed'});
   f.write('checks.json', [{...check, source: f.run('proof', check.reference)}]);
   f.write('.overdrive/evidence/workflow/T1-handoff.json', {workflow: path, candidate, checks: 'checks.json'});
-  assert.deepEqual(f.run('checkpoint').ready, ['T2', 'T5']);
+  const afterHandoff = f.run('checkpoint');
+  assert.deepEqual(afterHandoff.ready, ['T2', 'T5']);
+  assert.deepEqual(afterHandoff.awaitingRoadmapDecision, ['T6']);
   const amendment = f.draft('R2', 1, [f.task('T1', {status: 'done'}), f.task('T2', {dependencies: ['T1']})]);
   const amendedAcceptance = f.accept(amendment);
   assert.deepEqual(f.run('checkpoint').carryForward, [{task: 'T2', prerequisites: ['T1']}]);
@@ -188,6 +234,9 @@ test('Quality and handoff block an open finding until disposition is verified fo
   assert.throws(quality, /findings.*candidate/i);
   const resolved = findings('fixed');
   assert.equal(quality().ready, true);
+  f.checkpoint({...state, status: 'paused', blocker: 'Partner review pending', findings: resolved});
+  assert.throws(quality, /blocking Quality checkpoint.*Partner review pending/i);
+  f.checkpoint({...state, findings: resolved});
   const handoff = {workflow: path, candidate, checks: 'checks.json'};
   f.write('handoff.json', handoff);
   assert.throws(() => f.run('handoff', 'handoff.json'), /missing.*findings/i);

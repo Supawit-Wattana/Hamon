@@ -166,6 +166,33 @@ test('the overview keeps an incomplete plan and unknown Terraform checks visible
   await page.locator('[data-part="plan-body"]').getByText('Not applyable', {exact: true}).waitFor();
 });
 
+test('history pins WIP groups and revisions above newer saved evidence', {
+  skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
+}, async t => {
+  const {chromium} = createRequire(import.meta.url)(playwrightPath);
+  const {url, write, run} = reviewFixture(t);
+  write('plan.json', {format_version: '1.2', applyable: false, complete: false, resource_changes: []});
+  write('ast.json', {resources: [{address: 'fixture_bucket.reports'}]});
+  run('scripts/infrastructure-evidence.mjs', '--stack', 'pending-stack', '--revision', 'I1', '--plan', 'plan.json');
+  run('scripts/infrastructure-evidence.mjs', '--stack', 'pending-stack', '--revision', 'I2', '--ast', 'ast.json');
+  run('scripts/infrastructure-evidence.mjs', '--stack', 'quiet-stack', '--revision', 'I1', '--ast', 'ast.json');
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
+  await page.goto(url + '#infrastructure?revision=' +
+    encodeURIComponent('.overdrive/evidence/infrastructure-review/quiet-stack/I1.json'));
+  const history = page.locator('[data-part="history"]');
+  const groups = history.locator('details');
+  assert.deepEqual(await groups.locator('summary strong').allTextContents(), ['pending-stack', 'quiet-stack']);
+  const pending = groups.first();
+  assert.equal(await pending.getByRole('button', {name: /I1.*WIP/}).isVisible(), true);
+  assert.deepEqual(await pending.getByRole('button').locator('strong').allTextContents(), ['I1', 'I2']);
+  assert.equal(await groups.last().getByRole('button', {pressed: true}).count(), 1);
+  await pending.getByRole('button', {name: /I2/}).click();
+  assert.equal(await pending.getByRole('button', {name: /I2/, pressed: true}).count(), 1);
+});
+
 test('review panels display their button icons alongside readable labels', {
   skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
 }, async t => {

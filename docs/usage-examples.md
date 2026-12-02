@@ -174,10 +174,16 @@ $overdrive wizard
 For example, to configure the Codex adapter for a project-local install, send this from the project session.
 
 ~~~text
-$overdrive wizard setup codex
+$overdrive wizard setup --agent codex
 ~~~
 
+Project setup creates a root `AGENTS.md` if needed or appends the Overdrive block once, preserving the existing instructions. Wizard reports the block and hook status separately. [Project instructions](../skills/overdrive/references/guardrail-hook.md#project-instructions)
+
 If Codex reports pending trust, review the hook in `/hooks` and trust it if you approve. Then run `$overdrive wizard codex` to check registration and trust in that session. Follow the worktree policy instructions if you want required enforcement. [Overdrive Wizard](../skills/overdrive/subskills/overdrive-wizard/SKILL.md) · [Guardrail setup](../skills/overdrive/references/guardrail-hook.md)
+
+Wizard also reports which workers are configured, which are available in the current session, and whether there is a matching worker result for the worktree. Answer yes to its separate playbook prompt to save your preference for that harness and profile. To delegate later, send a request such as `$overdrive multi-agent resume REPORT-CSV`. [Multi-agent setup](../skills/overdrive/subskills/overdrive-wizard/references/multi-agent-setup.md)
+
+To change model routing only, ask `$overdrive wizard setup --agent oh-my-pi` to configure the reviewer model and give your preferred provider and model. Wizard shows the effective profile, role, and proposed native changes. If the role is shared, it identifies the affected workers before asking for approval. [Worker model settings](../skills/overdrive/subskills/overdrive-wizard/references/worker-models.md)
 
 ## Install for a specific harness
 

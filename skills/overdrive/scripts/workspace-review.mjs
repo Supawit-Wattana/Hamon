@@ -13,10 +13,11 @@ import { checkApprovals, designReviewers, embeddedSnapshot, git, qualitySchedule
   verifyProof, worktree } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { planReviews } from './plan-evidence.mjs';
-import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
+import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, roadmapOrder } from './roadmap-state.mjs';
-import { checkedCandidate, checkHandoff, checkpointConsistency, quality, workspaceReviewPath } from './workflow.mjs';
+import { workspaceReviewPath } from './review-page.mjs';
+import { checkedCandidate, checkHandoff, checkpointConsistency, quality } from './workflow.mjs';
 import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
@@ -40,9 +41,8 @@ export function validRoadmapDate(value) {
 }
 
 function orderedRoadmapHistory(roadmap) {
-  const groups = Map.groupBy(roadmap, item => item.group);
-  return [...groups.keys()].sort().flatMap(id => {
-    const group = groups.get(id);
+  const groups = [...Map.groupBy(roadmap, item => item.group).values()];
+  for (const group of groups) {
     const order = roadmapOrder(group);
     group.sort((a, b) => order?.(a, b) || b.id.localeCompare(a.id, 'en', {numeric: true}));
     const accepted = group.filter(item => item.status === 'Accepted');
@@ -57,8 +57,9 @@ function orderedRoadmapHistory(roadmap) {
         currentDrafts.add(item.version);
       }
     }
-    return group;
-  });
+  }
+  return groups.sort(([a], [b]) =>
+    Date.parse(b.time) - Date.parse(a.time) || a.group.localeCompare(b.group, 'en')).flat();
 }
 
 function knownIds(value, ids) {
@@ -68,6 +69,7 @@ function knownIds(value, ids) {
 function validRoadmap(model) {
   if (!hasText(model, 'title', 'summary', 'version', 'source') || !['proposed', 'accepted'].includes(model.state) ||
       (model.revisionDate !== undefined && !validRoadmapDate(model.revisionDate)) ||
+      (model.paperOnly !== undefined && typeof model.paperOnly !== 'boolean') ||
       !hasText(model.git, 'endpoint') || !object(model.gates) ||
       !['approve', 'quality'].every(gate => model.gates[gate]?.length && arrayOf(model.gates[gate],
         rule => hasText(rule, 'title', 'applies', 'pass', 'evidence', 'decider', 'onFail'))) ||
@@ -140,14 +142,9 @@ export async function saveWorkspaceSnapshot(root, kind, model, output) {
 async function snapshots(root, kind, warnings) {
   const base = '.overdrive/evidence/' + views[kind];
   const found = [];
-  for (const scope of (await entries(await directories(root, base))).filter(item => item.isDirectory())) {
+  for (const scope of (await evidenceEntries(root, base, warnings)).filter(item => item.isDirectory())) {
     const folder = base + '/' + scope.name;
-    let versions;
-    try { versions = await entries(await directories(root, folder)); }
-    catch {
-      warnings.push('Unreadable ' + kind + ' evidence directory: ' + folder);
-      continue;
-    }
+    const versions = await evidenceEntries(root, folder, warnings);
     for (const version of versions.filter(item => item.isDirectory())) {
       const path = folder + '/' + version.name + '/index.html';
       try {
@@ -208,6 +205,7 @@ function roadmapView(snapshot, accepted) {
   const round = snapshot.version.startsWith(roundPrefix) ? snapshot.version.slice(roundPrefix.length) : undefined;
   return {id: path, version: model.version, group: scope, time: model.revisionDate || time,
     ...(round && /^\d+$/.test(round) ? {round} : {}),
+    ...(model.paperOnly === true ? {paperOnly: true} : {}),
     revisionDate: model.revisionDate, label: model.title, nodes, gates: {approve, quality},
     status: approval ? 'Accepted' : model.state === 'proposed' ? 'Draft' : 'Approval unverified',
     kind: approval ? 'positive' : 'attention', note: model.summary, decision: outcome,
@@ -471,7 +469,7 @@ async function workspaceData(root, changes) {
   ]);
   const accepted = await readAcceptedRoadmaps(root, records, warnings);
   const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(item, accepted)));
-  const plan = planReviews(root, records, warnings);
+  const plan = planReviews(root, records, warnings, checkpoints);
   const design = await readDesignEvidence(root, roadmap, warnings);
   const designById = new Map(design.map(item => [item.id, item]));
   const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
@@ -520,7 +518,7 @@ async function workspaceData(root, changes) {
     owner: checkpoint?.owner, next: checkpoint?.next, blocker: checkpoint?.blocker || task?.blocker,
     candidate: checkpoint?.candidate, guarded: currentId === guarded} : null;
   return {roadmap, plan, design, architecture, infrastructure, changes, governingRoadmap: governing?.id,
-    currentTask, checkpointInputs: Object.fromEntries(inputs), warnings: warnings.sort()};
+    currentTask, checkpointInputs: Object.fromEntries(inputs), warnings: [...new Set(warnings)].sort()};
 }
 
 export async function refreshWorkspaceReview(root, {onWarnings} = {}) {

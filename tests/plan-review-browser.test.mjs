@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -61,14 +61,20 @@ function workspace(t) {
     }
   }
   run('scripts/workspace-review.mjs');
-  return pathToFileURL(join(cwd, '.overdrive/review/index.html')).href;
+  return {url: pathToFileURL(join(cwd, '.overdrive/review/index.html')).href, pauseApprovedPlan() {
+    const checkpoint = {schemaVersion: 2, stage: 'plan', status: 'paused', owner: 'Owner', next: 'Review promotion',
+      blocker: 'Owner is reviewing promotion', workflow: '.overdrive/evidence/workflow/REPORT.json'};
+    appendFileSync(join(cwd, task), '\n```overdrive-checkpoint\n' + JSON.stringify(checkpoint) + '\n```\n');
+    run('scripts/workspace-review.mjs');
+    return checkpoint.workflow;
+  }};
 }
 
 test('Plan review exposes the exact draft, planned checks and approval history in the shared viewer', {
   skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
 }, async t => {
   const {chromium} = createRequire(import.meta.url)(playwrightPath);
-  const url = workspace(t);
+  const {url, pauseApprovedPlan} = workspace(t);
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 850}});
@@ -81,6 +87,8 @@ test('Plan review exposes the exact draft, planned checks and approval history i
   await page.getByRole('button', {name: /Review plan for CSV export/}).click();
   assert.equal(await part('title').innerText(), 'Plan review');
   assert.equal(await part('snapshot-heading').innerText(), 'P2');
+  assert.equal(await part('history').getByRole('button', {name: /P2.*Draft.*WIP/}).isVisible(), true);
+  assert.equal(await part('map-wip').isVisible(), true);
   assert.match(await part('snapshot-body').innerText(), /Export every filtered report/);
   assert.doesNotMatch(await part('snapshot-body').innerText(), /Outside evidence/);
   assert.equal(await page.evaluate(() => window.planCodeRan), undefined);
@@ -109,5 +117,11 @@ test('Plan review exposes the exact draft, planned checks and approval history i
   assert.equal(await part('snapshot-heading').innerText(), 'P2');
   assert.match(await part('snapshot-body').innerText(), /Export every filtered report/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  const paused = pauseApprovedPlan();
+  await page.goto(url);
+  await page.goto(url + '#plan?revision=' + encodeURIComponent(paused));
+  assert.equal(await part('map-status').innerText(), 'Paused');
+  await inspector('gates').click();
+  assert.match(await part('inspector').innerText(), /Owner · plan\/P1.*Delivery readiness.*Paused.*Owner is reviewing promotion/s);
   assert.deepEqual(errors, []);
 });

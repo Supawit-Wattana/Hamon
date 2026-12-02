@@ -1,6 +1,6 @@
 # Hamon Overdrive Review
 
-Open `.overdrive/review/index.html` from the active workdir. This offline page contains Overview, Roadmap, Plan, Design, Architecture, Infrastructure, Traceability, and Changes. Share the tab and exact revision under review. For a saved review, use `#roadmap`, `#plan`, `#design`, `#architecture`, or `#infrastructure` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
+Open `.overdrive/review/index.html` from the active workdir to start on Overview. The offline page also contains Roadmap, Plan, Design, Architecture, Infrastructure, Traceability, and Changes. Share the tab and exact revision under review. For a saved review, use `#roadmap`, `#plan`, `#design`, `#architecture`, or `#infrastructure` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
 
 ## Theme
 
@@ -8,9 +8,9 @@ Open the icon at the right side of the header to choose a theme. The menu marks 
 
 ## Review tabs
 
-- **Overview** shows the current task checkpoint, a horizontally scrolling **Needs review** queue, and open decisions and issues. Each list shows up to three entries per page and always shows its count and pagination controls. An active guardrail selects its task. Otherwise, the page selects a single unfinished checkpoint. Its verified roadmap binding takes precedence. Within one unbound roadmap stream, the latest accepted revision is selected by `R<number>` or recorded revision dates. Ambiguous streams or versions are reported.
+- **Overview** shows the current task, a horizontally scrolling **Needs review** queue, and paginated **Open decisions & issues**. Each roadmap stream contributes its latest open draft, the governing revision when bound, or its latest accepted revision. An active guardrail selects its task. Otherwise, the page selects a sole unfinished checkpoint and follows its verified roadmap binding. Within an unbound stream, revisions use `R<number>` or recorded dates. Ambiguous selection appears as a warning.
 - **Roadmap and Architecture** load the frozen artifacts under `.overdrive/evidence/roadmap-review/` and `.overdrive/evidence/architecture-review/`. Record [roadmap acceptance](workflow-evidence.md#roadmap-review-and-approve) to show the exact accepted round before planning. Earlier draft rounds stay in history and leave the review queue. Architecture history includes [pre-edit implementation maps](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map) and candidate snapshots. Apply the gates with the workflow receipt and candidate evidence.
-- **Plan** shows the proved task-plan text, scope and Git endpoint, planned checks, and the saved Approve decision for each plan version. [Plan Review](#plan-review)
+- **Plan** shows the proved text, scope, endpoint, and planned checks. **Gates** shows the saved Approve decision and current delivery readiness separately. A checkpoint pause, stale approval, missing prerequisite, or paper-only hold can block a previously approved plan. [Plan Review](#plan-review)
 - **Design** opens one high-level **System Design** map with data contracts, named flows, supporting screens and service contracts, traceability, and test suites. [Design snapshots](#design-snapshots)
 - **Infrastructure** combines Terraform state, plan, and parsed IaC AST when supplied. Resource context uses state first, plan second, and AST third. The plan supplies proposed actions and readiness. Use browser imports for the current session or [save a sanitized revision](#save-infrastructure-history) for history.
 - **Traceability** shows the delivery evidence for a selected task and its exact roadmap and plan revisions. [Delivery trace](#trace-a-task-from-requirements-to-delivery)
@@ -20,11 +20,11 @@ Each map header shows the selected revision’s progression, including review st
 
 In **Compare**, pick a baseline with **Compare with**. The Snapshot canvas shows **Added**, **Edited**, and **Deleted** cards and highlights their changed connections. Unchanged cards stay in place for context. Select a deleted card to read the baseline evidence. Select an edited card and expand **Previous details** to review its earlier fields and connections. Open **Evidence → Revision field changes** for changes to revision-level fields such as roadmap scope, gate rules, or Terraform plan summaries.
 
-History groups saved revisions by roadmap stream, task ID, or infrastructure stack. It sits beside the map on wide screens and above it on narrower screens. The selected group opens automatically, and a checkmark identifies the selected revision. Dates use the browser's locale. Select any revision to open its map in **Snapshot**, or its **Document** in the Plan tab.
+History groups revisions by roadmap stream, task ID, or infrastructure stack. Always pin groups containing a **WIP** card at the top of every History and Revisions panel, and pin **WIP** cards first within each group. Within each priority, groups remain newest first by the date of their latest revision. Standard roadmap and plan revisions follow version order. Dated custom roadmap versions and Design, Architecture, and Infrastructure snapshots follow their recorded dates. Plan dates use the workflow receipt's last-modified timestamp. History sits beside the map on wide screens and above it on narrower screens. WIP groups open when you enter the tab, and the selected group opens automatically. A checkmark identifies the selected revision. Dates use the browser's locale. Select any revision to open its map in **Snapshot**, or its **Document** in the Plan tab.
 
 The viewer shows saved task and revision IDs using their existing spelling. Generated labels follow the [naming conventions](task-state.md#naming). History shows a Blueprint as `BLUEPRINT-<12 uppercase hex digits>` and a local infrastructure import as `LOCAL-1`, `LOCAL-2`, and so on. **Evidence** shows the full saved artifact path and proof. Saved revision links use the artifact path.
 
-**WIP** marks the latest open draft in each roadmap stream, the latest Design revision per task that needs review or evidence verification, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map header, including **Flows**.
+**WIP** marks the latest open draft in each roadmap stream, the latest plan per task when it is a draft, the latest Design revision per task that needs review or evidence verification, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map or Plan document header, including **Flows** where available.
 
 In **Architecture**, **Blueprint** identifies the pre-edit map and **Passed** identifies a saved candidate with verified passing checks. Use **Gates** to see the human Quality decision and Git handoff. In **Snapshot**, expand **Changed files** above the code map to browse the selected candidate’s added, modified, and deleted files by folder. Select a linked file to open its map card and inspector. Changing revisions loads that revision’s frozen file tree. In **Compare**, a mapped file can be marked **Edited** when saved file content or mode differs across revisions.
 
@@ -83,6 +83,19 @@ node "<installed-overdrive>/scripts/workspace-review.mjs"
 Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
 
 After updating the installed skill, use [`$overdrive migrate`](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to update storage rules and rebuild the shared page together.
+
+### Review UI guardrails
+
+Run the [refresh helper](#refresh-the-review-page) and share the exact tab and revision before requesting a decision. The helpers verify the published evidence. The designated human still makes the decision through the owning gate.
+
+| Boundary | Evidence required in the shared page |
+|---|---|
+| New Roadmap acceptance | The exact frozen Roadmap round and artifact digest. |
+| New Design decision | The exact frozen Design revision and artifact digest. |
+| Schema 5 Approve, activation, and implementation exit | The exact Plan text and terms, accepted Roadmap, any Design revision bound to the plan, and the Blueprint once recorded. The edit hook uses the same approval check. |
+| Schema 5 pre-commit and Quality | The exact candidate Architecture revision and current checkpoint. Save the candidate digest, checks path, findings, and any decision, then refresh after those inputs change. Pass the checkpoint's checks path or the default sibling receipt to the gate. |
+
+If a gate reports a missing or stale view, refresh and reopen the revision it names. Saved historical handoffs and older workflow receipts remain verifiable through their original evidence.
 
 ### Follow Git changes live
 

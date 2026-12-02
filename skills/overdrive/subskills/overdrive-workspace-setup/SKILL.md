@@ -9,13 +9,19 @@ Use the [storage conventions](../../references/task-state.md#workdir-storage).
 
 ## Initialize
 
-1. [Prepare storage](#prepare-storage) and run the [workspace review refresh helper](../../references/workspace-review.md) from the reported workdir.
-2. Run the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve). Report the workdir, paths prepared, shared review link, and delivery blockers to the user before starting the document pass.
-3. [Gather project context](#gather-project-context) in that workdir. Summarize what you learned, any documents you could not read, and the next action with its owner. Use `migrate <task>` to adopt existing work, `status` to inspect an existing Overdrive queue, or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures.
+1. Read applicable workspace instructions and run the helper from the project worktree or, before Git exists, the chosen project directory. Use the package loaded by the harness.
+
+   ```sh
+   node "<installed-overdrive>/scripts/workspace.mjs" init
+   ```
+
+   It [prepares storage](#prepare-storage) and rebuilds the shared review from readable evidence in the same workdir. Evidence directory conflicts appear in Overview alongside the surviving history. Keep the conflicting paths intact. If storage itself is blocked, report the path before proceeding.
+2. Run the [status check](../../references/workflow-evidence.md#roadmap-review-and-approve) from the returned `workdir`. Report the workdir, paths prepared, tracked generated paths, shared review link, and delivery blockers before starting the document pass. Include the helper's evidence warning count and relevant paths. The review's Overview has the full list. For a missing, stale, or unreadable receipt, report the affected path and use `migrate <task>` for authorized reconciliation.
+3. [Gather project context](#gather-project-context) in the returned workdir. Resolve relative Markdown links from the document that contains them and structured evidence paths from the workdir. Summarize what you learned, any documents you could not read, and the next action with its owner. Use `status` to inspect an existing Overdrive queue or `groom <request>` for new work. Leave roadmap, task, approval, and hook state creation to their owning procedures.
 
 ## Prepare storage
 
-1. Read applicable workspace instructions. Run the helper from the project worktree or, before Git exists, the chosen project directory. Resolve the script from the installed Overdrive package loaded by the harness.
+1. For storage-only operations such as task adoption, read applicable workspace instructions. Run the helper from the project worktree or, before Git exists, the chosen project directory. Resolve the script from the installed Overdrive package loaded by the harness.
 
    ```sh
    node "<installed-overdrive>/scripts/workspace.mjs" prepare

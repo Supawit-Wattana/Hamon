@@ -1,6 +1,6 @@
 ---
 name: overdrive-wizard
-description: Use when setting up or checking Overdrive in Codex, Claude Code, Pi, oh-my-pi, Hermes Agent, or oh-my-hermes, including after changing worktrees, launch options, or execution profiles.
+description: Use to check or set up Overdrive hooks, native delegation, and worker models in Codex, Claude Code, Pi, oh-my-pi, Hermes Agent, or oh-my-hermes.
 ---
 
 # Overdrive Wizard
@@ -9,10 +9,10 @@ Start with the process that will execute the edits. Skill loading, adapter regis
 
 | Command | Scope |
 | --- | --- |
-| `$overdrive wizard [agent]` | Inspect the selected harness. If omitted, use the current harness when identifiable. Keep project and harness configuration read-only. |
-| `$overdrive wizard setup <agent>` | Configure the named harness within the requested scope, then verify and report. |
+| `$overdrive wizard [agent]` | Inspect project instructions, guardrails, native delegation, and worker models. Default to the current harness when identifiable. This command is read-only. |
+| `$overdrive wizard setup --agent <name>` | Inspect first, then set up project instructions and the selected adapter within scope. Offer separate choices for the bundled playbook and worker model changes. |
 
-Accept `codex`, `claude-code`, `pi`, `oh-my-pi` (or `omp`), `hermes` (Hermes Agent), and `oh-my-hermes`. Accept the corresponding display names. If the executor is unclear, report what can be inspected and ask the user to identify the target before changing configuration.
+Accept `wizard setup <agent>` as an alias. Select `codex`, `claude-code`, `pi`, `oh-my-pi` (or `omp`), `hermes` (Hermes Agent), or `oh-my-hermes`. Accept the corresponding display names. If the executor is unclear, report what can be inspected and ask the user to identify the target before changing configuration.
 
 ## Inspect the executing environment
 
@@ -27,11 +27,19 @@ Accept `codex`, `claude-code`, `pi`, `oh-my-pi` (or `omp`), `hermes` (Hermes Age
 
    The helper reports the supplied observations. Verify discovery, registration, and trust in the native harness.
 
+5. Follow [multi-agent discovery](references/multi-agent-setup.md#inspect-delegation) for the selected executor. Report configuration, active-session availability, and worktree verification separately. Include the configured and observed worker models when evidence is available.
+6. Check the root `AGENTS.md` using [project instruction inspection](../../references/guardrail-hook.md#project-instructions). Verify whether the effective session loads the block if you can observe its instructions.
+
 ## Set up the selected harness
+
+For a model-only request, inspect the target and go directly to [Configure worker models](references/worker-models.md#configure-worker-models).
 
 1. Inspect first. If the package is missing and installation is in scope, pass `--agent <agent>` and the intended scope to the installer. Select the execution profile for Hermes and oh-my-hermes. Preserve local or differing installations and report conflicts. [Project-local install instructions](https://github.com/Supawit-Wattana/hamon#install-in-one-project)
 2. Follow the selected adapter's [registration instructions](../../references/guardrail-hook.md#register-in-your-harness). Reuse an existing matching registration. Merge only the authorized hook entry into existing Codex or Claude Code settings, preserving unrelated entries. For a session launched with a Claude Code preset or Pi-family extension, use the documented runtime option. For Hermes, preserve existing profile files and plugin links and enable the plugin in the execution profile. Leave a conflicting entry in place until its owner resolves it. Route any interactive trust, restart, or reload step to the person who can perform it.
-3. Repeat inspection after registration or reload. Keep active guardrail state, the standing worktree policy, gate evidence, source files, tests, and Git refs unchanged during harness setup.
+3. Apply the [append-only project instructions](../../references/guardrail-hook.md#project-instructions) in the selected worktree. Create `AGENTS.md` if absent. Skip this edit when the user requests account-only setup.
+4. Repeat inspection after registration or reload. Keep active guardrail state, the standing worktree policy, gate evidence, source files, tests, and Git refs unchanged during harness setup.
+5. Offer the [multi-agent playbook opt-in](references/multi-agent-setup.md#enable-the-playbook) for the detected harness, profile, and worktree. Obtain a separate yes before writing the binding. Continue the ordinary setup and report the choice if the user declines.
+6. Offer [Configure worker models](references/worker-models.md#configure-worker-models) when there is a supported route or the user requests a model change. Preview the exact native change and get separate approval before applying it.
 
 ## Verify and report
 
@@ -39,4 +47,4 @@ For read-only inspection, use any existing native results that match the adapter
 
 For oh-my-hermes, identify the actual worker and profile from a completed agent-board task before reporting live routing as verified. A native Hermes worker-profile check establishes discovery and enforcement for that profile and worktree. [Agent board reference](https://github.com/rlaope/oh-my-hermes/blob/main/docs/AGENT-BOARD.md)
 
-Report the harness and profile, worktree, skill availability, adapter registration and trust, policy mode, covered edit tools, and observed verification result. Give the next action and its owner. Stop after the report.
+Report the harness and profile, worktree, skill availability, project instruction status and observed loading, adapter registration and trust, policy mode, covered edit tools, and observed verification result. Include the multi-agent binding, discovered workers or candidates, configured versus observed models, live availability, and verification evidence or missing check. Give the next action and its owner. Stop after the report.

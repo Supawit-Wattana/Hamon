@@ -23,6 +23,16 @@ export async function entries(path) {
   return path ? readdir(path, {withFileTypes: true}) : [];
 }
 
+export async function evidenceEntries(root, path, warnings) {
+  try {
+    return await entries(await directories(root, path));
+  } catch (error) {
+    if (!warnings) throw error;
+    warnings.push('Unreadable evidence directory: ' + path);
+    return [];
+  }
+}
+
 export async function directFile(path) {
   const stat = await lstat(path).catch(error => {
     if (error.code === 'ENOENT') return null;

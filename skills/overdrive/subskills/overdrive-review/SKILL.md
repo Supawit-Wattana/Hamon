@@ -5,9 +5,10 @@ description: Use when Overdrive presents a roadmap, task plan, system design, or
 
 # Hamon Overdrive Review
 
-Use the active worktree’s [workspace review](../../references/workspace-review.md) at `.overdrive/review/index.html`. Link the relevant tab and identify the exact revision or candidate. Use the existing roadmap, task record, and frozen evidence to verify what was reviewed and decided.
+Use the active worktree’s [workspace review](../../references/workspace-review.md) at `.overdrive/review/index.html`. Link the exact tab and revision. Apply the [Review UI guardrails](../../references/workspace-review.md#review-ui-guardrails) at the owning gate.
 
 - **Grooming** presents the exact proposed roadmap, its Mermaid diagram, and the Approve and Quality rules. Follow [Roadmap Review](references/roadmap.md).
+- **Roadmap view corrections** start with the saved revision and its evidence. Follow [Correct the Roadmap view](references/roadmap.md#correct-the-roadmap-view).
 - **Planning** presents the exact draft, its scope, and required checks in the [Plan tab](../../references/workspace-review.md#plan-review).
 - **Design** follows [Prepare the system design review](../../references/workspace-review.md#prepare-the-system-design-review) to present the exact revision, decision, affected paths, and planned verification.
 - **Delivery** prepares and verifies the architecture snapshot for the exact candidate before the Quality review. Follow [Prepare the architecture review](references/architecture.md#prepare-the-architecture-review).

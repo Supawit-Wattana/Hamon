@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { checkRoadmapApproval, embeddedSnapshot, proof, repoJson, repoPath, roadmapSourceModel, verifyProof } from './evidence.mjs';
-import { directories, directFile, entries, writeReview } from './render-review.mjs';
+import { directories, directFile, evidenceEntries, writeReview } from './render-review.mjs';
+import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
 import { workflowFolder } from './task-checkpoint.mjs';
 
 export const roadmapFolder = '.overdrive/evidence/roadmap-review';
@@ -45,11 +46,11 @@ export function verifyRoadmapAcceptance(root, reference) {
 
 export async function readWorkflowRecords(root, warnings) {
   const records = new Map();
-  for (const file of await entries(await directories(root, workflowFolder))) {
+  for (const file of await evidenceEntries(root, workflowFolder, warnings)) {
     if (!file.isFile() || !file.name.endsWith('.json')) continue;
     const path = workflowFolder + '/' + file.name;
     try { records.set(path, repoJson(root, path)); }
-    catch { warnings.push('Unreadable workflow evidence: ' + path); }
+    catch { warnings?.push('Unreadable workflow evidence: ' + path); }
   }
   return records;
 }
@@ -57,10 +58,10 @@ export async function readWorkflowRecords(root, warnings) {
 export async function readAcceptedRoadmaps(root, records, warnings) {
   const accepted = new Map();
   const standalone = new Set();
-  for (const group of await entries(await directories(root, roadmapFolder))) {
+  for (const group of await evidenceEntries(root, roadmapFolder, warnings)) {
     if (!group.isDirectory()) continue;
     const folder = roadmapFolder + '/' + group.name;
-    for (const file of await entries(await directories(root, folder))) {
+    for (const file of await evidenceEntries(root, folder, warnings)) {
       if (!file.name.endsWith('-approval.json')) continue;
       const path = folder + '/' + file.name;
       try {
@@ -92,13 +93,16 @@ export async function saveRoadmapAcceptance(root, artifactPath, approval) {
   const roadmap = {id: model.version, source: model.sourceProof, artifact, approval: {by, reference, sha256, artifactSha256}};
   acceptedRoadmap(root, roadmap);
   const path = acceptancePath(roadmap);
-  const accepted = await readAcceptedRoadmaps(root, await readWorkflowRecords(root, []), []);
+  const accepted = await readAcceptedRoadmaps(root, await readWorkflowRecords(root), []);
   if ([...accepted.values()].some(item => acceptancePath(item.roadmap) === path && !sameRoadmap(item.roadmap, roadmap))) {
     throw new Error('This roadmap version is already accepted. Propose an amendment with a new version.');
   }
   const filename = join(root, path);
-  if (!await directFile(filename) && !roadmapSourceModel(root, roadmap.source)) {
-    throw new Error('New acceptance requires a canonical overdrive-roadmap block in the roadmap source');
+  if (!await directFile(filename)) {
+    if (!roadmapSourceModel(root, roadmap.source)) {
+      throw new Error('New acceptance requires a canonical overdrive-roadmap block in the roadmap source');
+    }
+    requireReviewItems(root, frozenReviewItem('roadmap', 'Roadmap round', artifact));
   }
   await writeReview(filename, JSON.stringify(roadmap, null, 2) + '\n');
   return {roadmap, acceptance: proof(root, path)};

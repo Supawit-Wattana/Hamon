@@ -24,6 +24,16 @@ Use one short walkthrough in the Roadmap Review message. Lead with the version, 
 
 Capture decisions in the source record and [save explicit acceptance](../../../references/workflow-evidence.md#roadmap-acceptance) before planning. Bind the exact source and artifact digests and keep earlier snapshots in history.
 
+## Correct the Roadmap view
+
+Before making a correction, identify the exact roadmap version and review round. Compare the reported problem with the proved roadmap section, its frozen snapshot, and the saved acceptance when applicable.
+
+- **Display or refresh issue.** When the saved evidence is correct, limit the correction to the generated view. [Refresh and reload the shared page](../../../references/workspace-review.md#refresh-the-review-page), then open the same revision and check the affected details against its evidence. If the mismatch persists, diagnose the renderer and route any needed code change through the owning repository workflow. Preserve the roadmap source, revision ID, frozen snapshot, approvals, task bindings, and checkpoints.
+- **Roadmap content issue.** When the source needs a correction, update the canonical roadmap block and align the surrounding Markdown and Mermaid. Keep the version ID for a pending draft and save a new review round. For an accepted roadmap, preserve the accepted version and its evidence and propose a new revision. Build and refresh the exact snapshot before presenting the correction for acceptance. [Draft and approved versions](../../../references/task-state.md#draft-and-approved-versions) · [Roadmap acceptance](../../../references/workflow-evidence.md#roadmap-acceptance)
+- **Missing or unverifiable evidence.** Keep the affected item unverified. Report the evidence gap and its owner, and recover the matching proof or return to Roadmap Review for a new decision.
+
+In a standalone read-only review, report the mismatch, the affected revision, and the next action and owner.
+
 ## Viewer input
 
 Put one JSON object in a fenced `overdrive-roadmap` block in the marked roadmap section. Author the task criteria, decisions, and gate rules in that block. Use the surrounding Markdown for the outcome, rationale, and Mermaid diagram. For new acceptance, the frozen viewer model must match the block. Older accepted artifacts stay at their saved paths.
@@ -34,6 +44,7 @@ Put one JSON object in a fenced `overdrive-roadmap` block in the marked roadmap 
 | `revisionDate` | Recorded ISO date or UTC timestamp. Supply for custom version IDs so the workspace can order accepted revisions within the stream. Standard revisions use numeric order from their `R<number>` prefix. |
 | `scope` | `in` and `out` arrays of plain text. The scratch `sourceProof` wraps the canonical model's Markdown and section markers. |
 | `state` | `proposed` or `accepted` as recorded for this version |
+| `paperOnly` | Optional boolean. `true` holds delivery even if the revision has a recorded acceptance. |
 | `git` | Object with `endpoint` text and `state` of `proposed` or `agreed` |
 | `tasks` | Objects with `id`, `title`, `summary`, `owner`, `priority`, `status`, `dependencies`, and `acceptance` |
 | `gates.approve`, `gates.quality` | Rules with `title`, `applies`, `pass`, `evidence`, `decider`, and `onFail`. Each new Quality rule adds an `id`, a `tasks` array (empty for all tasks), and `enforceAt` set to `test-first`, `implementation-exit`, or `quality-gate`. A `test-first` rule requires `guardrail` set to `red-evidence` or `protected-tests`. Add `testTargets` for named test counts and `decisionBy` on final Quality rules requiring a human decision. [Numeric targets](../../../references/grooming.md#quality-gate-metrics) · [Named test targets](../../../references/test-design.md#record-named-test-results) |

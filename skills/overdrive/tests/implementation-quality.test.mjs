@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const refresh = fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url));
+const reviewPage = '.overdrive/review/index.html';
 const baseRule = {title: 'Verify delivery', applies: 'Before delivery', pass: '1/1 approvals or checks',
   evidence: 'Saved result', decider: 'Owner', onFail: 'Return to implementation'};
 
@@ -63,7 +65,7 @@ function fixture(t) {
     record.plan.approval.termsSha256 = run('terms', 'receipt.json').sha256;
     save();
   };
-  return {run, node, write, record, save, approve, freeze, rules};
+  return {run, node, write, read: path => readFileSync(join(cwd, path), 'utf8'), record, save, approve, freeze, rules};
 }
 
 test('binds each task’s accepted Quality timing to its plan and requires a local exit verifier', t => {
@@ -173,9 +175,11 @@ test('a current human request for changes blocks Quality and an otherwise valid 
     by: 'Owner', reference: 'Fixture human decision'});
 });
 
-test('new delivery requires a baseline map, candidate review and findings before handoff', t => {
+test('new delivery requires exact Plan, Blueprint and candidate Review UI evidence before handoff', t => {
   const f = fixture(t);
-  f.record.schemaVersion = 4;
+  f.record.schemaVersion = 5;
+  f.record.roadmap.artifact = f.freeze(f.rules, '.overdrive/evidence/roadmap-review/reports/R1/index.html');
+  f.record.roadmap.approval.artifactSha256 = f.record.roadmap.artifact.sha256;
   f.record.quality.productionPaths = [];
   f.record.quality.nonCodePaths = ['src'];
   f.record.quality.decisionBy = 'Owner';
@@ -184,7 +188,21 @@ test('new delivery requires a baseline map, candidate review and findings before
   const checks = '.overdrive/evidence/workflow/T1-checks.json';
   const arch = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-architecture.mjs', import.meta.url));
   f.write(workflowPath, f.record);
+  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Plan/i);
+  f.write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['tests/**'], production_patterns: ['src/**']});
+  assert.throws(() => f.run('activate', workflowPath), /Review UI.*Plan/i);
+  f.node(refresh);
   assert.equal(f.run('approval', workflowPath).implementationMap, false);
+  assert.equal(f.run('activate', workflowPath).task, 'T1');
+  f.run('release', workflowPath);
+  f.write('plan.md', '# Revised export plan\n');
+  f.record.plan.source = f.run('proof', 'plan.md');
+  f.record.plan.approval.sha256 = f.record.plan.source.sha256;
+  f.approve();
+  f.write(workflowPath, f.record);
+  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Plan/i);
+  f.node(refresh);
+  const planPage = f.read(reviewPage);
   assert.throws(() => f.run('implementation-exit', workflowPath), /implementation map/i);
   const model = {task: 'T1', plan: 'P1', workflow: workflowPath, title: 'Export',
     summary: 'Export rows', nodes: [
@@ -197,6 +215,9 @@ test('new delivery requires a baseline map, candidate review and findings before
     f.node(arch, '--implementation', 'map.json'))[1];
   f.record.architecture = {implementation: f.run('proof', mapPath)};
   f.write(workflowPath, f.record);
+  f.write(reviewPage, planPage);
+  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Blueprint/i);
+  f.node(refresh);
   assert.equal(f.run('approval', workflowPath).implementationMap, true);
   f.write('tests/new.mjs', '// new coverage fixture\n');
   assert.throws(() => f.node(arch, '--implementation', 'map.json'), /before.*edit/i);
@@ -208,6 +229,7 @@ test('new delivery requires a baseline map, candidate review and findings before
   f.write(checks, [local, review].map(item => ({...item, source: f.run('proof', item.reference)})));
   assert.equal(f.run('implementation-exit', workflowPath, checks).ready, true);
   assert.throws(() => f.run('quality', workflowPath, checks), /candidate architecture review/i);
+  const blueprintPage = f.read(reviewPage);
   const candidatePath = '.overdrive/evidence/architecture-review/T1/candidate/index.html';
   f.write('map.json', {...model, changes: [{path: 'tests/new.mjs', status: 'added'}],
     nodes: [...model.nodes, {id: 'test', kind: 'file', component: 'export', path: 'tests/new.mjs',
@@ -236,6 +258,13 @@ test('new delivery requires a baseline map, candidate review and findings before
     outcome: 'approved', by: 'Owner', reference: 'Fixture approval of the candidate'});
   const qualityDecision = f.run('proof', decisionPath);
   saveCheckpoint({...checkpoint, qualityDecision});
+  f.write(reviewPage, blueprintPage);
+  assert.throws(() => f.run('quality', workflowPath, checks), /Review UI.*candidate/i);
+  f.node(refresh);
+  assert.equal(f.run('quality', workflowPath, checks).ready, true);
+  saveCheckpoint({...checkpoint, qualityDecision, next: 'Resume with the exact review'});
+  assert.throws(() => f.run('quality', workflowPath, checks), /Review UI.*stale.*candidate checkpoint/i);
+  f.node(refresh);
   assert.equal(f.run('quality', workflowPath, checks).ready, true);
   const handoff = {workflow: workflowPath, checks, candidate};
   f.write('handoff.json', handoff);
@@ -245,6 +274,7 @@ test('new delivery requires a baseline map, candidate review and findings before
   const handoffPath = '.overdrive/evidence/workflow/T1-handoff.json';
   f.write(handoffPath, {...handoff, findings, qualityDecision});
   saveCheckpoint({...checkpoint, qualityDecision, stage: 'done', status: 'done', handoff: handoffPath});
+  f.write(reviewPage, '<h1>Archived worktree</h1>');
   assert.equal(f.run('handoff', handoffPath).completed, true);
   assert.equal(f.run('checkpoint', 'T1').handoff.state, 'verified');
   assert.deepEqual(f.run('checkpoint').unfinished, []);

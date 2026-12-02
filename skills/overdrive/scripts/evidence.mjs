@@ -485,7 +485,7 @@ function planDesignApproval(root, record, reviewed) {
 }
 
 export function termsDigest(record, qualityRoadmapDigest, designApproval) {
-  if (record.schemaVersion !== undefined && ![2, 3, 4].includes(record.schemaVersion)) {
+  if (record.schemaVersion !== undefined && ![2, 3, 4, 5].includes(record.schemaVersion)) {
     throw new Error('Unsupported workflow schemaVersion');
   }
   const current = record.schemaVersion >= 2;
@@ -493,6 +493,9 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
     ? assertText(record.quality.decisionBy, 'approved Quality decision reviewer') : undefined;
   const scope = normalizeScope(record.plan?.scope);
   const endpoint = assertText(record.plan?.endpoint, 'Git endpoint');
+  if (record.plan.paperOnly !== undefined && typeof record.plan.paperOnly !== 'boolean') {
+    throw new Error('Plan paperOnly must be a boolean');
+  }
   const checks = record.quality?.checks;
   if (!Array.isArray(checks) || !checks.length || new Set(checks).size !== checks.length) {
     throw new Error('Specify distinct required Quality check IDs');
@@ -545,6 +548,7 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
   }
   return sha256(JSON.stringify({task: assertText(record.task, 'task ID'),
     roadmap: assertText(record.roadmap?.id, 'roadmap version'), plan: assertText(record.plan?.id, 'plan version'),
+    ...(record.plan.paperOnly === undefined ? {} : {paperOnly: record.plan.paperOnly}),
     scope, endpoint, endpointKind, checks: checks.map(id => assertText(id, 'check ID')).sort(),
     allowLegacyDisposition: record.quality.allowLegacyDisposition === true, inventory: record.inventory,
     ...(verifiers === undefined ? {} : {verifiers}),
@@ -570,6 +574,9 @@ function reviewedRoadmap(root, roadmap) {
     throw new Error('Roadmap viewer does not match the approved source revision');
   }
   if (canonical) checkRoadmapProjection(reviewed, canonical);
+  if (reviewed.paperOnly !== undefined && typeof reviewed.paperOnly !== 'boolean') {
+    throw new Error('Roadmap paperOnly must be a boolean');
+  }
   return reviewed;
 }
 
@@ -582,6 +589,7 @@ export function checkRoadmapApproval(root, roadmap) {
 }
 
 export function roadmapTaskBlocker(roadmap, task) {
+  if (roadmap.paperOnly) return 'Promote the paper-only roadmap before delivery';
   if (!['ready', 'in-progress'].includes(task.status)) {
     return 'Task ' + task.id + ' is not eligible for delivery (roadmap status: ' + task.status + ')';
   }
@@ -657,6 +665,7 @@ export function checkApprovals(root, record, {live = false} = {}) {
   if (live) {
     const blocker = roadmapTaskBlocker(reviewed, task);
     if (blocker) throw new Error(blocker);
+    if (plan.paperOnly === true) throw new Error('Promote the paper-only plan before delivery');
   }
   const dependencies = task.dependencies;
   if (!Array.isArray(dependencies) || dependencies.some(id =>
@@ -676,6 +685,7 @@ export function checkApprovals(root, record, {live = false} = {}) {
     throw new Error('A carried-forward task must be a prerequisite in the accepted roadmap');
   }
   const approved = {task: record.task, roadmap: roadmap.id, plan: plan.id, dependencies,
+    ...(reviewed.paperOnly || plan.paperOnly ? {paperOnly: true} : {}),
     scope: normalizeScope(plan.scope), termsSha256: plan.approval.termsSha256,
     base: record.inventory.base, startingFiles: record.inventory.files.map(file => repoPath(file.path)),
     roadmapSha256: roadmap.source.sha256, planSha256: plan.source.sha256,

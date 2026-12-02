@@ -336,6 +336,12 @@
       return 'neutral';
     }
     function mapProgression(snapshot) {
+      if (snapshot.paperOnly) return badge('Paper-only', 'attention');
+      if (mode === 'plan' && snapshot.readiness) {
+        const kind = {'Ready to implement': 'positive', 'In delivery': 'positive', Paused: 'attention',
+          Blocked: 'destructive', Unverified: 'attention'}[snapshot.readiness] || 'neutral';
+        return badge(snapshot.readiness, kind);
+      }
       if (snapshot.planReadiness) return badge(snapshot.planReadiness, snapshot.kind);
       if (snapshot.handoff) return badge('Handed off', 'positive');
       if (snapshot.status === 'Passed') return badge(snapshot.status, snapshot.kind);
@@ -352,7 +358,7 @@
       const heading = element('h3', '', title);
       heading.id = 'ov-open-' + name;
       group.setAttribute('aria-labelledby', heading.id);
-      const rows = element('div');
+      const rows = element('div', 'ov-open-items');
       group.append(heading, rows);
       const pageSize = 3;
       const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
@@ -411,11 +417,12 @@
       renderPage();
       return group;
     }
-    function openItemsPanel(roadmap, designs, architecture, plans) {
+    function openItemsPanel(roadmaps, designs, architecture, plans) {
       const decisions = [];
       const issues = [];
-      if (roadmap) {
-        const context = 'Roadmap ' + snapshotLabel(roadmap) + ' · ' + roadmap.status;
+      for (const roadmap of roadmaps) {
+        const context = 'Roadmap ' + snapshotLabel(roadmap) + ' · ' + roadmap.status +
+          (roadmaps.length > 1 ? ' · ' + roadmap.label : '');
         const target = {tab: 'roadmap', revision: roadmap.id};
         for (const decision of roadmap.review.decisions) {
           decisions.push({...target, title: decision.question, context: context + ' · ' + decision.owner,
@@ -519,12 +526,16 @@
         group => group.dataset.group)) : new Set();
       history.dataset.historyMode = mode;
       history.dataset.selectedRevision = selected.id;
+      const isWorking = item => working.has(item.id);
+      const ordered = Array.from(Map.groupBy(snapshots, revisionGroup), ([id, items]) => ({
+        id, items, inProgress: items.some(isWorking),
+      })).sort((a, b) => Number(b.inProgress) - Number(a.inProgress));
       const groups = [];
-      for (const [id, items] of Map.groupBy(snapshots, revisionGroup)) {
+      for (const {id, items, inProgress} of ordered) {
         const group = element('details', 'ov-history-group');
         group.dataset.group = id;
         const activeGroup = id === revisionGroup(selected);
-        group.open = activeGroup || expanded.has(id);
+        group.open = activeGroup || expanded.has(id) || (!sameMode && inProgress);
         group.toggleAttribute('data-selected', activeGroup);
         const heading = element('summary', 'cursor-interaction');
         const title = element('span', 'ov-history-identity');
@@ -534,17 +545,18 @@
         if (commonTitle && commonTitle !== label) title.append(element('span', 'ov-time', commonTitle));
         const meta = element('span', 'ov-history-meta');
         meta.append(element('span', 'ov-time', items.length + (items.length === 1 ? ' revision' : ' revisions')));
-        if (items.some(item => working.has(item.id))) meta.append(workInProgressBadge());
+        if (items[0].time) meta.append(revisionTimestamp(items[0].time));
+        if (inProgress) meta.append(workInProgressBadge());
         heading.append(icon('chevron-right'), title, meta);
         const revisions = element('div', 'ov-history-revisions');
-        for (const item of items) {
+        for (const item of items.toSorted((a, b) => Number(isWorking(b)) - Number(isWorking(a)))) {
           const activeRevision = item.id === selected.id;
           const option = button('ov-revision', activeRevision);
           option.dataset.revision = item.id;
           const revisionMeta = element('span', 'ov-pair ov-revision-meta');
           const statuses = element('span', 'ov-revision-status');
           statuses.append(badge(item.status, item.kind));
-          if (working.has(item.id)) statuses.append(workInProgressBadge());
+          if (isWorking(item)) statuses.append(workInProgressBadge());
           revisionMeta.append(withIcon(activeRevision ? 'check' : 'git-commit-horizontal',
             element('strong', '', snapshotLabel(item))), statuses);
           option.append(revisionMeta);
@@ -716,6 +728,7 @@
     }
     function mapReviewQueue() {
       const roadmap = latestBy(states.roadmap.snapshots.filter(item => item.status === 'Draft'), 'group');
+      const plan = latestBy(states.plan.snapshots, 'task').filter(item => item.status === 'Draft');
       const design = latestBy(states.design.snapshots, 'group')
         .filter(item => ['In review', 'Changes requested', 'Reviewer mismatch', 'Source unverified', 'Trace unverified'].includes(item.status));
       const latestPlans = latestBy(states.infrastructure.snapshots.filter(item => item.scope && item.sources.plan), 'scope');
@@ -725,15 +738,14 @@
       const activeCandidate = states.architecture.snapshots.find(item => item.id === checkpoint?.architecture);
       const architecture = activeCandidate && !activeCandidate.handoff && checkpoint.stage !== 'done' && checkpoint.status !== 'done'
         ? [activeCandidate] : [];
-      return {roadmap, design, architecture, infrastructure, activeCandidate, latestPlans};
+      return {roadmap, plan, design, architecture, infrastructure, activeCandidate, latestPlans};
     }
     function showOverview() {
       const roadmap = states.roadmap;
       const current = roadmap.snapshots.find(item => item.id === evidence.governingRoadmap);
       const checkpoint = evidence.currentTask;
-      const latestTaskPlans = latestBy(states.plan.snapshots, 'task');
       const currentPlan = states.plan.snapshots.find(item => item.id === checkpoint?.plan);
-      const {roadmap: drafts, design: designs, infrastructure, activeCandidate, latestPlans} = mapReviewQueue();
+      const {roadmap: drafts, plan: draftPlans, design: designs, infrastructure, activeCandidate, latestPlans} = mapReviewQueue();
       const architecture = activeCandidate || states.architecture.snapshots.find(item => item.phase !== 'implementation' && !item.handoff);
       const local = states.infrastructure.snapshots.some(item => item.scope);
 
@@ -746,13 +758,11 @@
 
       const pending = element('section', 'ov-home-section');
       const pendingPanel = element('div', 'ov-panel ov-review-queue');
-      const [draft] = drafts;
-      if (draft) pendingPanel.append(overviewRow({
+      for (const draft of drafts) pendingPanel.append(overviewRow({
         type: 'Roadmap', title: draft.label, context: snapshotLabel(draft), evidence: draft.note,
         status: draft.status, kind: draft.kind, tab: 'roadmap', revision: draft.id, action: 'Review roadmap',
       }));
-      for (const plan of latestTaskPlans) {
-        if (plan.status !== 'Draft') continue;
+      for (const plan of draftPlans) {
         pendingPanel.append(overviewRow({
           type: 'Plan', title: plan.label, context: snapshotLabel(plan), evidence: plan.note, status: plan.status,
           kind: plan.kind, tab: 'plan', revision: plan.id, inspector: 'details', action: 'Review plan',
@@ -814,7 +824,9 @@
       changes.append(element('h2', '', 'Current code changes'), summary);
       home.append(changes);
       showOverviewChanges();
-      home.append(pending, openItemsPanel(draft || current, designs, architecture, latestPlans));
+      const openRoadmaps = latestBy([...drafts, ...(current ? [current] : []),
+        ...roadmap.snapshots.filter(item => item.status === 'Accepted')], 'group');
+      home.append(pending, openItemsPanel(openRoadmaps, designs, architecture, latestPlans));
       if (evidence.warnings.length) home.append(section('Evidence that could not be loaded',
         ...evidence.warnings.map(warning => element('p', '', warning))));
       paintIcons(home);
@@ -1084,6 +1096,8 @@
       }
 
       const approve = [['Decision', snapshot.approval || (reviewingPlan ? snapshot.status : 'No Approve decision recorded')]];
+      if (reviewingPlan && snapshot.readiness) approve.push(['Delivery readiness', snapshot.readiness]);
+      if (reviewingPlan && snapshot.readinessReason) approve.push(['Reason', snapshot.readinessReason]);
       if (snapshot.plan) approve.push(['Task plan', snapshot.plan]);
       approve.push(...declaredGateFacts(reviewingPlan || reviewingDesign ? rules.approve?.filter(rule =>
         !rule.tasks?.length || rule.tasks.includes(snapshot.task)) : rules.approve));
@@ -1094,7 +1108,7 @@
       if (snapshot.qualityCandidate) quality.push(['Workflow candidate', snapshot.qualityCandidate]);
       if (reviewingDesign) quality.push(['Implementation evidence', 'No implementation candidate linked']);
       else if (!reviewingPlan) quality.push(['Check results', snapshot.fields['Workflow verification'] || snapshot.fields.Verification]);
-      if (snapshot.readiness) quality.push(['Gate verification', snapshot.readiness]);
+      if (!reviewingPlan && snapshot.readiness) quality.push(['Gate verification', snapshot.readiness]);
       if (snapshot.sources) {
         quality.push(
           ['Terraform plan', snapshot.sources.plan || 'Unavailable'],
@@ -1882,7 +1896,7 @@
       const label = snapshotLabel(snapshot);
       part('snapshot-heading').textContent = comparing ? snapshotLabel(prior) + ' → ' + label : label;
       const status = part('map-status');
-      status.hidden = mode === 'plan' || Boolean(comparing);
+      status.hidden = Boolean(comparing);
       part('map-wip').hidden = Boolean(comparing) || !working.has(snapshot.id);
       if (!status.hidden) {
         const pill = mapProgression(snapshot);
@@ -1943,8 +1957,9 @@
         const content = !snapshot.body ? element('p', 'ov-home-empty', 'The plan text could not be verified.') :
           selection.view === 'source' ? element('pre', 'ov-plan-text', snapshot.body) : planDocument(snapshot.body);
         body.replaceChildren(content);
-        part('caption').textContent = snapshot.issue || '';
-        part('caption').hidden = !snapshot.issue;
+        const note = snapshot.readinessReason || snapshot.issue;
+        part('caption').textContent = note || '';
+        part('caption').hidden = !note;
       } else {
         const active = snapshot.nodes.find(node => node.id === selection.node)?.id || snapshot.nodes[0]?.id;
         inspectorSelection = {...selection, node: active};
@@ -1997,10 +2012,9 @@
       if (!control || !root.contains(control) || control.getAttribute('aria-disabled') === 'true') return;
       const selection = selections[mode];
       if (control.dataset.mode) {
-        const fromTrace = mode === 'traceability';
         mode = control.dataset.mode;
         if (mode === 'traceability') traceLocation();
-        else if (fromTrace) history.pushState(null, '', '#' + mode);
+        else if (location.hash.split('?', 1)[0] !== '#' + mode) history.pushState(null, '', '#' + mode);
         render();
       } else if (control === part('open-trace')) {
         const snapshot = states[mode]?.snapshots.find(item => item.id === selection.id);
@@ -2151,7 +2165,7 @@
           [source, await readSource(file, sourceLabels[source])])));
         const projection = readSources(sources, documents, {transientAttributes: true});
         const id = 'LOCAL-' + ++localCount;
-        const snapshot = makeSnapshot(projection, {id, scope});
+        const snapshot = makeSnapshot(projection, {id, scope, time: new Date().toISOString()});
         states.infrastructure.snapshots.unshift(snapshot);
         Object.assign(selections.infrastructure, {id, comparison: null, view: 'snapshot', flow: 0, step: 0,
           flowInspector: null, node: snapshot.nodes[0]?.id, inspector: 'details'});

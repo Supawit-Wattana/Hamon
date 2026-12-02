@@ -83,6 +83,9 @@ function validate(roadmap) {
     }
   }
   allowed(roadmap.state, 'Roadmap.state', ['proposed', 'accepted']);
+  if (roadmap.paperOnly !== undefined && typeof roadmap.paperOnly !== 'boolean') {
+    throw new Error('Roadmap.paperOnly must be a boolean');
+  }
   textFields(roadmap.git, 'Roadmap.git', ['endpoint']);
   allowed(roadmap.git.state, 'Roadmap.git.state', ['proposed', 'agreed']);
 

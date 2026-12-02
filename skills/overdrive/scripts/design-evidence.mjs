@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { designDecision, designReviewers, designTraces, embeddedSnapshot, frozenDesign, proof, repoPath, sha256,
   verifyProof } from './evidence.mjs';
-import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
+import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
+import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
 
 const storage = '.overdrive/evidence/design-review';
 const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -154,9 +155,9 @@ function projectedDesignDecision(decision, road, task) {
 
 export async function readDesignEvidence(root, roadmap, warnings) {
   const found = [];
-  for (const task of (await entries(await directories(root, storage))).filter(item => item.isDirectory() && safeName.test(item.name))) {
+  for (const task of (await evidenceEntries(root, storage, warnings)).filter(item => item.isDirectory() && safeName.test(item.name))) {
     const folder = storage + '/' + task.name;
-    for (const file of await entries(await directories(root, folder))) {
+    for (const file of await evidenceEntries(root, folder, warnings)) {
       const revision = file.name.slice(0, -5);
       if (!file.isFile() || !file.name.endsWith('.json') || !safeName.test(revision)) continue;
       const path = folder + '/' + file.name;
@@ -257,9 +258,14 @@ async function main([mode, task, revision, input, ...extra]) {
       const reviewer = designReviewers(roadmap).get(task);
       if (reviewer !== undefined && decision.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
     }
-    const decisionFolder = await directories(root, folder + '/decisions', true);
-    const decisionPath = join(decisionFolder, revision + '.json');
-    await directFile(decisionPath);
+    const decisionDirectory = folder + '/decisions';
+    await directories(root, decisionDirectory);
+    const decisionPath = join(root, decisionDirectory, revision + '.json');
+    if (!await directFile(decisionPath)) {
+      requireReviewItems(root, frozenReviewItem('design', 'Design revision',
+        {path: folder + '/' + revision + '.json', sha256: decision.designSha256}));
+    }
+    await directories(root, decisionDirectory, true);
     result = await writeReview(decisionPath, reviewJson(decision) + '\n');
   }
   console.log(result + ' ' + (mode === 'record' ? 'design ' : 'decision for ') + path);

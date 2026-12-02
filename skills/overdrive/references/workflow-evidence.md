@@ -6,7 +6,7 @@ Run the Node.js helper from the project or Git worktree root. Replace `<installe
 workflow="<installed-overdrive>/scripts/workflow.mjs"
 ~~~
 
-Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the same draft record during review and leave `plan.approval` unset until the human approves. Preserve earlier approved receipts with their original inventory and digests. Use `schemaVersion: 4` for new and revised terms. Schema 4 requires a candidate findings proof at Quality and handoff. [Draft and approved versions](task-state.md#draft-and-approved-versions)
+Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the draft in place and leave `plan.approval` unset until the human approves. Preserve earlier receipts and digests. Use `schemaVersion: 5` for new and revised terms. Schema 5 adds the [Review UI guardrails](workspace-review.md#review-ui-guardrails) to the findings requirement from schema 4. [Draft and approved versions](task-state.md#draft-and-approved-versions)
 
 ## Roadmap review and Approve
 
@@ -54,10 +54,10 @@ The receipt uses these fields. Each proof is the JSON object printed by proof. T
 
 | Field | Content |
 |---|---|
-| schemaVersion | `4` for new or revised terms |
+| schemaVersion | `5` for new or revised terms |
 | task | Stable task ID |
 | roadmap | id, source proof, artifact proof for the whole HTML, and approval with by, reference, sha256 for the source, and artifactSha256 |
-| plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, `design.artifact` for a linked Design with traceability or required approval, `design.decision` when the roadmap requires it, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
+| plan | id, source proof, scope array, endpoint, endpointKind, optional `paperOnly` boolean bound to the terms, optional adoptPreexisting and carryForwardPrerequisites arrays, `design.artifact` for a linked Design with traceability or required approval, `design.decision` when the roadmap requires it, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
 | inventory | Unchanged output of capture for plan.scope |
 | quality | Required `checks`, matching `verifiers` (`command`, `job`, or `reviewer`), `testPaths`, and `productionPaths`. Add `nonCodePaths`, standing `policy` proof, or `allowLegacyDisposition` where applicable. Record [RED and named test targets](test-design.md#record-named-test-results). Set `decisionBy` if the roadmap requires a final human Quality decision. |
 | prerequisites | Map from each required task ID to a whole-file proof of its handoff receipt |
@@ -142,7 +142,7 @@ The commit check covers one direct child of the approved base or the first root 
 
 ## Verify a recorded handoff
 
-Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the candidate checkpoint's whole-file `findings` proof for schema 4 and its `qualityDecision` proof when recorded. The human decision is required when the terms specify `decisionBy`. Verify the receipt before saving `done/done` with its path in `handoff`.
+Save a JSON handoff receipt after checking the endpoint. Include `workflow` and `checks` paths, the `candidate` digest, and the full `commit` if the endpoint requires one. Copy the candidate checkpoint's whole-file `findings` proof for schema 4 and later, and its `qualityDecision` proof when recorded. The human decision is required when the terms specify `decisionBy`. Verify the receipt before saving `done/done` with its path in `handoff`.
 
 For a hosted endpoint, add endpoint as a proof of a saved JSON observation from the hosting service. Include kind, target, commit, candidate, reference, and state. Match target to the approved endpoint and reference to an HTTPS result in that repository. Record `published` for a push, `open` or `merged` for a pull request, or `merged` with a full mergeCommit ID for a merge. Capture the status from the authorized hosting interface. The helper validates the saved observation against the approved target and candidate.
 

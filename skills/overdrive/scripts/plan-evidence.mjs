@@ -1,5 +1,8 @@
-import { checkApprovals, checkRoadmapApproval, qualitySchedule, reviewedPlanTerms, verifyProof } from './evidence.mjs';
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
+import { checkApprovals, checkRoadmapApproval, gitBase, qualitySchedule, reviewedPlanTerms, verifyProof } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
+import { checkedApproval } from './workflow.mjs';
 
 const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const revisionOrder = new Intl.Collator('en', {numeric: true});
@@ -74,7 +77,7 @@ function planView(root, path, record, ambiguous, warnings) {
     const model = checkRoadmapApproval(root, roadmap);
     const tasks = Array.isArray(model.tasks) ? model.tasks.filter(item => item?.id === task) : [];
     if (tasks.length !== 1) throw new Error('Expected exactly one matching roadmap task.');
-    return {task: tasks[0], rules: qualitySchedule(model) ?? []};
+    return {task: tasks[0], rules: qualitySchedule(model) ?? [], paperOnly: model.paperOnly};
   });
 
   let approval;
@@ -103,9 +106,13 @@ function planView(root, path, record, ambiguous, warnings) {
   const checks = plannedChecks(record, reviewed?.rules ?? []);
   const planSha256 = digest(plan.source?.sha256);
   const roadmapVersion = text(roadmap?.id);
+  const receipt = lstatSync(join(root, path), {throwIfNoEntry: false});
+  const time = receipt?.isFile() ? receipt.mtime.toISOString() : undefined;
   return {id: path, group: task, task, plan: plan.id, version: plan.id,
+    time,
     label: text(reviewed?.task.title) ?? task, note: [task, roadmapVersion && 'Roadmap ' + roadmapVersion].filter(Boolean).join(' · '),
     status, kind: status === 'Approved' ? 'positive' : 'attention', nodes: [],
+    ...(plan.paperOnly === true || reviewed?.paperOnly ? {paperOnly: true} : {}),
     ...(body === undefined ? {} : {body}), approval, issue,
     governingRoadmap: reviewed ? roadmap.artifact.path : undefined, roadmapVersion,
     designArtifact, hasDesignProof: Boolean(plan.design),
@@ -124,7 +131,28 @@ function planView(root, path, record, ambiguous, warnings) {
   };
 }
 
-export function planReviews(root, records, warnings) {
+function planReadiness(root, record, snapshot, checkpoint, active, currentBase) {
+  if (snapshot.paperOnly) return {readiness: 'Paper-only'};
+  if (snapshot.status !== 'Approved') {
+    return {readiness: snapshot.status === 'Draft' ? 'Awaiting approval' : 'Unverified', readinessReason: snapshot.issue};
+  }
+  if (!active || checkpoint?.stage === 'done') return {readiness: 'Historical'};
+  if (checkpoint?.status === 'paused' || checkpoint?.status === 'blocked') {
+    return {readiness: checkpoint.status === 'paused' ? 'Paused' : 'Blocked',
+      readinessReason: checkpoint.blocker || checkpoint.next};
+  }
+  if (checkpoint?.stage === 'handoff') return {readiness: 'Handoff'};
+  try {
+    const approved = checkedApproval(root, record, {workflow: snapshot.id});
+    if (approved.base !== currentBase()) throw new Error('Approval is stale for the Git base');
+    return {readiness: !checkpoint?.stage || ['groom', 'plan'].includes(checkpoint.stage) ?
+      'Ready to implement' : 'In delivery'};
+  } catch (error) {
+    return {readiness: 'Blocked', readinessReason: error.message};
+  }
+}
+
+export function planReviews(root, records, warnings, checkpoints = new Map()) {
   const receipts = [];
   for (const [path, record] of records) {
     if (!record?.plan || typeof record.plan !== 'object') continue;
@@ -132,8 +160,21 @@ export function planReviews(root, records, warnings) {
     else warnings.push('Plan evidence: ' + path + ' · Missing task or plan version.');
   }
   const byVersion = Map.groupBy(receipts, ({record}) => JSON.stringify([record.task, record.plan.id]));
-  return [...byVersion.values()].flatMap(group => group.map(({path, record}) =>
-    planView(root, path, record, group.length > 1, warnings))).sort((a, b) =>
-    revisionOrder.compare(a.task, b.task) || a.task.localeCompare(b.task) ||
-    revisionOrder.compare(b.version, a.version) || b.id.localeCompare(a.id));
+  const snapshots = [...byVersion.values()].flatMap(group => group.map(({path, record}) =>
+    planView(root, path, record, group.length > 1, warnings)));
+  const byTask = [...Map.groupBy(snapshots, snapshot => snapshot.task).values()];
+  let base;
+  const currentBase = () => {
+    if (base === undefined) base = gitBase(root);
+    return base;
+  };
+  for (const versions of byTask) {
+    versions.sort((a, b) => revisionOrder.compare(b.version, a.version) || b.id.localeCompare(a.id));
+    const checkpoint = checkpoints.get(versions[0].task);
+    const active = checkpoint?.workflow ?? versions[0].id;
+    for (const snapshot of versions) Object.assign(snapshot, planReadiness(root, records.get(snapshot.id),
+      snapshot, checkpoint, snapshot.id === active, currentBase));
+  }
+  return byTask.sort(([a], [b]) => (b.time ?? '').localeCompare(a.time ?? '') ||
+    revisionOrder.compare(a.task, b.task) || a.task.localeCompare(b.task)).flat();
 }

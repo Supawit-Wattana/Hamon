@@ -40,6 +40,8 @@ For example, a task record could include these entries.
 
 Refresh the section when relevant context changes during an authorized task update, including pause or handoff. For existing tasks, add it at the next such update. Preserve any source covered by whole-file approval and use the existing revision process when its contents need to change. Route changes to approved requirements or terms through their owning review. [Draft and approved versions](#draft-and-approved-versions)
 
+On a writable `groom`, `plan`, or `resume`, check for a [saved grind handoff](grind.md#save-the-handoff) linked from the task or named by its ID. Reuse evidence for the current version and link relevant findings here.
+
 When a source controls an approval, quote the minimum exact requirement in the marked roadmap or plan, or cite an immutable commit, release, or decision and the relevant section. Keep links to current documents in **Context sources** for navigation. If a source moves or becomes unavailable, verify the cited version before using a replacement. Treat newer requirements as proposed until the owning review accepts them. Reopen Roadmap Review for changes to requirements or gate rules and Approve for changes confined to plan terms.
 
 ## Record a checkpoint

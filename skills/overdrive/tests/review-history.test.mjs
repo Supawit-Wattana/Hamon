@@ -89,6 +89,18 @@ test('orders SHA-256-suffixed and legacy roadmap revisions by their numeric pref
   assert.deepEqual(view.roadmap.map(item => item.id), [newer, older, legacy]);
 });
 
+test('orders roadmap streams by the date of their newest revision', async t => {
+  const f = fixture(t);
+  const prior = roadmap(f, 'alpha', 'R9', {revisionDate: '2026-11-29'});
+  const latestAlpha = roadmap(f, 'alpha', 'R10', {revisionDate: '2026-11-30',
+    receipt: workflow.replace('.json', '-alpha.json')});
+  const latestZulu = roadmap(f, 'zulu', 'R1', {revisionDate: '2026-12-01',
+    receipt: workflow.replace('.json', '-zulu.json')});
+  const view = await f.refresh();
+  assert.deepEqual(view.roadmap.map(item => item.id), [latestZulu, latestAlpha, prior]);
+  assert.equal(view.governingRoadmap, undefined);
+});
+
 test('custom roadmap versions use saved dates and flag ambiguous older evidence', async t => {
   const f = fixture(t);
   const older = roadmap(f, 'reports', 'zulu', {revisionDate: '2026-11-10'});
@@ -128,6 +140,11 @@ test('freezes design revisions and links review decisions to their exact bytes',
   f.write('decision.json', {...decision, designSha256: 'a'.repeat(64)});
   assert.notEqual(f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json').status, 0);
   f.write('decision.json', decision);
+  f.write('.overdrive/review/index.html', '<h1>Old generated page</h1>');
+  const unreviewable = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
+  assert.notEqual(unreviewable.status, 0);
+  assert.match(unreviewable.stderr, /Review UI.*Design/i);
+  await f.refresh();
   result = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
   assert.equal(result.status, 0, result.stderr);
   const [reviewed] = (await f.refresh()).design;

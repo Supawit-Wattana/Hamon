@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -72,6 +72,22 @@ test('a draft displays only the exact verified plan section and review metadata'
   assert.equal(JSON.stringify(item).includes(hidden), false);
   assert.equal(JSON.stringify(item).includes(inventoryHash), false);
   assert.deepEqual(f.warnings, []);
+});
+
+test('orders plan histories by the date of each task’s latest plan revision', t => {
+  const f = fixture(t);
+  const second = folder + 'CSV-P2.json';
+  const laterTask = folder + 'Z-EXPORT.json';
+  f.records.set(second, {...f.record, plan: {...f.record.plan, id: 'P2'}});
+  f.records.set(laterTask, {...f.record, task: 'Z-EXPORT'});
+  for (const [path, date] of [[receipt, '2026-12-02'], [second, '2026-11-30'], [laterTask, '2026-12-01']]) {
+    f.write(path, JSON.stringify(f.records.get(path)));
+    const time = new Date(date);
+    utimesSync(join(f.root, path), time, time);
+  }
+  const items = f.run();
+  assert.deepEqual(items.map(item => item.id), [laterTask, second, receipt]);
+  assert.equal(items[0].time, '2026-12-01T00:00:00.000Z');
 });
 
 test('a recorded approval displays its reviewer only while all approval bindings verify', t => {

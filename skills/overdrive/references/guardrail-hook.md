@@ -7,6 +7,28 @@ The hooks use one policy and one worktree state file across the supported harnes
 3. Production edits require failing-test evidence for the current plan and matching hashes for the tests that established the failure. Apply and run tests before submitting a separate production edit.
 4. In required mode, schema 3 and later require the verified Blueprint before covered edits and the approved assertion failure before production edits.
 
+## Project instructions
+
+Wizard project setup installs a short workflow block in the active Git worktree's root `AGENTS.md`. It creates the file if absent and appends once to an existing regular UTF-8 file without changing its existing bytes. It reuses a matching block and reports edited or damaged blocks and linked paths as conflicts for the workspace owner.
+
+Run the read-only check from the target worktree, using the package loaded by the harness.
+
+~~~sh
+node "<installed-overdrive>/scripts/wizard-instructions.mjs" inspect
+~~~
+
+During project setup, read the applicable instructions. If their rules conflict with the proposed block, report the conflict to the workspace owner. Otherwise apply and repeat inspection.
+
+~~~sh
+node "<installed-overdrive>/scripts/wizard-instructions.mjs" apply
+~~~
+
+Check loading in the target session after its normal reload or restart. Codex and Pi can prefer a higher-priority file such as `AGENTS.override.md`. oh-my-pi loads root `AGENTS.md` as project context in its main session, and task subagents can have different context. Check the resolved worktree and project context for Hermes and the actual oh-my-hermes worker. [Codex project guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md) · [Pi configuration](https://docs.pi.dev/latest/configuration) · [oh-my-pi context files](https://github.com/can1357/oh-my-pi/blob/main/docs/context-files.md) · [Hermes delegation](https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation)
+
+For Claude Code, use `/memory` to check the effective instructions. It can load `AGENTS.md` directly depending on the session's settings. If another project instruction file takes precedence, the owner can enable both formats or add the `@AGENTS.md` import to the root `CLAUDE.md`. Wizard only edits `AGENTS.md`. [Claude Code project instructions](https://code.claude.com/docs/en/memory#load-agents-md)
+
+`AGENTS.md` supplies agent instructions. The registered, trusted [adapter](#register-in-your-harness) and [required worktree policy](#opt-in-for-one-worktree) enforce covered tool edits.
+
 ## Register in your harness
 
 The hooks need Python 3 and Git on the execution host. Required mode also uses Node.js to verify workflow evidence. Resolve `OVERDRIVE_DIR` to the absolute path of the package loaded by the executing harness. The installer prints the package path for the selected project or profile.

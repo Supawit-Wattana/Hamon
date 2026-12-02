@@ -81,6 +81,34 @@ test('a fresh project install includes the Overdrive entry point and its bundled
   }
 });
 
+test('a fresh project install includes the Wizard delegation inventory and consent path', () => {
+  const wizard = join(packagePath, 'scripts', 'wizard-agents.mjs');
+  const reference = join(packagePath, 'subskills', 'overdrive-wizard', 'references', 'multi-agent-setup.md');
+  assert.match(readFileSync(reference, 'utf8'), /Enable the playbook/);
+  const args = ['--agent', 'codex'];
+  const inventory = JSON.parse(run(process.execPath, [wizard, 'inspect', ...args]));
+  assert.equal(inventory.binding.status, 'missing');
+  assert.equal(inventory.verified, 'unverified');
+  assert.ok(!existsSync(join(project, inventory.binding.path)));
+  const result = JSON.parse(run(process.execPath, [wizard, 'enable', ...args, '--confirmed', inventory.scope]));
+  assert.equal(result.binding.status, 'enabled');
+  assert.equal(result.verified, 'unverified');
+});
+
+test('the installed Wizard can append project instructions in the selected worktree', () => {
+  const cwd = join(scratch, 'project instructions');
+  mkdirSync(cwd);
+  run('git', ['init', '--quiet', '--template='], {cwd});
+  const instructions = join(cwd, 'AGENTS.md');
+  const original = '# Existing guidance\n';
+  writeFileSync(instructions, original);
+  const wizard = join(packagePath, 'scripts', 'wizard-instructions.mjs');
+  assert.equal(JSON.parse(run(process.execPath, [wizard, 'inspect'], {cwd})).status, 'missing-block');
+  assert.equal(JSON.parse(run(process.execPath, [wizard, 'apply'], {cwd})).status, 'appended');
+  assert.ok(readFileSync(instructions, 'utf8').startsWith(original + '\n<!-- hamon-overdrive:begin -->'));
+  assert.equal(JSON.parse(run(process.execPath, [wizard, 'inspect'], {cwd})).status, 'present');
+});
+
 test('the installed package migrates the selected linked worktree', () => {
   const linked = join(scratch, 'linked worktree');
   run('git', ['worktree', 'add', '--quiet', '--detach', linked, baseline]);

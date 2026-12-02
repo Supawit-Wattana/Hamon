@@ -15,6 +15,8 @@ Inspect the branch, Git base, and staged, unstaged, and untracked files. Use a d
 
 ## Plan and Approve gate
 
+For a draft intended only for review, follow [Paper-only plans](#paper-only-plans) before requesting approval for execution.
+
 If remaining work exceeds 60 active minutes, preserve the checkpoint and propose a [split at Roadmap Review](grooming.md#split-tasks-that-exceed-one-hour).
 
 1. In the task record, reference the accepted roadmap, record [Context sources](task-state.md#context-sources), and [version the draft](task-state.md#draft-and-approved-versions). Specify required behavior, scope, [test design and counts](test-design.md), exact checks and expected results, reviewer, and Git endpoint. Use the roadmap’s Quality rule IDs, targets, and enforcement points. Default to a local commit. For a hosted endpoint, record its target and prerequisites and verify authorization to push, open a PR, or merge.
@@ -24,6 +26,12 @@ If remaining work exceeds 60 active minutes, preserve the checkpoint and propose
 Return here for changed plan behavior, scope, checks, review, or Git endpoint. Return to [Roadmap Review](grooming.md#roadmap-review) for changed roadmap outcomes, scope, or gate rules, including Quality thresholds, measurement, and timing.
 
 When a [guardrail hook](guardrail-hook.md) is enabled, bind the same roadmap, plan, and approval in its state. Classify tests and production paths from the approved scope. In [required mode](workflow-evidence.md#required-guardrail-mode), activate the verified receipt and release it at handoff or task switch.
+
+### Paper-only plans
+
+Set `plan.paperOnly: true` in the draft workflow receipt. Keep the checkpoint at `plan/paused` with the blocker, next action, and owner. Present the exact draft for review and leave its execution approval open.
+
+When the owner authorizes delivery, verify roadmap acceptance, prerequisite handoffs, and applicable Approve requirements. Remove the flag from the delivery draft, follow the [version rules](task-state.md#draft-and-approved-versions), and recompute the terms. Record approval of the exact delivery version, then bind its receipt and clear the hold to `plan/pending`. Verify with `workflow.mjs approval` before activation or the Blueprint. If verification fails, record the reason and keep the checkpoint paused or blocked. Begin authorized execution with the Blueprint.
 
 ## Implementation map
 
@@ -70,7 +78,7 @@ Use the findings from the candidate review. Send plausible blocking findings or 
 
 ## Quality gate and Git handoff
 
-1. In live delivery, call `review <task>` on the exact candidate. Verify current approval, resolved blocking findings, applicable RED, and documented corrections to protected tests. Compare with the starting inventory to identify unrelated user edits. Send disputed findings to the approved reviewer.
+1. In live delivery, call `review <task>` on the exact candidate. Verify current approval, resolved blocking findings, applicable RED, and documented corrections to protected tests. Compare with the starting inventory and send disputed findings to the approved reviewer. Save the candidate and checks in the checkpoint, then refresh and share its [Architecture revision](workspace-review.md#review-ui-guardrails). Refresh after saving a new decision or changing the checkpoint evidence before running pre-commit or Quality.
 2. Save the verifier, tested revision and relevant base, observed result, and any required human decision. Record the measured value and unit or denominator for quantitative checks. For a worktree endpoint, run final Quality on that candidate. For a Git commit or hosted endpoint, run pre-commit on the staged candidate, create the authorized commit, and record its full ID. If hosted checks need a branch or PR, prepare it within the approved endpoint authorization. Keep the checkpoint at handoff while waiting and record the check link and next owner. [Candidate and Quality](workflow-evidence.md#candidate-and-quality)
 3. Run final Quality on the exact commit once required hosted checks and decisions are available. Reverify evidence after candidate, base, or integration changes. Apply the declared failure or missing-evidence route. Save and verify the agreed endpoint receipt before recording `done/done`. [Handoff verification](workflow-evidence.md#verify-a-recorded-handoff)
 4. Refresh the [workspace review](workspace-review.md). Report the change, verification, Git reference, and next action and owner before selecting another task. Continue an authorized agent-owned next action after the report. If nothing remains, say so.

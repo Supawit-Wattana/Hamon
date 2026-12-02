@@ -9,6 +9,14 @@
 - Grooming splits tasks estimated at more than one hour of active work into verifiable subtasks using bounded research and Grillme.
 - Test planning starts with the happy path and designs the minimum repository suite, scenario, and case coverage needed for the approved scope.
 - Roadmap and plan drafts keep their version IDs through feedback. Changes to an approved version get a new ID and go through review before taking effect.
+- Roadmap view corrections preserve the saved revision and approval. Corrections to roadmap content follow the existing draft and amendment review rules.
+- Paper-only roadmap and plan versions hold delivery. Plan Review displays current readiness, and Quality honors a paused checkpoint even when candidate findings are verified.
+- Review Overview includes open decisions across roadmap streams. Workspace init reports unreadable evidence folders while loading the remaining history. Use `grind --save` to carry research into a later review.
+- Review UI guardrails check the exact revision for new Roadmap and Design decisions. Workflow schema 5 also checks the published Plan, Blueprint, and candidate at the delivery gates.
+- `$overdrive multi-agent` adds opt-in native delegation while preserving existing task checkpoints and gates.
+- Overdrive Wizard discovers native multi-agent configuration for all six supported harnesses and reports session availability and worktree verification separately. `$overdrive wizard setup --agent <name>` offers a worktree- and profile-scoped playbook opt-in.
+- Wizard project setup appends the Overdrive workflow block to the worktree's `AGENTS.md` or creates it when absent. Inspection reports instruction loading separately from edit hook enforcement.
+- Wizard optionally configures worker models through the selected harness. Setup previews native changes for approval, and inspection distinguishes configured routes from models observed during a worker run.
 - Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
 - Workflow schema 4 binds candidate findings to Quality and Git handoff. Scheduled numeric targets compare proved observations to the accepted threshold.
 - Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.

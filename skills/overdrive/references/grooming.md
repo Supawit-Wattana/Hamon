@@ -4,7 +4,13 @@
 
 If the requested outcome is workdir exploration or reading existing documents to gather context, follow [Gather project context](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) and finish with the summary. This applies even when the request uses `$overdrive groom`. Use the roadmap workflow for a requested change, scope decision, or gate revision.
 
-When the user requests **paper-only**, label the roadmap as paper-only and keep its delivery tasks `proposed`. Save and present the roadmap and its review artifacts, then stop at Roadmap Review. The scope is roadmap authoring and review. If the workspace owner later requests implementation, return to grooming and obtain acceptance for the executable roadmap before planning delivery.
+For a request to correct the Roadmap view, compare the display with the saved evidence before drafting a revision. Follow [Correct the Roadmap view](../subskills/overdrive-review/references/roadmap.md#correct-the-roadmap-view).
+
+### Paper-only roadmaps
+
+Set `paperOnly: true` in the canonical roadmap. Keep its delivery tasks `proposed`, present the exact snapshot, and stop at Roadmap Review. A recorded acceptance preserves that version as reviewed paper-only work.
+
+When the owner authorizes delivery, remove `paperOnly` from the delivery draft. Apply the [version rules](task-state.md#draft-and-approved-versions) and accept the exact delivery revision at [Roadmap Review](#roadmap-review). Freeze resolved scope, acceptance criteria, and gate rules. Mark tasks in the agreed delivery sequence `ready` once their own criteria and decisions are settled. Keep their dependencies in the roadmap. The live queue and Approve verify prerequisite handoffs before those tasks advance. A task left `proposed` still needs a roadmap decision.
 
 ## Explore the workdir
 
@@ -27,7 +33,7 @@ Use this interview for human-owned decisions in the six areas below. Cover areas
 | Infrastructure | Required resources, capacity, and operational dependencies. |
 | Quality Gate metrics | The [measure, numeric target, and verification method](#quality-gate-metrics) for each applicable rule. |
 
-Route other human decisions through the relevant roadmap or plan review step.
+Route other grooming decisions through the relevant roadmap or plan review. For [grind](grind.md), apply these interview steps to the scoped open decisions after research and follow their assigned owners.
 
 1. List unsettled decisions and the earlier decisions or facts each depends on. Use the context found in the workdir before asking.
 2. Ask the human about decisions with settled prerequisites. Give a recommended answer and its tradeoff for each. Group independent questions when useful. Wait for answers before asking dependent questions.

@@ -6,7 +6,7 @@ import { directories, directFile } from './render-review.mjs';
 import { refreshWorkspaceReview } from './workspace-review.mjs';
 
 const storage = ['.overdrive/tasks', '.overdrive/scratch'];
-const ignored = ['scratch/', 'review/', 'guardrail.json'];
+const ignored = ['scratch/', 'review/', 'guardrail.json', 'multi-agent/'];
 const ignoredPaths = ignored.map(path => '.overdrive/' + path);
 const rules = ignored.map(path => '/' + path);
 
@@ -62,11 +62,12 @@ async function updateWorkspace(mode) {
   const {workdir, inGit} = await locateWorkspace();
   const workspace = await directories(workdir, '.overdrive');
   if (mode === 'migrate' && !workspace) throw new Error('No existing .overdrive workspace. Run Overdrive init first.');
+  const rebuildReview = mode !== 'prepare';
   const ignoreFile = join(workdir, '.overdrive', '.gitignore');
   for (const path of [...storage, '.overdrive/review']) await directories(workdir, path);
   await directFile(ignoreFile);
   await directFile(join(workdir, '.overdrive', 'guardrail.json'));
-  if (mode === 'migrate') await directFile(join(workdir, '.overdrive', 'review', 'index.html'));
+  if (rebuildReview) await directFile(join(workdir, '.overdrive', 'review', 'index.html'));
 
   for (const path of storage) await directories(workdir, path, true);
   await ensureIgnoreFile(ignoreFile, workdir, inGit);
@@ -78,7 +79,7 @@ async function updateWorkspace(mode) {
     tracked.push(...new Set(git(workdir, 'ls-files', '-z', '--', ...ignoredPaths).toString().split('\0').filter(Boolean)));
   }
   const result = {workdir, paths: [...storage, '.overdrive/.gitignore'], tracked};
-  if (mode === 'migrate') result.review = await refreshWorkspaceReview(workdir, {onWarnings(warnings) {
+  if (rebuildReview) result.review = await refreshWorkspaceReview(workdir, {onWarnings(warnings) {
     result.warningCount = warnings.length;
     result.warnings = warnings.slice(0, 10);
   }});
@@ -86,8 +87,8 @@ async function updateWorkspace(mode) {
 }
 
 const mode = process.argv[2];
-if (process.argv.length !== 3 || !['prepare', 'migrate'].includes(mode)) {
-  console.error('Usage: node workspace.mjs <prepare|migrate>');
+if (process.argv.length !== 3 || !['init', 'prepare', 'migrate'].includes(mode)) {
+  console.error('Usage: node workspace.mjs <init|prepare|migrate>');
   process.exitCode = 1;
 } else {
   // Git localizes the diagnostic used when the selected project has no repository.
