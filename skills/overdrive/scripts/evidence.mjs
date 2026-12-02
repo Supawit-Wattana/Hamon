@@ -633,10 +633,16 @@ function planQualitySchedule(record, reviewed) {
   return {qualityRoadmapDigest: record.roadmap.artifact.sha256, implementationChecks, metrics};
 }
 
-export function reviewedTermsDigest(root, record) {
+export function reviewedPlanTerms(root, record) {
   const reviewed = reviewedRoadmap(root, record.roadmap);
-  return termsDigest(record, planQualitySchedule(record, reviewed).qualityRoadmapDigest,
-    planDesignApproval(root, record, reviewed));
+  const {qualityRoadmapDigest} = planQualitySchedule(record, reviewed);
+  const design = planDesignApproval(root, record, reviewed);
+  const sha256 = termsDigest(record, qualityRoadmapDigest, design);
+  return {sha256, designArtifact: design?.artifact};
+}
+
+export function reviewedTermsDigest(root, record) {
+  return reviewedPlanTerms(root, record).sha256;
 }
 
 export function checkApprovals(root, record, {live = false} = {}) {

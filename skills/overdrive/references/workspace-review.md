@@ -1,18 +1,19 @@
 # Hamon Overdrive Review
 
-Open `.overdrive/review/index.html` from the active workdir. This offline page contains Overview, Roadmap, Plan, Design, Architecture, Infrastructure, and Changes. Share the tab and exact revision under review. For a saved review, use `#roadmap`, `#plan`, `#design`, `#architecture`, or `#infrastructure` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
+Open `.overdrive/review/index.html` from the active workdir. This offline page contains Overview, Roadmap, Plan, Design, Architecture, Infrastructure, Traceability, and Changes. Share the tab and exact revision under review. For a saved review, use `#roadmap`, `#plan`, `#design`, `#architecture`, or `#infrastructure` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
 
 ## Theme
 
-The **Theme** selector is in the header beside the Hamon Overdrive wordmark. **System default** is selected on first open and follows changes to your device’s appearance. Choose **Light** or **Dark** to set a fixed theme. Your browser remembers the choice across reloads when local storage is available. Select **System default** to clear the override.
+Open the icon at the right side of the header to choose a theme. The menu marks the current choice with a checkmark. **System default** follows the device and uses a monitor icon. **Light** uses a sun and **Dark** uses a moon. Your browser remembers the choice when local storage is available. Select **System default** to clear the override.
 
 ## Review tabs
 
-- **Overview** shows the current task checkpoint, reviews awaiting attention, and open decisions and issues. An active guardrail selects its task. Otherwise, the page selects a single unfinished checkpoint. Its verified roadmap binding takes precedence. Within one unbound roadmap stream, the latest accepted revision is selected by `R<number>` or recorded revision dates. Ambiguous streams or versions are reported.
+- **Overview** shows the current task checkpoint, a horizontally scrolling **Needs review** queue, and open decisions and issues. Each list shows up to three entries per page and always shows its count and pagination controls. An active guardrail selects its task. Otherwise, the page selects a single unfinished checkpoint. Its verified roadmap binding takes precedence. Within one unbound roadmap stream, the latest accepted revision is selected by `R<number>` or recorded revision dates. Ambiguous streams or versions are reported.
 - **Roadmap and Architecture** load the frozen artifacts under `.overdrive/evidence/roadmap-review/` and `.overdrive/evidence/architecture-review/`. Record [roadmap acceptance](workflow-evidence.md#roadmap-review-and-approve) to show the exact accepted round before planning. Earlier draft rounds stay in history and leave the review queue. Architecture history includes [pre-edit implementation maps](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map) and candidate snapshots. Apply the gates with the workflow receipt and candidate evidence.
 - **Plan** shows the proved task-plan text, scope and Git endpoint, planned checks, and the saved Approve decision for each plan version. [Plan Review](#plan-review)
 - **Design** opens one high-level **System Design** map with data contracts, named flows, supporting screens and service contracts, traceability, and test suites. [Design snapshots](#design-snapshots)
 - **Infrastructure** combines Terraform state, plan, and parsed IaC AST when supplied. Resource context uses state first, plan second, and AST third. The plan supplies proposed actions and readiness. Use browser imports for the current session or [save a sanitized revision](#save-infrastructure-history) for history.
+- **Traceability** shows the delivery evidence for a selected task and its exact roadmap and plan revisions. [Delivery trace](#trace-a-task-from-requirements-to-delivery)
 - **Changes** groups staged, unstaged, untracked, and conflicted paths in an expandable folder tree. Folder counts include nested files. File rows show status and the previous path for a rename. The worktree view excludes ignored files and `.overdrive/`. From Overview, select **View changes**. Use the [live review](#follow-git-changes-live) to follow Git updates or refresh the saved page for an updated snapshot.
 
 Each map header shows the selected revision’s progression, including review status, Quality, Git handoff, or Terraform plan readiness where available. The pill stays visible in **Flows**. Select a map card to open its inspector. Drag the canvas to pan, use **Zoom in** or **Zoom out**, and use **Fit map** to see the full graph. From the focused canvas, arrow keys pan, plus and minus zoom, and Home fits the map. Use **Flows** to bring each step into view and **Compare** to inspect saved revisions from the same review group.
@@ -26,6 +27,12 @@ The viewer shows saved task and revision IDs using their existing spelling. Gene
 **WIP** marks the latest open draft in each roadmap stream, the latest Design revision per task that needs review or evidence verification, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map header, including **Flows**.
 
 In **Architecture**, **Blueprint** identifies the pre-edit map and **Passed** identifies a saved candidate with verified passing checks. Use **Gates** to see the human Quality decision and Git handoff. In **Snapshot**, expand **Changed files** above the code map to browse the selected candidate’s added, modified, and deleted files by folder. Select a linked file to open its map card and inspector. Changing revisions loads that revision’s frozen file tree. In **Compare**, a mapped file can be marked **Edited** when saved file content or mode differs across revisions.
+
+### Trace a task from requirements to delivery
+
+Open **Traceability** and choose a roadmap revision, task, and plan revision. **Requirements & scopes** shows the task’s acceptance criteria and the inclusions and exclusions from that frozen roadmap. **Roadmap** opens the task card. **Plan** shows the saved scope, endpoint, and named test targets. **Design** shows the revision bound to the selected plan terms, its component checks, and any unmapped criteria.
+
+**Codebase & infrastructure** opens saved maps and Terraform revisions linked to the approved plan. Code links use saved Design component mappings. Terraform links use the recorded workflow and candidate digest. A matching digest identifies evidence for the same saved candidate. The trace reports absent or unverifiable links so reviewers can see where the evidence ends. Use **Open delivery trace** from linked review pages to return to the corresponding selection. The URL stores the roadmap artifact path, task ID, and workflow path as `#traceability?roadmap=<encoded-path>&task=<encoded-id>&plan=<encoded-path>`.
 
 ### Trace code to requirements
 

@@ -19,8 +19,10 @@
 - The Design inspector shows planned test suites, scenarios, cases, setup, verifiers, and expected results for the selected revision.
 - Test suite design marks suites, scenarios, and cases with Unit, Integration, Regression, and E2E badges.
 - The Changes tab and Overview count can follow the active Git worktree in the local live review. The saved HTML still includes a worktree snapshot.
+- Overview keeps the review queue in a horizontally scrolling row and shows pagination for decisions and issues independently. The compact theme picker opens a styled menu and marks the current setting.
 - The Changes tab and Architecture’s Code map group changed files in expandable directory trees. The code map links mapped candidate files to their cards.
 - Architecture Traceability follows code cards to the exact Design revision, roadmap acceptance criteria, and approved plan scope.
+- The Traceability tab follows the selected roadmap task from requirements and scope through the plan and Design to the code map and Terraform evidence. It identifies missing links and distinguishes Terraform snapshots with different candidate digests.
 - Review history groups revisions by roadmap stream, task ID, or stack. On wide screens it sits beside the map, with a clearer selection marker and readable dates. Selecting a revision opens its map or plan document.
 - **Compare** uses the Snapshot canvas in Roadmap, Architecture, Infrastructure, and Design. Added, edited, and deleted cards and connections stay visible in the map, with previous details available in the inspector.
 - The review tab for Terraform evidence is named **Infrastructure**.

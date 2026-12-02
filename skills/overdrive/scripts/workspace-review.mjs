@@ -431,7 +431,7 @@ function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, che
   const {testCases: workflowChecks, verification, ...qualityState} =
     candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), metrics);
   return {...snapshot, ...qualityState, task: model.task, plan: record?.plan?.id, workflow, approval,
-    governingRoadmap: road?.id, qualityCandidate: candidate, workflowChecks,
+    governingRoadmap: road?.id, governingPlan: approval ? workflow : undefined, qualityCandidate: candidate, workflowChecks,
     fields: {...snapshot.fields, 'Workflow verification': verification}};
 }
 

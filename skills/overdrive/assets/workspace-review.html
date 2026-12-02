@@ -14,14 +14,41 @@
       } catch { /* Local file storage can be disabled. */ }
 
       document.addEventListener('DOMContentLoaded', () => {
-        const select = document.getElementById('ov-review-theme');
-        select.value = page.dataset.theme;
-        select.addEventListener('change', () => {
-          page.dataset.theme = select.value;
+        const trigger = document.getElementById('ov-review-theme');
+        const menu = document.getElementById('ov-theme-options');
+        const checked = () => menu.querySelector('input:checked');
+        const showSelection = () => { trigger.title = 'Theme · ' + checked().labels[0].textContent.trim(); };
+        menu.querySelector('input[value="' + page.dataset.theme + '"]').checked = true;
+        showSelection();
+        const saveSelection = () => {
+          const value = checked().value;
+          page.dataset.theme = value;
+          showSelection();
           try {
-            if (select.value === 'system-default') localStorage.removeItem(key);
-            else localStorage.setItem(key, select.value);
+            if (value === 'system-default') localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
           } catch { /* Theme changes still apply to this page. */ }
+        };
+        const closeMenu = () => {
+          menu.hidePopover();
+          trigger.focus();
+        };
+        menu.addEventListener('toggle', event => {
+          if (event.newState === 'open') checked().focus();
+        });
+        menu.addEventListener('change', saveSelection);
+        menu.addEventListener('click', event => {
+          const label = event.target.closest('label');
+          if (!label || event.target === label.control) return;
+          event.preventDefault();
+          label.control.checked = true;
+          saveSelection();
+          closeMenu();
+        });
+        menu.addEventListener('keydown', event => {
+          if (event.target !== checked() || !['Enter', ' '].includes(event.key)) return;
+          event.preventDefault();
+          closeMenu();
         });
       }, {once: true});
     })();
@@ -33,29 +60,68 @@
 <body>
 <div id="overdrive-review" class="ovh">
   <header class="ov-top">
-    <div class="ov-brand-bar">
-      <div class="ov-brand">
-        <span class="ov-mark" aria-hidden="true"></span>
-        <span class="ov-wordmark">Hamon Overdrive</span>
-      </div>
-      <div class="ov-theme">
-        <label for="ov-review-theme">Theme</label>
-        <select id="ov-review-theme">
-          <option value="system-default" selected>System default</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </div>
+    <div class="ov-brand">
+      <span class="ov-mark" aria-hidden="true"></span>
+      <span class="ov-wordmark">Hamon Overdrive</span>
     </div>
     <nav class="ov-modes" aria-label="Review navigation">
-      <button type="button" class="cursor-interaction" data-mode="overview" aria-pressed="true">Overview</button>
-      <button type="button" class="cursor-interaction" data-mode="roadmap" aria-pressed="false">Roadmap</button>
-      <button type="button" class="cursor-interaction" data-mode="plan" aria-pressed="false">Plan</button>
-      <button type="button" class="cursor-interaction" data-mode="design" aria-pressed="false">Design</button>
-      <button type="button" class="cursor-interaction" data-mode="architecture" aria-pressed="false">Architecture</button>
-      <button type="button" class="cursor-interaction" data-mode="infrastructure" aria-pressed="false">Infrastructure</button>
-      <button type="button" class="cursor-interaction" data-mode="changes" aria-pressed="false">Changes</button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="overview" aria-pressed="true">
+        <i class="ov-icon" data-lucide="layout-dashboard" aria-hidden="true"></i><span>Overview</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="roadmap" aria-pressed="false">
+        <i class="ov-icon" data-lucide="route" aria-hidden="true"></i><span>Roadmap</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="plan" aria-pressed="false">
+        <i class="ov-icon" data-lucide="file-check" aria-hidden="true"></i><span>Plan</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="design" aria-pressed="false">
+        <i class="ov-icon" data-lucide="panels-top-left" aria-hidden="true"></i><span>Design</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="architecture" aria-pressed="false">
+        <i class="ov-icon" data-lucide="boxes" aria-hidden="true"></i><span>Architecture</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="infrastructure" aria-pressed="false">
+        <i class="ov-icon" data-lucide="server" aria-hidden="true"></i><span>Infrastructure</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="traceability" aria-pressed="false"
+        aria-label="Delivery Traceability">
+        <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span>Traceability</span>
+      </button>
+      <button type="button" class="ov-icon-label cursor-interaction" data-mode="changes" aria-pressed="false">
+        <i class="ov-icon" data-lucide="file-diff" aria-hidden="true"></i><span>Changes</span>
+      </button>
     </nav>
+    <div class="ov-theme">
+      <button type="button" id="ov-review-theme" class="ov-theme-trigger cursor-interaction"
+        aria-label="Theme" popovertarget="ov-theme-options">
+        <span data-theme-icon="system-default" aria-hidden="true"><i class="ov-icon" data-lucide="monitor"></i></span>
+        <span data-theme-icon="light" aria-hidden="true"><i class="ov-icon" data-lucide="sun"></i></span>
+        <span data-theme-icon="dark" aria-hidden="true"><i class="ov-icon" data-lucide="moon"></i></span>
+        <i class="ov-icon" data-lucide="chevron-down" aria-hidden="true"></i>
+      </button>
+      <div class="ov-theme-menu" id="ov-theme-options" popover>
+        <fieldset aria-label="Color theme">
+          <label>
+            <input type="radio" name="ov-theme-choice" value="system-default" checked>
+            <i class="ov-icon" data-lucide="monitor" aria-hidden="true"></i>
+            <span>System default</span>
+            <span class="ov-theme-check" aria-hidden="true"><i class="ov-icon" data-lucide="check"></i></span>
+          </label>
+          <label>
+            <input type="radio" name="ov-theme-choice" value="light">
+            <i class="ov-icon" data-lucide="sun" aria-hidden="true"></i>
+            <span>Light</span>
+            <span class="ov-theme-check" aria-hidden="true"><i class="ov-icon" data-lucide="check"></i></span>
+          </label>
+          <label>
+            <input type="radio" name="ov-theme-choice" value="dark">
+            <i class="ov-icon" data-lucide="moon" aria-hidden="true"></i>
+            <span>Dark</span>
+            <span class="ov-theme-check" aria-hidden="true"><i class="ov-icon" data-lucide="check"></i></span>
+          </label>
+        </fieldset>
+      </div>
+    </div>
   </header>
   <main class="ov-inner" data-part="viewport">
     <div class="ov-heading">
@@ -63,6 +129,9 @@
         <h1 data-part="title">Review overview</h1>
         <p class="ov-context" data-part="context"></p>
       </div>
+      <button type="button" class="ov-button ov-icon-label cursor-interaction" data-part="open-trace" hidden>
+        <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span>Open delivery trace</span>
+      </button>
     </div>
         <section class="ov-sources" data-part="sources" aria-label="Infrastructure evidence sources" hidden>
           <div class="ov-source-chain" data-part="source-chain" aria-label="Source priority"></div>
@@ -88,6 +157,7 @@
         </section>
     <p class="ov-home-empty" data-part="empty" hidden></p>
     <div class="ov-home" data-part="home"></div>
+    <section class="ov-delivery-trace" data-part="delivery-trace" aria-label="Delivery trace" hidden></section>
     <div data-part="changes" hidden></div>
     <div class="ov-grid" data-part="review" hidden>
       <section class="ov-panel" data-part="history-panel" aria-labelledby="ov-review-history-heading">

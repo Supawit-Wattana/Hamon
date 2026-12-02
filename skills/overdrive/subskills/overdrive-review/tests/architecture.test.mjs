@@ -158,7 +158,8 @@ test('roadmap and architecture builds update one review page and keep immutable 
   assert.equal(data.roadmap.find(item => item.version === 'R1').status, 'Accepted');
   assert.equal(data.roadmap.find(item => item.version === 'R2').status, 'Draft');
   assert.equal(data.architecture[0].label, model.title);
-  assert.match(html, /data-mode="infrastructure"[^>]*>Infrastructure<\/button>/);
+  const infrastructure = html.match(/<button\b[^>]*\bdata-mode="infrastructure"[^>]*>([^]*?)<\/button>/);
+  assert.equal(infrastructure?.[1].replace(/<[^>]+>/g, '').trim(), 'Infrastructure');
   for (const snapshot of [frozenRoadmap, frozenArchitecture]) {
     assert.doesNotMatch(snapshot, /<script(?! type="application\/json")|<button\b/);
   }

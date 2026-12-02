@@ -59,25 +59,40 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const part = name => page.locator(`[data-part="${name}"]`);
-  const select = page.getByLabel('Theme', {exact: true});
+  const theme = page.getByRole('button', {name: 'Theme', exact: true});
+  const themes = page.getByRole('group', {name: 'Color theme'});
   const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
   const color = () => page.locator('#overdrive-review').evaluate(node => getComputedStyle(node).backgroundColor);
 
   await page.goto(url);
-  assert.equal(await select.inputValue(), 'system-default');
+  await theme.press('Enter');
+  const system = themes.getByRole('radio', {name: 'System default'});
+  assert.equal(await system.isChecked(), true);
+  assert.equal(await themes.locator('input:focus').getAttribute('value'), 'system-default');
+  await system.press('Escape');
+  assert.equal(await themes.isVisible(), false);
   const light = await color();
   await page.emulateMedia({colorScheme: 'dark'});
   const dark = await color();
   assert.notEqual(dark, light);
-  await select.selectOption('light');
+  await theme.click();
+  await themes.getByText('Light', {exact: true}).click();
+  assert.equal(await themes.isVisible(), false);
+  assert.equal(await theme.evaluate(node => node === document.activeElement), true);
   await page.reload();
-  assert.equal(await select.inputValue(), 'light');
+  await theme.click();
+  assert.equal(await themes.getByRole('radio', {name: 'Light'}).isChecked(), true);
   assert.equal(await scheme(), 'light');
   assert.equal(await color(), light);
-  await select.selectOption('system-default');
+  await themes.getByRole('radio', {name: 'Light'}).press('ArrowUp');
+  assert.equal(await system.isChecked(), true);
   assert.equal(await color(), dark);
+  await system.press('Enter');
+  assert.equal(await themes.isVisible(), false);
+  await theme.click();
 
   await page.getByRole('button', {name: 'Roadmap', exact: true}).click();
+  assert.equal(await themes.isVisible(), false);
   const wip = () => part('workspace').getByText('WIP', {exact: true}).isVisible();
   assert.equal(await wip(), true);
   assert.equal(await part('history').getByRole('button', {name: /R2.*WIP/}).count(), 1);
@@ -136,6 +151,14 @@ test('the overview keeps an incomplete plan and unknown Terraform checks visible
   const issues = page.locator('[data-part="open-items"]');
   await issues.getByRole('heading', {name: 'Plan incomplete'}).waitFor();
   await issues.getByRole('heading', {name: 'check.report'}).waitFor();
+  const decisionsPage = issues.getByRole('region', {name: 'Decisions', exact: true});
+  const issuesPage = issues.getByRole('region', {name: 'Issues', exact: true});
+  assert.equal(await decisionsPage.getByRole('status').innerText(), '0 items');
+  assert.equal(await issuesPage.getByRole('status').innerText(), '1–2 of 2');
+  for (const section of [decisionsPage, issuesPage]) {
+    assert.equal(await section.getByRole('button', {name: /^Previous /}).isDisabled(), true);
+    assert.equal(await section.getByRole('button', {name: /^Next /}).isDisabled(), true);
+  }
   await issues.getByRole('button', {name: 'View test cases'}).click();
   await page.locator('[data-part="workspace"] header').getByText('Plan incomplete', {exact: true}).waitFor();
   assert.equal(await page.locator('[data-part="workspace"] header').getByText('WIP', {exact: true}).isVisible(), true);

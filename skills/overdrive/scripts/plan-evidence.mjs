@@ -1,4 +1,4 @@
-import { checkApprovals, checkRoadmapApproval, qualitySchedule, reviewedTermsDigest, verifyProof } from './evidence.mjs';
+import { checkApprovals, checkRoadmapApproval, qualitySchedule, reviewedPlanTerms, verifyProof } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
 
 const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -80,16 +80,20 @@ function planView(root, path, record, ambiguous, warnings) {
   let approval;
   let status = 'Draft';
   let termsSha256;
+  let designArtifact;
   if (!issue && plan.approval !== undefined) {
     const approved = verified('The recorded plan approval could not be verified.', () => checkApprovals(root, record));
     if (approved) {
       approval = plan.approval.by + ' · ' + plan.approval.reference;
       termsSha256 = approved.termsSha256;
+      designArtifact = approved.designArtifact;
     }
     status = approved ? 'Approved' : 'Approval unverified';
   }
-  if (reviewed) {
-    termsSha256 ??= verified('The workflow receipt terms could not be verified.', () => reviewedTermsDigest(root, record));
+  if (reviewed && termsSha256 === undefined) {
+    const terms = verified('The workflow receipt terms could not be verified.', () => reviewedPlanTerms(root, record));
+    termsSha256 = terms?.sha256;
+    if (!issue) designArtifact = terms?.designArtifact;
   }
   if (issue) {
     if (status === 'Draft') status = 'Evidence unverified';
@@ -104,6 +108,7 @@ function planView(root, path, record, ambiguous, warnings) {
     status, kind: status === 'Approved' ? 'positive' : 'attention', nodes: [],
     ...(body === undefined ? {} : {body}), approval, issue,
     governingRoadmap: reviewed ? roadmap.artifact.path : undefined, roadmapVersion,
+    designArtifact, hasDesignProof: Boolean(plan.design),
     source: [text(plan.source?.path), planSha256].filter(Boolean).join(' · ') || undefined,
     artifact: path, termsSha256, planSha256,
     fields: {'Plan text': body ?? '', Roadmap: roadmapVersion ?? '',

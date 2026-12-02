@@ -208,6 +208,7 @@ Open `.overdrive/review/index.html` for **Hamon Overdrive Review**. History grou
 | **Design** | A System Design map with data contracts, named flows, requirements traceability, and planned suites with cases, scenarios, and test type badges. |
 | **Architecture** | The pre-edit **Blueprint**, saved candidates, and changed-file trees. Select a code card and open **Traceability** to follow its exact Design and roadmap links and inspect the approved paths. |
 | **Infrastructure** | Saved or locally imported Terraform state, plan, and parsed IaC. Inspect proposed actions, readiness, and linked checks. |
+| **Traceability** | Follow requirements and scope through the selected roadmap, plan, and Design to saved code and Terraform evidence. |
 | **Changes** | Staged, unstaged, untracked, and conflicted paths in a folder tree. The [local preview](skills/overdrive/references/workspace-review.md#follow-git-changes-live) follows Git as changes happen. |
 
 Use **Compare** on a map to highlight added, edited, and deleted items and connections. Select a deleted card to inspect its baseline evidence. [CSV reviewer walkthrough](docs/usage-examples.md#trace-a-csv-date-range-change)
