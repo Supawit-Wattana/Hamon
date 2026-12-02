@@ -13,6 +13,7 @@ import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceRev
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
   verifyRoadmapAcceptance } from './roadmap-state.mjs';
 import { checkpointInputs, currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
+import { inspectCodexRegistration } from './wizard-hooks.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
 const statePath = '.overdrive/guardrail.json';
@@ -372,7 +373,7 @@ function workspaceGit() {
   }
 }
 
-function status(trust, legacyTrust) {
+async function status(trust, legacyTrust) {
   const {root, base} = workspaceGit();
   const policy = optional(root, policyPath, readPolicy);
   const state = optional(root, statePath, repoJson);
@@ -390,16 +391,13 @@ function status(trust, legacyTrust) {
   if (!hasMapBuilder) blockers.push('Restore the bundled implementation map builder');
   if (policy?.required && observed !== 'trusted') blockers.push('Verify required hook trust and registration on the executing harness');
   if (python === false) blockers.push('Python 3 is required for the guardrail');
-  const registration = optional(root, '.codex/hooks.json', repoJson);
-  const codexRegistered = registration?.hooks?.PreToolUse?.some(group =>
-    group?.hooks?.some(handler => typeof handler?.command === 'string' &&
-      handler.command.includes('/overdrive/hooks/guardrail.py'))) ?? false;
+  const codexRegistration = await inspectCodexRegistration(root);
   return {
     root, git: base === undefined ? 'missing-worktree' : base === null ? 'first-commit' : 'ready', base: base ?? null,
     implementationMap: hasMapBuilder ? 'ready' : 'missing', blockers,
     guardrail: {required: policy?.required ?? false, task: state?.task ?? null,
       state: state?.approval ? 'active' : policy?.required ? 'required-idle' : state ? 'idle' : 'absent',
-      trust: observed, codexRegistered, python,
+      trust: observed, codexRegistered: codexRegistration === 'matching', codexRegistration, python,
       testPatterns: policy?.test_patterns ?? state?.test_patterns ?? [],
       productionPatterns: policy?.production_patterns ?? state?.production_patterns ?? []},
   };

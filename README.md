@@ -264,7 +264,7 @@ The offline review page includes the adapted Floorplan code and an unmodified el
 - [Hamon Overdrive skill](skills/overdrive/SKILL.md) routes commands to their workflow procedures.
 - [Test design](skills/overdrive/references/test-design.md) explains how to derive and approve test cases, scenarios, and pass counts.
 - [Workflow evidence](skills/overdrive/references/workflow-evidence.md) covers approvals, test and architecture proofs, Quality decisions, and Git handoff.
-- [Guardrail setup](skills/overdrive/references/guardrail-hook.md) lists supported harnesses, registration steps, and covered tools.
+- [Guardrail setup](skills/overdrive/references/guardrail-hook.md) documents the shared inspect, preview, and apply helper, covered tools, and live verification for each harness.
 - [Bundled playbooks](skills/overdrive/references/companions.md) maps each technique to its stage and procedure.
 
 ## Contributing

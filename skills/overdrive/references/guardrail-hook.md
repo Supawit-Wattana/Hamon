@@ -31,20 +31,35 @@ For Claude Code, use `/memory` to check the effective instructions. It can load 
 
 ## Register in your harness
 
-The hooks need Python 3 and Git on the execution host. Required mode also uses Node.js to verify workflow evidence. Resolve `OVERDRIVE_DIR` to the absolute path of the package loaded by the executing harness. The installer prints the package path for the selected project or profile.
+Use the helper from the package loaded by the executing harness. Run it from the target Git worktree on the execution host. Hooks need Python 3 and Git. Required mode also uses Node.js to verify evidence.
 
-| Harness | Register | Covered tools |
+~~~sh
+helper="<installed-overdrive>/scripts/wizard-hooks.mjs"
+node "$helper" inspect --agent "<harness>"
+node "$helper" preview --agent "<harness>"
+node "$helper" apply --agent "<harness>" --confirmed "<preview>"
+~~~
+
+Use the same scope options on all three calls. Pass `--profile` or `--config-dir` if the live selection differs from discovery. For a selected Claude Code preset, pass `--settings <path>`. Preview is read-only. Apply accepts its current token, reuses matching JSON registrations, and preserves unrelated entries. A changed target or conflict calls for fresh inspection. Check other native registration sources before adding a handler to avoid duplicate execution.
+
+| Harness | Setup output and native check | Covered tools |
 |---|---|---|
-| Codex | Add the `PreToolUse` entry from [hooks.json](../hooks/hooks.json) to the trusted project’s `.codex/hooks.json`, preserving existing entries. The shipped command targets `.agents/skills/overdrive` in the active checkout. For a user or custom install, set the command to run `python3` with the shell-quoted absolute path to the installed `hooks/guardrail.py`. Review and trust the resulting handler in `/hooks`. [Codex hook configuration](https://learn.chatgpt.com/docs/hooks) | `apply_patch` |
-| Claude Code | Copy the [preset](../hooks/claude-settings.json) into project-local settings or a standalone file for `claude --settings`. Set the first element of the Hamon handler’s `args` array to the installed `hooks/guardrail.py` absolute path. The bundled preset’s path can be used as-is for a shared `.agents/skills` project install. Keep `--claude` as the second element. [Claude Code hooks](https://code.claude.com/docs/en/hooks) | `Edit`, `Write`, `NotebookEdit` |
-| Pi | From the repo root run `pi --extension "$OVERDRIVE_DIR/hooks/pi-guardrail.js"`. Keep the [extension](../hooks/pi-guardrail.js) with its sibling files. [Pi extension events](https://docs.pi.dev/latest/extensions#tool_call) | `edit`, `write` |
-| oh-my-pi | From the repo root run `omp --extension "$OVERDRIVE_DIR/hooks/omp-guardrail.js"`. Keep the [extension](../hooks/omp-guardrail.js) with its sibling files. [oh-my-pi extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md) | `edit`, `write`, `apply_patch` when native inputs identify local paths |
-| Hermes Agent | Enable the [Hermes plugin](../hooks/overdrive-guardrail/plugin.yaml) in the execution profile as described below. [Hermes plugins](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins) | Local `write_file` and `patch` |
-| oh-my-hermes | Enable the same plugin in the Hermes profile that executes the workflow. [oh-my-hermes execution model](https://github.com/rlaope/oh-my-hermes#how-it-works-with-hermes) | Local Hermes `write_file` and `patch` |
+| Codex | Merges [PreToolUse](../hooks/hooks.json) into the trusted project's `.codex/hooks.json`. Review the exact handler and trust it in `/hooks`. [Codex hooks](https://learn.chatgpt.com/docs/hooks) | `apply_patch` |
+| Claude Code | Merges [PreToolUse](../hooks/claude-settings.json) into `.claude/settings.json` or the selected preset. Launch with the returned `--settings` arguments when a standalone preset was selected. [Claude Code hooks](https://code.claude.com/docs/en/hooks) | `Edit`, `Write`, `NotebookEdit` |
+| Pi | Returns `pi --extension …/pi-guardrail.js` launch arguments. Add the extension to the intended launch and verify it loaded. [Pi extension events](https://docs.pi.dev/latest/extensions#tool_call) | `edit`, `write` |
+| oh-my-pi | Returns `omp --extension …/omp-guardrail.js` launch arguments. Keep the intended profile and any other launch flags. Verify the loaded extension. [oh-my-pi extensions](https://github.com/can1357/oh-my-pi/blob/main/docs/extensions.md) | `edit`, `write`, `apply_patch` with identifiable local paths |
+| Hermes Agent | Links the [bundled plugin](../hooks/overdrive-guardrail/plugin.yaml) and runs `hermes plugins enable --no-allow-tool-override overdrive-guardrail` in the selected `HERMES_HOME`. Restart the relevant session or service, then verify enablement. [Hermes plugins](https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins) | Local `write_file` and `patch` |
+| oh-my-hermes | Uses the same Hermes setup for the worker's actual execution profile. Workers delegated to another harness use that executor's adapter. [Agent Board](https://github.com/rlaope/oh-my-hermes/blob/main/docs/AGENT-BOARD.md) | Local Hermes `write_file` and `patch` |
 
-For Hermes and oh-my-hermes, create a symlink named `plugins/overdrive-guardrail` in the effective Hermes home, pointing to `$OVERDRIVE_DIR/hooks/overdrive-guardrail`. Keep it linked to the package so the plugin can find the sibling `guardrail.py`. Run `hermes plugins enable --no-allow-tool-override overdrive-guardrail` with that same profile and restart the relevant Hermes session or service. For oh-my-hermes, check which Hermes profile the workflow uses. Each separate Hermes process needs the plugin enabled in its effective profile, and each worktree needs its own opt-in state. Workers delegated to other harnesses use the adapter for their actual executor. [oh-my-hermes worker modes](https://github.com/rlaope/oh-my-hermes/blob/main/docs/AGENT-BOARD.md)
+Keep each extension or plugin with the installed package so it can find `guardrail.py`. Hermes enablement is per execution profile. The worktree policy is per checkout. For nonlocal sessions, inspect on the host that edits. In an opted-in oh-my-pi worktree, use direct local paths for guarded edits because opaque targets are denied.
 
-In an opted-in oh-my-pi checkout, a structured edit with an opaque target such as an archive member or database selector is denied. Use a direct local path for guarded edits. The Hermes plugin checks the local file tools using the executing task’s working directory. SSH, container, and other nonlocal Hermes backends require verification on their own execution host.
+## Verify the setup
+
+Track **configuration**, **live loading or trust**, and **observed enforcement** separately. Configuration and an enable command's result are disk or command evidence. Check the effective session for loading and trust.
+
+During read-only inspection, reuse matching native evidence. During setup, when an isolated native session is available, use a disposable Git worktree with a required, idle policy. Verify that the adapter denies a covered edit without modifying its target and allows an uncovered edit. Report the fixture result separately from the target session's loading and trust. With no matching native evidence, report enforcement as unverified and identify the missing check. For oh-my-hermes, use a completed Agent Board task to verify live worker routing, including the actual executor, profile, and worktree.
+
+Report worktree, harness and profile, skill availability or drift, project instruction status and loading, adapter status and trust, policy mode, covered tools, and verification result. Include playbook binding, discovered workers, live availability, and configured versus observed models. Name the next action and its owner.
 
 ## Remove a registration
 

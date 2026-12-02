@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,12 +39,9 @@ before(() => {
   mkdirSync(join(project, '.overdrive'));
   if (claudeBin) {
     installAgent('claude-code', project);
-    const skillsRoot = join(project, '.claude', 'skills');
-    const hooks = join(skillsRoot, 'overdrive', 'hooks');
-    const settings = JSON.parse(readFileSync(join(hooks, 'claude-settings.json'), 'utf8'));
-    settings.hooks.PreToolUse[0].hooks[0].args[0] = join(hooks, 'guardrail.py');
     claudeSettings = join(scratch, 'claude-settings.json');
-    writeFileSync(claudeSettings, JSON.stringify(settings));
+    configureHook(join(project, '.claude', 'skills', 'overdrive'),
+      ['--agent', 'claude-code', '--settings', claudeSettings]);
   }
 });
 
@@ -62,6 +59,12 @@ function installAgent(agent, cwd) {
 
 function packageHook(name) {
   return join(packagePath, 'hooks', name);
+}
+
+function configureHook(skill, args) {
+  const helper = join(skill, 'scripts', 'wizard-hooks.mjs');
+  const plan = JSON.parse(run(process.execPath, [helper, 'preview', ...args]));
+  return JSON.parse(run(process.execPath, [helper, 'apply', ...args, '--confirmed', plan.preview]));
 }
 
 function recordApproval(approved) {
@@ -107,6 +110,15 @@ test('the installed Wizard can append project instructions in the selected workt
   assert.equal(JSON.parse(run(process.execPath, [wizard, 'apply'], {cwd})).status, 'appended');
   assert.ok(readFileSync(instructions, 'utf8').startsWith(original + '\n<!-- hamon-overdrive:begin -->'));
   assert.equal(JSON.parse(run(process.execPath, [wizard, 'inspect'], {cwd})).status, 'present');
+});
+
+test('the installed Wizard registers the project-local Codex handler from its bundled preset', () => {
+  const result = configureHook(packagePath, ['--agent', 'codex']);
+  assert.equal(result.status, 'registered');
+  assert.equal(result.session, 'unobserved');
+  const config = JSON.parse(readFileSync(result.path, 'utf8'));
+  const bundled = JSON.parse(readFileSync(packageHook('hooks.json'), 'utf8'));
+  assert.deepEqual(config.hooks, bundled.hooks);
 });
 
 test('the installed package migrates the selected linked worktree', () => {
@@ -454,8 +466,7 @@ async function codexCatalog(t, codexHome, trust = false) {
   mkdirSync(codexHome);
   mkdirSync(projectConfig, { recursive: true });
   writeFileSync(join(codexHome, 'config.toml'), `[projects.${JSON.stringify(project)}]\ntrust_level = "trusted"\n`);
-  const hooksPath = join(projectConfig, 'hooks.json');
-  cpSync(packageHook('hooks.json'), hooksPath);
+  const {path: hooksPath} = configureHook(packagePath, ['--agent', 'codex']);
   const child = spawn(codexBin, ['app-server', '--stdio'], {
     cwd: project, env: { ...isolated, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'],
   });

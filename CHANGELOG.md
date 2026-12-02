@@ -17,6 +17,7 @@
 - Overdrive Wizard discovers native multi-agent configuration for all six supported harnesses and reports session availability and worktree verification separately. `$overdrive wizard setup --agent <name>` offers a worktree- and profile-scoped playbook opt-in.
 - Wizard project setup appends the Overdrive workflow block to the worktree's `AGENTS.md` or creates it when absent. Inspection reports instruction loading separately from edit hook enforcement.
 - Wizard optionally configures worker models through the selected harness. Setup previews native changes for approval, and inspection distinguishes configured routes from models observed during a worker run.
+- Wizard uses a shared hook registration helper for all six harnesses. Preview binds the exact scope and configuration before apply, and Codex workflow status reuses the same registration check.
 - Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
 - Workflow schema 4 binds candidate findings to Quality and Git handoff. Scheduled numeric targets compare proved observations to the accepted threshold.
 - Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.

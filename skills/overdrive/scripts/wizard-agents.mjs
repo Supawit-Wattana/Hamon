@@ -1,77 +1,12 @@
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { sha256, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
+import { executionScope, harnessName } from './wizard-scope.mjs';
 
 const bindingDirectory = '.overdrive/multi-agent';
-
-const aliases = new Map([
-  ['codex', 'codex'], ['claude', 'claude-code'], ['claude-code', 'claude-code'],
-  ['pi', 'pi'], ['omp', 'oh-my-pi'], ['oh-my-pi', 'oh-my-pi'],
-  ['hermes', 'hermes'], ['hermes-agent', 'hermes'], ['oh-my-hermes', 'oh-my-hermes'],
-]);
-
-function configuredPath(value, fallback) {
-  if (!value) return fallback;
-  if (value === '~') return homedir();
-  return resolve(value.replace(/^~[/\\]/, () => homedir() + sep));
-}
-
-function canonicalPath(path) {
-  try {
-    return realpathSync(path);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-    const parent = dirname(path);
-    return parent === path ? path : join(canonicalPath(parent), basename(path));
-  }
-}
-
-function executionScope(agent, profile, override) {
-  const env = process.env;
-  const home = homedir();
-  let config;
-  switch (agent) {
-    case 'codex':
-      config = configuredPath(env.CODEX_HOME, join(home, '.codex'));
-      break;
-    case 'claude-code':
-      config = configuredPath(env.CLAUDE_CONFIG_DIR, join(home, '.claude'));
-      break;
-    case 'pi':
-      config = configuredPath(env.PI_CODING_AGENT_DIR, join(home, '.pi', 'agent'));
-      break;
-    case 'oh-my-pi': {
-      const setting = env.PI_CONFIG_DIR || '.omp';
-      const base = isAbsolute(setting) ? setting : join(home, setting);
-      profile ??= (env.OMP_PROFILE ?? env.PI_PROFILE ?? '').trim() || 'default';
-      config = profile === 'default'
-        ? configuredPath(env.PI_CODING_AGENT_DIR, join(base, 'agent'))
-        : join(base, 'profiles', profile, 'agent');
-      break;
-    }
-    case 'hermes':
-    case 'oh-my-hermes': {
-      const base = process.platform === 'win32'
-        ? join(configuredPath(env.LOCALAPPDATA, join(home, 'AppData', 'Local')), 'hermes')
-        : join(home, '.hermes');
-      config = configuredPath(env.HERMES_HOME, profile && profile !== 'default' ? join(base, 'profiles', profile) : base);
-      const selected = configuredPath(override, config);
-      if (basename(dirname(selected)) === 'profiles') profile ??= basename(selected);
-      break;
-    }
-  }
-  profile ??= 'default';
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(profile) || profile.endsWith('.') ||
-      /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?$/i.test(profile) ||
-      (agent === 'oh-my-pi' && profile !== profile.toLowerCase())) {
-    throw new Error('Invalid profile name');
-  }
-  return {profile, config: canonicalPath(configuredPath(override, config))};
-}
 
 function nativeSources(agent, root, config) {
   const sources = [];
@@ -189,8 +124,7 @@ async function main() {
     options: Object.fromEntries(['agent', 'profile', 'config-dir', 'confirmed'].map(name => [name, {type: 'string'}])),
   });
   if (new Set(tokens.map(token => token.name)).size !== tokens.length) throw new Error('Repeated option');
-  const agent = aliases.get(values.agent?.trim().toLowerCase().replace(/\s+/g, '-'));
-  if (!agent) throw new Error('Select one supported harness with --agent');
+  const agent = harnessName(values.agent);
   const root = worktree();
   const {profile, config} = executionScope(agent, values.profile, values['config-dir']);
   const scope = sha256(JSON.stringify([root, agent, profile, config]));
