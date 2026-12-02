@@ -2,11 +2,13 @@
 
 Hamon Overdrive guides coding agents from a human-reviewed roadmap through plan approval, test-first implementation, and verified Git handoff.
 
-**v0.1.2-beta** · [Release notes](CHANGELOG.md#v012-beta) · [Pinned installation](#install-the-beta)
+**Pinned beta v0.1.2-beta** · [Release notes](CHANGELOG.md#v012-beta) · [Pinned installation](#install-the-beta)
+
+This README describes the current source checkout. See [Unreleased](CHANGELOG.md#unreleased) for changes after the pinned beta.
 
 - Groom a roadmap with an inline Mermaid diagram and quantitative gate rules. Approve the task scope, test cases and scenarios, and Git endpoint before editing.
 - Build a pre-edit implementation map, verify RED, and protect existing tests. Check the exact candidate and its review before Git handoff.
-- Review roadmaps, plans, designs, architecture, and infrastructure in one offline workspace. The Changes tab lists current Git worktree changes alongside saved reviews.
+- Review roadmaps, plans, System Design, architecture, and infrastructure in one offline workspace. Follow code back to its bound design, roadmap criteria, and approved paths. Open the local preview to follow live Git changes.
 - Resume from a compact checkpoint with evidence links and pending recurrence alerts. Enable project-level guardrails for supported editing tools.
 
 ## Requirements
@@ -188,7 +190,7 @@ Open an agent session at the root of your Git project after installing Overdrive
 
 1. Send `$overdrive init` to prepare the `.overdrive/` workspace, report readiness, and gather context from existing project documents.
 2. Send `$overdrive groom Add CSV export to the report`. Review the interactive roadmap and its Mermaid diagram. Accept the exact scope, task criteria, and Approve and Quality rules before planning.
-3. Send `$overdrive plan REPORT-CSV`, using the task ID from the roadmap. Approve the exact plan, including its named tests, required checks, and Git endpoint.
+3. Send `$overdrive plan REPORT-CSV`, using the task ID from the roadmap. When the roadmap requires Design approval, review the exact Design revision first. Then approve the plan, including its named tests, required checks, and Git endpoint.
 4. Send `$overdrive run REPORT-CSV` after approval. Overdrive builds the implementation map before edits, verifies RED before changing production code, and checks the exact candidate and Architecture review before handoff. When Quality requires a human decision, review that candidate and record your decision.
 5. Send `$overdrive review` to see what finished, what is blocked, and who owns the next action. [Hamon Overdrive Review](skills/overdrive/subskills/overdrive-review/SKILL.md)
 
@@ -196,9 +198,19 @@ The plan defaults to a local commit. A push, pull request, or merge needs author
 
 ## Usage
 
-Open `.overdrive/review/index.html` to use **Hamon Overdrive Review**. Open **Plan** before Approve to read the formatted draft, inspect its scope and checks, and verify the evidence digests. Use **Contents** to jump to a section, **Source** to see the exact Markdown, or **Compare** to review an earlier plan. [Review workspace](skills/overdrive/references/workspace-review.md)
+Open `.overdrive/review/index.html` for **Hamon Overdrive Review**. History groups saved revisions by roadmap stream, task, or infrastructure stack. The theme follows the system by default and also supports Light and Dark. [Review workspace](skills/overdrive/references/workspace-review.md)
 
-Use the map, inspector, and **Flows** to trace a revision. **Compare** shows changes between saved revisions. The **Theme** selector defaults to **System default** and also offers **Light** and **Dark**. [Review controls](skills/overdrive/references/workspace-review.md#review-tabs)
+| Tab | What to review |
+| --- | --- |
+| **Overview** | The current checkpoint, work awaiting review, open decisions and issues, and the worktree change count. |
+| **Roadmap** | Acceptance criteria, task dependencies, scope, and declared Approve and Quality rules for the selected round. |
+| **Plan** | The exact draft and its approval evidence. Use **Document**, **Contents**, and **Source** to read it, or **Compare** to inspect another version. |
+| **Design** | A System Design map with data contracts, named flows, requirements traceability, and planned suites with cases, scenarios, and test type badges. |
+| **Architecture** | The pre-edit **Blueprint**, saved candidates, and changed-file trees. Select a code card and open **Traceability** to follow its exact Design and roadmap links and inspect the approved paths. |
+| **Infrastructure** | Saved or locally imported Terraform state, plan, and parsed IaC. Inspect proposed actions, readiness, and linked checks. |
+| **Changes** | Staged, unstaged, untracked, and conflicted paths in a folder tree. The [local preview](skills/overdrive/references/workspace-review.md#follow-git-changes-live) follows Git as changes happen. |
+
+Use **Compare** on a map to highlight added, edited, and deleted items and connections. Select a deleted card to inspect its baseline evidence. [CSV reviewer walkthrough](docs/usage-examples.md#trace-a-csv-date-range-change)
 
 Overdrive keeps task records and durable evidence in `.overdrive/tasks/` and `.overdrive/evidence/`. Temporary work goes in `.overdrive/scratch/`. The generated viewer, scratch files, and active guardrail state are local to the worktree. A fresh session reads the active command and checkpoint first, then opens the evidence it needs. [Storage and handoff](skills/overdrive/references/task-state.md)
 
@@ -241,7 +253,7 @@ The offline review page includes the adapted Floorplan code and an unmodified el
 
 ## Documentation
 
-- [Usage examples](docs/usage-examples.md) cover delivery, review history, resuming and adopting work, and harness setup.
+- [Usage examples](docs/usage-examples.md) cover delivery, cross-tab traceability, live Git changes, resuming and adopting work, and harness setup.
 - [Hamon Overdrive skill](skills/overdrive/SKILL.md) routes commands to their workflow procedures.
 - [Test design](skills/overdrive/references/test-design.md) explains how to derive and approve test cases, scenarios, and pass counts.
 - [Workflow evidence](skills/overdrive/references/workflow-evidence.md) covers approvals, test and architecture proofs, Quality decisions, and Git handoff.

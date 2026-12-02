@@ -6,7 +6,7 @@ Use the approved plan, exact candidate, and source evidence to guide the reviewe
 
 Use this mode only at the [implementation checkpoint](../../../references/delivery.md#implementation-map). Start with the approved task and follow the repo’s navigation instructions. Trace the affected entry points, boundaries, files, and relevant tests or configuration. For work that has yet to be built, map the approved components and their intended interactions as a blueprint.
 
-Write a JSON input under `.overdrive/scratch/` with `task`, `plan`, `workflow`, `title`, `summary`, `nodes`, `edges`, `entryPoints`, and `coverage` from the [map input table](#map-input). Include at least one walkthrough entry point. Use `planned: true` on a file node for a path that is absent and in the approved scope. Mark links to planned files or proposed components as `unverified`. Cite source lines for confirmed relationships and note unresolved boundaries in `coverage`.
+Write a JSON input under `.overdrive/scratch/` with `task`, `plan`, `workflow`, `title`, `summary`, `nodes`, `edges`, `entryPoints`, and `coverage` from the [map input table](#map-input). Include at least one walkthrough entry point. Use `planned: true` on a file node for a path that is absent and in the approved scope. Mark links to planned files or proposed components as `unverified`. Cite source lines for confirmed relationships and note unresolved boundaries in `coverage`. When the plan binds a Design revision, map the relevant code cards to its System Design nodes.
 
 ~~~sh
 node "<review-skill>/scripts/build-architecture.mjs" --implementation ".overdrive/scratch/T1-implementation-map.json"
@@ -25,7 +25,7 @@ The builder verifies approval, binds the map to the approved terms and starting 
    node "<review-skill>/scripts/build-architecture.mjs" --check ".overdrive/evidence/architecture-review/<task-id>/<candidate>/index.html"
    ```
 
-3. Verify the candidate appears in `.overdrive/review/index.html#architecture` and save the [candidate proof](../../../references/workflow-evidence.md#save-architecture-evidence). Link the full candidate digest, frozen artifact, and shared page from the task record. Walk the reviewer through the affected boundaries and relevant source, tests, and checks. Give unresolved points an owner and next check.
+3. Verify the candidate appears in `.overdrive/review/index.html#architecture` and save the [candidate proof](../../../references/workflow-evidence.md#save-architecture-evidence). Link the full candidate digest, frozen artifact, and shared page from the task record. Walk the reviewer through the affected boundaries and relevant source, tests, and checks. Use **Traceability** on representative cards to review the bound Design, roadmap criteria, and approved path scope. Give unresolved points an owner and next check.
 4. Add a new snapshot and refresh the brief when the candidate or mapped source context changes during delivery. If the map cannot be produced or verified, record the blocker, next action, and owner at the review checkpoint.
 
 ## Review the saved candidate
@@ -45,9 +45,11 @@ Supply the worktree-relative workflow receipt. The builder checks the declared c
 | `candidateView` | Use `commit` for an immutable review of a delivered or adopted commit. Defaults to `worktree` for a live candidate. |
 | `revision` | Optional full Git commit ID with `candidateView: "commit"`. Omit it to build from `HEAD`. The saved snapshot holds the exact commit used by `--check`. |
 | `changes` | Task-owned `{path, status}` entries with `added`, `modified`, or `deleted` relative to the saved starting state |
-| `nodes` | `{id, kind, title, summary}` with kind `component` or `file`. File nodes also give `path` and the owning `component` ID. |
+| `nodes` | `{id, kind, title, summary}` with kind `component` or `file`. Files also give `path` and the owning `component` ID. Optional `designNodes` lists System Design node IDs from the exact Design revision bound to the plan. Files inherit their owner's mappings when the field is absent. Use an empty list to leave a contextual file unmapped. |
 | `edges` | `{from, to, label, confidence, source}`. Use `confirmed` with a source `path` and positive `line`, or `unverified` when proof is missing. |
 | `entryPoints` | Node IDs that start a useful walkthrough |
 | `coverage` | Plain-text notes on relevant boundaries, evidence gaps, or omitted paths |
 
 Use repository-relative source paths and stable node IDs. Include surrounding components where they explain the changed paths. A deleted change records absence.
+
+Use the Design revision already bound to the approved workflow receipt. The builder verifies the mapped node IDs and freezes the Design proof with the Blueprint or candidate. If the task has no bound Design or a code-to-design relationship is uncertain, leave that mapping open and explain the gap in `coverage`. Apply the existing plan amendment rules if the governing design changes.

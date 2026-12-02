@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, readlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { candidate, embeddedSnapshot, git, gitBase, inScope, repoJson, repoPath, sha256, worktree } from '../../../scripts/evidence.mjs';
-import { checkedCandidate } from '../../../scripts/workflow.mjs';
+import { candidate, embeddedSnapshot, git, gitBase, inScope, readTaskDesign, repoJson, repoPath, sha256, worktree } from '../../../scripts/evidence.mjs';
+import { checkedApproval } from '../../../scripts/workflow.mjs';
 import { renderReview, reviewJson } from '../../../scripts/render-review.mjs';
 import { saveWorkspaceSnapshot } from '../../../scripts/workspace-review.mjs';
 
@@ -48,6 +48,11 @@ function validate(model) {
     }
     if (node.planned !== undefined && (!implementation || node.kind !== 'file' || node.planned !== true)) {
       throw new Error('Only implementation map file nodes may be marked planned');
+    }
+    const refs = node.designNodes;
+    if (refs !== undefined && (!Array.isArray(refs) || new Set(refs).size !== refs.length ||
+        refs.some(id => typeof id !== 'string' || !id.trim()))) {
+      throw new Error('Architecture node needs distinct System Design IDs: ' + node.id);
     }
     nodes.set(node.id, node);
   }
@@ -174,10 +179,23 @@ async function candidateFor(root, model, revision = model.revision) {
   let qualityDigest;
   let taskFiles;
   let approvedTerms;
+  let designArtifact;
+  const designNodes = new Set(model.nodes.flatMap(node => node.designNodes ?? []));
+  if (designNodes.size && !model.workflow) throw new Error('Design links need the approved workflow receipt');
   if (model.workflow) {
     const record = repoJson(root, model.workflow);
     if (record.task !== model.task || record.plan?.id !== model.plan) throw new Error('Architecture model points to the wrong task or plan');
-    const inspected = checkedCandidate(root, record, model.candidateView, revision, {workflow: model.workflow});
+    const approved = checkedApproval(root, record, {workflow: model.workflow});
+    const inspected = candidate(root, record.inventory, model.candidateView, {revision, adoptPreexisting: record.plan.adoptPreexisting});
+    if (designNodes.size) {
+      if (!approved.designArtifact) throw new Error('Design links need a Design revision bound to the approved plan');
+      const {artifact, design} = readTaskDesign(root, approved.designArtifact, model.task);
+      const savedNodes = new Set((design.system?.nodes ?? []).map(node => node.id));
+      for (const id of designNodes) {
+        if (!savedNodes.has(id)) throw new Error('Unknown System Design node: ' + id);
+      }
+      designArtifact = artifact;
+    }
     base = inspected.base;
     commit = inspected.commit;
     if (record.schemaVersion >= 3) approvedTerms = record.plan.approval.termsSha256;
@@ -217,7 +235,8 @@ async function candidateFor(root, model, revision = model.revision) {
   }
   const identity = {base, files: manifest, ...(approvedTerms === undefined ? {} : {approvedTerms}),
     ...(qualityDigest === undefined ? {} : {qualityDigest}),
-    ...(commit === undefined ? {} : {commit})};
+    ...(commit === undefined ? {} : {commit}),
+    ...(designArtifact === undefined ? {} : {designArtifact})};
   const digest = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
   return {...identity, digest};
 }

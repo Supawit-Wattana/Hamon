@@ -131,7 +131,7 @@ test('freezes design revisions and links review decisions to their exact bytes',
   result = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
   assert.equal(result.status, 0, result.stderr);
   const [reviewed] = (await f.refresh()).design;
-  assert.equal(reviewed.status, 'Approved');
+  assert.equal(reviewed.status, 'Decision recorded');
   assert.equal(reviewed.governingRoadmap, road);
   assert.match(reviewed.decision, /Reviewer/);
   assert.equal(reviewed.backend.nodes[0].contract.response, '200');
@@ -142,6 +142,30 @@ test('freezes design revisions and links review decisions to their exact bytes',
   const data = await f.refresh();
   assert.deepEqual(data.design.map(item => item.status), ['Legacy evidence']);
   assert.ok(data.warnings.some(warning => warning.includes(revision)));
+});
+
+test('test suite design rejects unknown case links, duplicate case IDs, and invalid test types', t => {
+  const f = fixture(t);
+  f.write('design.md', 'Report export design');
+  const testCase = {id: 'CSV-1', name: 'Select North', action: 'Export North', expected: 'Only North rows appear'};
+  const suite = {id: 'CSV', name: 'CSV export', layer: 'Integration', verifier: 'node --test', cases: [testCase]};
+  const design = {title: 'Export design', summary: 'Report contract', sourceProof: proof(f.root, 'design.md'),
+    system: {nodes: [{id: 'export', name: 'Export', summary: 'Returns a report', checks: []}]}};
+  const record = testSuites => {
+    f.write('design.json', {...design, testSuites});
+    return f.command('design-evidence', 'record', 'T1', 'D1', 'design.json');
+  };
+  const duplicate = record([suite, {...suite, id: 'CSV-2'}]);
+  assert.notEqual(duplicate.status, 0);
+  assert.match(duplicate.stderr, /Test case needs a distinct ID/);
+  const broken = record([{...suite, scenarios: [{...testCase, id: 'EXPORT-DOWNLOAD', cases: ['MISSING']}]}]);
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /Test scenario must link to distinct saved case IDs/);
+  for (const types of [['smoke'], ['unit', 'unit']]) {
+    const invalid = record([{...suite, cases: [{...testCase, types}]}]);
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /distinct test types/);
+  }
 });
 
 test('keeps Terraform readiness and verified workflow evidence on the exact IaC revision', async t => {

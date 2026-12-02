@@ -2,7 +2,16 @@
     const root = document.getElementById('overdrive-review');
     const part = name => root.querySelector('[data-part="' + name + '"]');
     const evidence = JSON.parse(document.getElementById('review-data').textContent);
+    const gitEndpoint = document.querySelector('meta[name="overdrive-live-changes"]')?.content;
+    let gitStatus = gitEndpoint ? 'Connecting to Git…' : 'Git worktree · Captured when this review was generated';
+    let fetchingGit = false;
+    let shownChanges;
     const candidateInspector = ['details', 'gates', 'tests', 'evidence'];
+    const designDetails = {
+      frontend: {label: 'Frontend', item: 'screen', icon: 'panels-top-left'},
+      backend: {label: 'Backend', item: 'service step', icon: 'server'},
+    };
+    const testTypeLabels = {unit: 'Unit', integration: 'Integration', regression: 'Regression', e2e: 'E2E'};
     const states = {
       roadmap: {
         title: 'Roadmap review',
@@ -23,21 +32,15 @@
         rows: {source: 'Plan source', artifact: 'Workflow record', planSha256: 'Plan digest', termsSha256: 'Terms digest'},
       },
       design: {
-        title: 'Design review',
-        inspectorTabs: ['details', 'decisions', 'gates', 'evidence'],
-        headings: {history: 'Design history', inspector: 'Design inspector'},
-        tracks: {
-          frontend: {label: 'Frontend', heading: 'Interaction map', mapLabel: 'Frontend interaction',
-            caption: 'Select a screen state to inspect its behavior and acceptance criteria',
-            detailLabel: 'Screen', flowName: 'Frontend interaction', mapIcon: 'panels-top-left'},
-          backend: {label: 'Backend', heading: 'Service flow', mapLabel: 'Backend service flow',
-            caption: 'Select a step to inspect its contract and acceptance criteria',
-            detailLabel: 'Contract', flowName: 'Backend service flow', mapIcon: 'server'},
-          system: {label: 'System Design', heading: 'System map', mapLabel: 'System boundaries and data flows',
-            caption: 'Select a component to inspect its boundaries, connections, and acceptance criteria',
-            detailLabel: 'Component', flowName: 'System walkthrough', mapIcon: 'boxes'},
-        },
-        snapshots: evidence.design || [],
+        title: 'System Design',
+        mapLabel: 'System boundaries and data flows',
+        caption: 'Select a component to inspect its boundaries, connections, and acceptance criteria',
+        detailLabel: 'Component',
+        flowName: 'Component review order',
+        mapIcon: 'boxes',
+        inspectorTabs: ['details', 'supporting', 'traceability', 'suites', 'decisions', 'gates', 'evidence'],
+        headings: {history: 'Design history', workspace: 'System map', inspector: 'Design inspector'},
+        snapshots: (evidence.design || []).map(systemDesignView),
         rows: {decision: 'Design decision', source: 'Design source', artifact: 'Review evidence'},
       },
       architecture: {
@@ -45,7 +48,7 @@
         mapLabel: 'Component and file relationships',
         caption: 'Select a component or file to inspect its relationships',
         detailLabel: 'Details',
-        inspectorTabs: candidateInspector,
+        inspectorTabs: ['details', 'traceability', 'gates', 'tests', 'evidence'],
         headings: {history: 'Architecture history', workspace: 'Code map', inspector: 'Code inspector'},
         flowName: 'Architecture walkthrough',
         evidenceStep: {id: 'Verification', name: 'Candidate checks'},
@@ -67,22 +70,46 @@
     };
     const {sourceLabels, readSources, makeSnapshot} = infrastructureReview;
 
-    function snapshotForTrack(snapshot, track) {
-      return snapshot && track ? {...snapshot, ...snapshot[track]} : snapshot;
-    }
-
-    function designTrack(snapshot, preferred) {
-      const tracks = states.design.tracks;
-      if (Object.hasOwn(tracks, preferred)) return preferred;
-      return Object.keys(tracks).find(track => snapshot?.[track]?.nodes.length) || 'frontend';
+    function systemDesignView(snapshot) {
+      const {system, ...revision} = snapshot;
+      const hasSystemMap = Boolean(system.nodes.length);
+      const nodes = hasSystemMap ? system.nodes : [];
+      const edges = hasSystemMap ? system.edges : [];
+      const fields = {};
+      const decisions = [];
+      for (const [key, label] of [['system', 'System Design'], ...Object.entries(designDetails).map(([key, {label}]) => [key, label])]) {
+        const track = snapshot[key];
+        for (const [name, value] of Object.entries(track.fields)) fields[label + ' · ' + name] = value;
+        decisions.push(...track.designDecisions.map(decision => ({...decision, discipline: label})));
+        if (!hasSystemMap && key !== 'system') {
+          const id = value => key + ':' + value;
+          nodes.push(...track.nodes.map(node => ({...node, id: id(node.id), discipline: key})));
+          edges.push(...track.edges.map(edge => ({...edge, from: id(edge.from), to: id(edge.to)})));
+        }
+      }
+      if (system.flows.length) fields['System walkthroughs'] = system.flows.map(flow =>
+        flow.name + ' · ' + flow.steps.join(' → ') + '\n' + flow.connections.join(' · ')).join('\n\n');
+      if (snapshot.traceability.length) fields['Design traceability'] = snapshot.traceability.map(row =>
+        [row.criterion, row.node + ' · ' + row.check,
+          ...designTraceTargets(row).map(([label, value]) => label + ' · ' + value)].join('\n')).join('\n\n');
+      for (const suite of snapshot.testSuites ?? []) {
+        const lines = rows => rows.map(([label, value]) => label + ' · ' + value);
+        const entries = [['Scenario', suite.scenarios], ['Case', suite.cases]].flatMap(([kind, items]) =>
+          items.flatMap(item => {
+            const types = testTypesFor(item, suite.layer).map(type => testTypeLabels[type]);
+            return ['', kind + ' · ' + item.id + ' · ' + item.name,
+              ...(types.length ? ['Type · ' + types.join(', ')] : []), ...lines(testDesignFacts(item))];
+          }));
+        fields['Test suite · ' + suite.id] = [suite.name, ...lines(testSuiteFacts(suite)), ...entries].join('\n');
+      }
+      return {...revision, nodes, edges, fields, designDecisions: decisions, hasSystemMap, designFlows: system.flows};
     }
 
     const selections = Object.fromEntries(Object.entries(states).map(([mode, data]) => {
       const first = data.snapshots[0];
-      const track = data.tracks ? designTrack(first) : undefined;
       return [mode, {id: (mode === 'plan' && evidence.currentTask?.plan) || first?.id,
         comparison: null, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
-        track, node: snapshotForTrack(first, track)?.nodes[0]?.id,
+        node: first?.nodes[0]?.id,
         inspector: mode === 'roadmap' ? 'overview' : 'details'}];
     }));
     let mode = 'overview';
@@ -94,9 +121,17 @@
       const snapshot = data?.snapshots.find(item => item.id === query.get('revision'));
       if (snapshot) {
         const selection = selections[mode];
-        const track = data.tracks ? designTrack(snapshot, query.get('track')) : undefined;
-        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null, track,
-          node: snapshotForTrack(snapshot, track).nodes[0]?.id});
+        const node = snapshot.nodes.find(item => item.id === query.get('node')) || snapshot.nodes[0];
+        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
+          node: node?.id});
+        const trace = query.get('inspector') === 'traceability';
+        if (mode === 'design') {
+          const track = query.get('track');
+          selection.detailGroup = Object.hasOwn(designDetails, track) && snapshot[track].nodes.length ? track : undefined;
+          selection.inspector = trace ? 'traceability' : query.get('inspector') === 'suites' ? 'suites' :
+            selection.detailGroup ? 'supporting' : 'details';
+        }
+        if (mode === 'architecture') selection.inspector = trace ? 'traceability' : 'details';
       }
     }
     let shownMode;
@@ -110,6 +145,12 @@
         note: node.blocker || node.summary
           || (node.checks.length ? node.checks.join('. ') + '.' : node.state + ' · ' + sourceLabels[node.provenance?.inventory]),
       }));
+      if (snapshot.designFlows?.length) {
+        const byId = new Map(steps.map(step => [step.id, step]));
+        return snapshot.designFlows.map(({name, steps, connections}) => ({
+          name, steps: steps.map(id => byId.get(id)), connections,
+        }));
+      }
       const flows = [];
       if (snapshot.entryPoints?.length) {
         const byId = new Map(steps.map(step => [step.id, step]));
@@ -182,6 +223,7 @@
       'file-check': 'M14 2H5v20h14V7z M14 2v5h5 M8 14l3 3 5-5',
       'file-code': 'M14 2H5v20h14V7z M14 2v5h5 M10 12l-2 2 2 2 M14 12l2 2-2 2',
       'file-diff': 'M14 2H5v20h14V7z M14 2v5h5 M9 13h6 M12 10v6 M9 19h6',
+      folder: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
       boxes: 'm12 2 5 3v6l-5 3-5-3V5z m-5 9-5 3v5l5 3 5-3v-5 m5-3 5 3v5l-5 3-5-3',
       'git-commit-horizontal': 'M3 12h5m8 0h5 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0z',
       'arrow-right': 'M4 12h16m-7-7 7 7-7 7',
@@ -216,6 +258,12 @@
       value.dataset.kind = kind;
       return value;
     }
+    const mapChangeLabels = {added: 'Added', edited: 'Edited', deleted: 'Deleted'};
+    function mapChangeBadge(change, label = mapChangeLabels[change]) {
+      const pill = badge(label);
+      pill.dataset.change = change;
+      return pill;
+    }
     const revisionGroup = snapshot => snapshot.group || snapshot.scope || snapshot.id;
     function baseline(data, selection) {
       const selected = data.snapshots.find(snapshot => snapshot.id === selection.id);
@@ -234,14 +282,13 @@
       }
       return list;
     }
-    function overviewAction({tab, revision, node, inspector, track, action, title, actionIcon}) {
+    function overviewAction({tab, revision, node, inspector, action, title, actionIcon}) {
       const open = button('ov-button ov-icon-label', false);
       open.removeAttribute('aria-pressed');
       open.dataset.openReview = tab;
       if (revision) open.dataset.targetRevision = revision;
       if (node) open.dataset.targetNode = node;
       if (inspector) open.dataset.targetInspector = inspector;
-      if (track) open.dataset.targetTrack = track;
       const tabIcons = {roadmap: 'clipboard-list', plan: 'file-check', design: 'panels-top-left',
         architecture: 'file-code', infrastructure: 'file-diff', changes: 'file-diff'};
       open.append(icon(actionIcon || tabIcons[tab]), element('span', '', action));
@@ -317,13 +364,10 @@
         }
       }
       for (const design of designs) {
-        for (const [track, profile] of Object.entries(states.design.tracks)) {
-          for (const decision of design[track].designDecisions.filter(item => item.status === 'Open')) {
-            decisions.push({tab: 'design', revision: design.id, title: decision.question,
-              context: design.task + ' · Design ' + snapshotLabel(design) + ' · ' + decision.owner + ' · ' + profile.label,
-              evidence: decision.rationale,
-              inspector: 'decisions', track, action: 'Review decision', actionIcon: 'circle-help'});
-          }
+        for (const decision of design.designDecisions.filter(item => item.status === 'Open')) {
+          decisions.push({tab: 'design', revision: design.id, title: decision.question,
+            context: design.task + ' · Design ' + snapshotLabel(design) + ' · ' + decision.owner + ' · ' + decision.discipline,
+            evidence: decision.rationale, inspector: 'decisions', action: 'Review decision', actionIcon: 'circle-help'});
         }
       }
       if (architecture?.phase !== 'implementation' && architecture?.plan && !architecture.approval) {
@@ -466,19 +510,61 @@
     function changedFileCount(files) {
       return files.length + (files.length === 1 ? ' changed file' : ' changed files');
     }
-    function changeList(label, entries) {
-      const list = element('ul', 'ov-change-list');
-      list.setAttribute('aria-label', label);
-      for (const {path, previous, node, badges} of entries) {
-        const row = element('li', 'ov-change-row ov-pair');
-        const file = element('div', 'ov-change-path');
-        file.append(node ? taskLink(node, path) : element('code', '', path));
-        if (previous) file.append(element('p', 'ov-time', 'From ' + previous));
-        const statuses = element('div', 'ov-change-status');
-        statuses.append(...badges);
-        row.append(file, statuses);
-        list.append(row);
+    const pathOrder = new Intl.Collator(undefined, {numeric: true});
+    function changeTree(label, entries, collapsed = new Set()) {
+      const tree = {folders: new Map(), files: []};
+      for (const file of entries) {
+        const parts = file.path.split('/');
+        const name = parts.pop();
+        let branch = tree;
+        for (const part of parts) {
+          if (!branch.folders.has(part)) branch.folders.set(part, {folders: new Map(), files: []});
+          branch = branch.folders.get(part);
+        }
+        branch.files.push({...file, name});
       }
+
+      function appendBranch(list, branch, prefix, depth) {
+        const level = Math.min(depth, 6);
+        let count = branch.files.length;
+        for (const [name, folder] of [...branch.folders].sort(([a], [b]) => pathOrder.compare(a, b))) {
+          const item = element('li');
+          const directory = element('details');
+          const path = prefix + name;
+          directory.dataset.changeDirectory = path;
+          directory.open = !collapsed.has(path);
+          const heading = element('summary', 'ov-change-folder cursor-interaction');
+          heading.style.setProperty('--ov-change-depth', level);
+          const title = withIcon('folder', element('span', '', name));
+          title.title = path;
+          const children = element('ul');
+          const size = appendBranch(children, folder, path + '/', depth + 1);
+          heading.append(icon('chevron-right'), title, element('span', 'ov-time', size + (size === 1 ? ' file' : ' files')));
+          directory.append(heading, children);
+          item.append(directory);
+          list.append(item);
+          count += size;
+        }
+        for (const {name, path, previous, node, badges} of branch.files.sort((a, b) => pathOrder.compare(a.name, b.name))) {
+          const row = element('li', 'ov-change-file ov-pair');
+          row.dataset.changePath = path;
+          row.style.setProperty('--ov-change-depth', level);
+          const file = element('div', 'ov-change-path');
+          const title = node ? taskLink(node, name, 'file-code') : withIcon('file-code', element('code', '', name));
+          if (node) title.setAttribute('aria-label', path);
+          title.title = path;
+          file.append(title);
+          if (previous) file.append(element('p', 'ov-time', 'From ' + previous));
+          const statuses = element('div', 'ov-change-status');
+          statuses.append(...badges);
+          row.append(file, statuses);
+          list.append(row);
+        }
+        return count;
+      }
+      const list = element('ul', 'ov-change-tree');
+      list.setAttribute('aria-label', label);
+      appendBranch(list, tree, '', 0);
       return list;
     }
     function candidateChangeKind(status) {
@@ -495,16 +581,23 @@
       const badges = ['Added', 'Modified', 'Deleted'].filter(status => counts.has(status))
         .map(status => badge(counts.get(status).length + ' ' + status.toLowerCase(), candidateChangeKind(status)));
       part('candidate-change-counts').replaceChildren(...(badges.length ? badges : [badge('0 changed files')]));
-      const body = snapshot.changes.length ? changeList('Candidate changed files', snapshot.changes.map(file => ({
+      const body = snapshot.changes.length ? changeTree('Candidate changed files', snapshot.changes.map(file => ({
         path: file.path, node: nodes.get(file.path), badges: [badge(file.status, candidateChangeKind(file.status))],
       }))) : element('p', 'ov-home-empty', 'No changed files recorded for this candidate.');
       part('candidate-change-files').replaceChildren(body);
     }
     function showChanges() {
       const snapshot = evidence.changes;
-      const panel = element('section', 'ov-panel');
       part('title').textContent = 'Current code changes';
-      part('context').textContent = snapshot ? 'Git worktree · Captured when this review was generated' : '';
+      part('context').textContent = snapshot || gitEndpoint ? gitStatus : '';
+      const changes = part('changes');
+      if (changes.firstElementChild && shownChanges === snapshot) return;
+      shownChanges = snapshot;
+      const collapsed = new Set(Array.from(changes.querySelectorAll('details:not([open])'),
+        folder => folder.dataset.changeDirectory));
+      const focusedFolder = changes.contains(document.activeElement) ?
+        document.activeElement.closest('details')?.dataset.changeDirectory : undefined;
+      const panel = element('section', 'ov-panel');
       if (snapshot?.files?.length) {
         const header = element('header', 'ov-section');
         header.append(element('h2', '', changedFileCount(snapshot.files)));
@@ -516,12 +609,44 @@
           if (file.unstaged) badges.push(badge('Unstaged · ' + file.unstaged, 'attention'));
           return {...file, badges};
         });
-        panel.append(header, changeList('Changed files', files));
+        panel.append(header, changeTree('Changed files', files, collapsed));
       } else {
         const message = !snapshot ? 'No Git worktree is available for this workspace.' : snapshot.error || 'No code changes in this worktree.';
         panel.append(element('p', 'ov-home-empty', message));
       }
-      part('changes').replaceChildren(panel);
+      changes.replaceChildren(panel);
+      paintIcons(changes);
+      if (focusedFolder) {
+        const folder = Array.from(changes.querySelectorAll('details'))
+          .find(item => item.dataset.changeDirectory === focusedFolder);
+        folder?.querySelector('summary').focus({preventScroll: true});
+      }
+    }
+    function showOverviewChanges() {
+      const changes = part('home-changes');
+      const files = evidence.changes?.files;
+      changes.hidden = !gitEndpoint && !files?.length;
+      if (!changes.hidden) changes.querySelector('p').textContent = files ? changedFileCount(files) : 'Changes unavailable';
+      if (gitEndpoint) part('home-git-status').textContent = gitStatus;
+    }
+    async function syncGitChanges() {
+      if (!gitEndpoint || fetchingGit || document.hidden || (mode !== 'overview' && mode !== 'changes')) return;
+      fetchingGit = true;
+      try {
+        const response = await fetch(gitEndpoint, {mode: 'same-origin', cache: 'no-store', redirect: 'error',
+          signal: AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error('Git status is unavailable');
+        const snapshot = await response.json();
+        if (!Array.isArray(snapshot?.files)) throw new Error('Git status must contain a file list');
+        if (JSON.stringify(snapshot) !== JSON.stringify(evidence.changes)) evidence.changes = snapshot;
+        gitStatus = 'Git worktree · Live sync';
+      } catch {
+        gitStatus = 'Git sync interrupted · Showing last known changes';
+      } finally {
+        fetchingGit = false;
+        if (mode === 'changes') showChanges();
+        if (mode === 'overview') showOverviewChanges();
+      }
     }
     function latestBy(snapshots, key) {
       return Array.from(Map.groupBy(snapshots, item => item[key]).values(), ([first]) => first);
@@ -529,7 +654,7 @@
     function mapReviewQueue() {
       const roadmap = latestBy(states.roadmap.snapshots.filter(item => item.status === 'Draft'), 'group');
       const design = latestBy(states.design.snapshots, 'group')
-        .filter(item => ['In review', 'Changes requested'].includes(item.status));
+        .filter(item => ['In review', 'Changes requested', 'Reviewer mismatch', 'Source unverified', 'Trace unverified'].includes(item.status));
       const latestPlans = latestBy(states.infrastructure.snapshots.filter(item => item.scope && item.sources.plan), 'scope');
       const infrastructure = latestPlans.filter(item => item.planReadiness ||
         (item.hasChanges && item.qualityStatus !== 'Approved' && !item.handoff));
@@ -588,7 +713,7 @@
       }
       for (const item of infrastructure) {
         pendingPanel.append(overviewRow({
-          type: 'Infrastructure as Code', title: 'Review Terraform changes',
+          type: 'Infrastructure', title: 'Review Terraform changes',
           context: snapshotLabel(item) + ' · ' + item.scope,
           evidence: item.fields['Planned changes'],
           status: item.planReadiness || item.qualityStatus || 'Review status unknown',
@@ -600,14 +725,20 @@
       pending.append(element('h2', '', 'Needs review'), pendingPanel);
       const home = part('home');
       home.replaceChildren(currentSection);
-      if (evidence.changes?.files?.length) {
-        const changes = element('section', 'ov-home-section');
-        const summary = element('div', 'ov-panel ov-change-row ov-pair');
-        summary.append(element('p', '', changedFileCount(evidence.changes.files)),
-          overviewAction({tab: 'changes', action: 'View changes'}));
-        changes.append(element('h2', '', 'Current code changes'), summary);
-        home.append(changes);
+      const changes = element('section', 'ov-home-section');
+      changes.dataset.part = 'home-changes';
+      const summary = element('div', 'ov-panel ov-change-row ov-pair');
+      const counts = element('div');
+      counts.append(element('p'));
+      if (gitEndpoint) {
+        const status = element('p', 'ov-time');
+        status.dataset.part = 'home-git-status';
+        counts.append(status);
       }
+      summary.append(counts, overviewAction({tab: 'changes', action: 'View changes'}));
+      changes.append(element('h2', '', 'Current code changes'), summary);
+      home.append(changes);
+      showOverviewChanges();
       home.append(pending, openItemsPanel(draft || current, designs, architecture, latestPlans));
       if (evidence.warnings.length) home.append(section('Evidence that could not be loaded',
         ...evidence.warnings.map(warning => element('p', '', warning))));
@@ -618,11 +749,11 @@
       group.append(element('h3', '', title), ...contents);
       return group;
     }
-    function taskLink(id, label = id) {
+    function taskLink(id, label = id, glyph = 'corner-down-right') {
       const control = button('ov-task-link ov-icon-label', false);
       control.removeAttribute('aria-pressed');
       control.dataset.node = id;
-      control.append(icon('corner-down-right'), element('span', '', label));
+      control.append(icon(glyph), element('span', '', label));
       return control;
     }
     function showRoadmapReview(pane, snapshot) {
@@ -701,11 +832,16 @@
       const implementation = snapshot.phase === 'implementation';
       pane.append(element('h3', '', snapshotLabel(snapshot) + ' gate decisions'), element('p', 'ov-time',
         roadmap ? 'Rules from governing roadmap ' + roadmap.version : 'Governing roadmap and gate rules unavailable.'));
-      if (reviewingDesign) pane.append(facts([['Design review', snapshot.decision || 'No design review decision verified']]));
+      if (reviewingDesign) {
+        const review = [['Design review', snapshot.status]];
+        if (snapshot.decision) review.push(['Recorded decision', snapshot.decision]);
+        if (snapshot.decisionIssue) review.push(['Verification', snapshot.decisionIssue]);
+        pane.append(facts(review));
+      }
 
       const approve = [['Decision', snapshot.approval || (reviewingPlan ? snapshot.status : 'No Approve decision recorded')]];
       if (snapshot.plan) approve.push(['Task plan', snapshot.plan]);
-      approve.push(...declaredGateFacts(reviewingPlan ? rules.approve?.filter(rule =>
+      approve.push(...declaredGateFacts(reviewingPlan || reviewingDesign ? rules.approve?.filter(rule =>
         !rule.tasks?.length || rule.tasks.includes(snapshot.task)) : rules.approve));
 
       const quality = [['Decision', implementation || reviewingPlan ? 'Evaluate on the delivery candidate' :
@@ -735,7 +871,7 @@
         gateDisclosure('Quality', quality, !reviewingDesign && !reviewingPlan, snapshot.qualityStatus || 'Not recorded'),
       );
     }
-    function showRoadmapTask(pane, snapshot, task) {
+    function showRoadmapTask(pane, snapshot, task, historical) {
       pane.append(element('code', '', task.id), element('h3', '', task.name), element('p', '', task.summary));
       pane.append(facts([['Status at review', task.state], ['Owner', task.owner], ['Priority', task.priority]]));
       if (task.blocker) {
@@ -751,11 +887,16 @@
       if (downstream.length) pane.append(section('Unlocks', ...downstream.map(node => taskLink(node.id))));
       const decisions = snapshot.review.decisions.filter(decision => decision.tasks.includes(task.id));
       if (decisions.length) {
+        const question = element('p', '', decisions[0].question);
+        if (historical) {
+          pane.append(section('Open decision', question));
+          return;
+        }
         const action = button('ov-task-link ov-icon-label', false);
         action.removeAttribute('aria-pressed');
         action.dataset.inspector = 'overview';
         action.append(icon('circle-help'), element('span', '', 'See the decision in Review'));
-        pane.append(section('Open decision', element('p', '', decisions[0].question), action));
+        pane.append(section('Open decision', question, action));
       }
     }
     function showTestCases(pane, snapshot) {
@@ -794,8 +935,10 @@
       }
       pane.append(rows);
     }
-    function showDesignNode(pane, node) {
-      pane.append(element('code', '', node.id), element('h3', '', node.name), element('p', '', node.summary));
+    function showDesignNode(pane, node, {showName = true} = {}) {
+      pane.append(element('code', '', node.id));
+      if (showName) pane.append(element('h3', '', node.name));
+      pane.append(element('p', '', node.summary));
       if (node.preview) {
         const preview = element('figure', 'ov-screen-preview');
         const content = element('div', 'ov-pair');
@@ -814,21 +957,208 @@
     }
     function showDesignDecisions(pane, snapshot) {
       pane.append(element('h3', '', snapshotLabel(snapshot) + ' design decisions'));
-      if (!snapshot.designDecisions.length) pane.append(element('p', '', 'No open decisions saved for this discipline.'));
+      if (!snapshot.designDecisions.length) pane.append(element('p', '', 'No open decisions saved for this revision.'));
       for (const decision of snapshot.designDecisions) {
         const card = element('section', 'ov-review-callout');
         const state = element('div', 'ov-pair');
-        state.append(element('span', 'ov-time', decision.owner),
+        state.append(element('span', 'ov-time', decision.discipline + ' · ' + decision.owner),
           badge(decision.status, decision.status === 'Open' ? 'attention' : 'positive'));
         card.append(state, element('h3', '', decision.question), element('p', '', decision.rationale));
         pane.append(card);
       }
     }
-    function showInspector(data, snapshot, selection) {
+    function showSupportingDesign(pane, snapshot, openGroup) {
+      pane.append(element('h3', '', snapshotLabel(snapshot) + ' design details'));
+      for (const [key, {label, item, icon: glyph}] of Object.entries(designDetails)) {
+        const {nodes, edges} = snapshot[key];
+        if (!nodes.length) continue;
+        const group = element('details', 'ov-gate');
+        group.open = key === openGroup;
+        const heading = element('summary', 'cursor-interaction');
+        heading.append(withIcon(glyph, element('span', '', label + ' · ' + nodes.length + ' ' + item +
+          (nodes.length === 1 ? '' : 's'))));
+        group.append(heading);
+        const names = new Map(nodes.map(node => [node.id, node.name]));
+        const outgoing = Map.groupBy(edges, edge => edge.from);
+        for (const node of nodes) {
+          const detail = element('details', 'ov-gate');
+          const content = element('div', 'ov-previous-details');
+          showDesignNode(content, node, {showName: false});
+          const connections = outgoing.get(node.id);
+          if (connections?.length) {
+            content.append(section('Connections', ...connections.map(edge =>
+              element('p', '', edge.label + ' → ' + names.get(edge.to)))));
+          }
+          detail.append(element('summary', 'cursor-interaction', node.name), content);
+          group.append(detail);
+        }
+        pane.append(group);
+      }
+    }
+    function designTraceTargets({qualityRule, testCases, testScenarios}) {
+      return [
+        ['Quality rule', qualityRule],
+        ...(testCases ? [['Planned case IDs', testCases.join(', ')]] : []),
+        ...(testScenarios ? [['Planned scenario IDs', testScenarios.join(', ')]] : []),
+      ];
+    }
+    function showDesignTraces(pane, snapshot) {
+      pane.append(element('h3', '', 'Requirements and planned checks'));
+      const roadmap = roadmapTaskAction(snapshot);
+      if (roadmap) pane.append(roadmap);
+      if (snapshot.traceIssue) pane.append(element('p', 'ov-diff-note', snapshot.traceIssue));
+      for (const row of snapshot.traceability) {
+        const name = snapshot.nodes.find(node => node.id === row.node)?.name;
+        pane.append(section(row.criterion, taskLink(row.node, name), facts([
+          ['Design check', row.check], ...designTraceTargets(row),
+        ])));
+      }
+      if (snapshot.untracedCriteria.length) {
+        const items = element('ul');
+        items.append(...snapshot.untracedCriteria.map(criterion => element('li', '', criterion)));
+        pane.append(section('Criteria without a saved trace', items));
+      }
+    }
+    function roadmapTaskAction(snapshot) {
+      const roadmap = states.roadmap.snapshots.find(item => item.id === snapshot.governingRoadmap);
+      const task = roadmap?.nodes.find(node => node.id === snapshot.task);
+      if (task) return overviewAction({tab: 'roadmap', revision: roadmap.id, node: task.id,
+        action: 'Open roadmap task', title: task.name});
+    }
+    function showArchitectureTrace(pane, snapshot, node) {
+      pane.append(element('h3', '', node.name));
+      if (node.path) pane.append(element('code', '', node.path));
+      if (node.designNodesInherited) {
+        const component = snapshot.nodes.find(item => item.id === node.component);
+        pane.append(element('p', 'ov-time', 'Design links from ' + component.name));
+      }
+
+      const design = states.design.snapshots.find(item => item.id === snapshot.governingDesign);
+      if (design) {
+        const links = (node.designNodes ?? []).map(id => design.nodes.find(item => item.id === id)).filter(Boolean);
+        const designSection = section('Design ' + snapshotLabel(design));
+        if (!links.length) {
+          designSection.append(element('p', '', 'No component mapping saved for this card.'),
+            overviewAction({tab: 'design', revision: design.id, action: 'Open design revision', title: design.label}));
+        }
+        for (const component of links) {
+          const open = overviewAction({tab: 'design', revision: design.id, node: component.id,
+            action: 'Open design component', title: component.name});
+          const rows = design.traceability.filter(row => row.node === component.id);
+          designSection.append(section(component.name, open, ...(rows.length ? rows.map(row => facts([
+            ['Roadmap criterion', row.criterion], ['Design check', row.check], ...designTraceTargets(row),
+          ])) : [element('p', '', 'No roadmap criterion linked to this component.')])));
+        }
+        pane.append(designSection);
+      } else {
+        pane.append(section('Design', element('p', '', snapshot.designIssue || 'No verified Design revision is linked to this map.')));
+      }
+
+      const roadmap = states.roadmap.snapshots.find(item => item.id === snapshot.governingRoadmap);
+      const task = roadmap?.nodes.find(item => item.id === snapshot.task);
+      if (task) {
+        const scope = [['In scope', roadmap.fields.Scope], ['Out of scope', roadmap.fields.Excluded]].filter(([, value]) => value);
+        const roadSection = section('Roadmap ' + snapshotLabel(roadmap));
+        if (scope.length) roadSection.append(facts(scope));
+        roadSection.append(roadmapTaskAction(snapshot));
+        pane.append(roadSection);
+      }
+      if (snapshot.planScope) {
+        const plan = section('Approved plan scope', facts([
+          ['Plan', snapshot.plan], ['Paths', snapshot.planScope.join('\n')],
+        ]));
+        if (states.plan.snapshots.some(item => item.id === snapshot.governingPlan)) {
+          plan.append(overviewAction({tab: 'plan', revision: snapshot.governingPlan, inspector: 'details',
+            action: 'Open plan scope', title: task?.name || snapshot.task}));
+        }
+        pane.append(plan);
+      }
+    }
+    function testSuiteFacts({layer, setup, verifier}) {
+      return [['Layer', layer], ['Shared setup', setup], ['Verifier', verifier]].filter(([, value]) => value);
+    }
+    function testTypesFor(item, layer) {
+      const types = item.types ?? [];
+      if (types.some(type => type !== 'regression')) return types;
+      const key = layer.toLowerCase().replace(/[\s_-]+/g, '');
+      const inherited = key === 'endtoend' ? 'e2e' : key;
+      return Object.hasOwn(testTypeLabels, inherited) ? [...new Set([inherited, ...types])] : types;
+    }
+    function testTypeBadges(types) {
+      return types.map(type => {
+        const mark = badge(testTypeLabels[type]);
+        mark.dataset.testType = type;
+        return mark;
+      });
+    }
+    function testDesignFacts({setup, action, expected, cases}) {
+      return [['Setup', setup], ['Action', action], ['Expected result', expected], ['Linked cases', cases?.join(', ')]]
+        .filter(([, value]) => value);
+    }
+    function showTestSuiteDesign(pane, {testSuites = [], traceability}) {
+      pane.append(element('h3', '', 'Test suite design'));
+      if (!testSuites.length) {
+        pane.append(element('p', '', 'No test suite design saved for this revision.'));
+        if (traceability.length) pane.append(element('p', 'ov-time', 'Open Traceability for the saved planned test IDs.'));
+        return;
+      }
+      const count = (number, label) => number + ' ' + label + (number === 1 ? '' : 's');
+      const counts = suites => [
+        count(suites.reduce((sum, suite) => sum + suite.scenarios.length, 0), 'scenario'),
+        count(suites.reduce((sum, suite) => sum + suite.cases.length, 0), 'case'),
+      ].join(' · ');
+      pane.append(element('p', 'ov-time', count(testSuites.length, 'suite') + ' · ' + counts(testSuites)));
+      for (const [index, suite] of testSuites.entries()) {
+        const group = element('details', 'ov-gate ov-test-suite');
+        group.open = index === 0;
+        const heading = element('summary', 'cursor-interaction');
+        const title = element('span', 'ov-gate-title');
+        const types = new Set([...suite.scenarios, ...suite.cases].flatMap(item => testTypesFor(item, suite.layer)));
+        title.append(withIcon('flask-conical', element('span', '', suite.name)), badge(counts([suite])), ...testTypeBadges([...types]));
+        heading.append(title);
+        const body = element('div', 'ov-previous-details');
+        body.append(facts([['Suite ID', suite.id], ...testSuiteFacts(suite)]));
+        for (const [label, items, refs] of [['Scenarios', suite.scenarios, 'testScenarios'], ['Cases', suite.cases, 'testCases']]) {
+          if (!items.length) continue;
+          body.append(section(label, ...items.map(item => {
+            const detail = element('details', 'ov-gate');
+            const types = testTypesFor(item, suite.layer);
+            const rows = testDesignFacts(item);
+            const traced = traceability.filter(row => row[refs]?.includes(item.id));
+            if (traced.length) rows.push(
+              ['Roadmap criteria', [...new Set(traced.map(row => row.criterion))].join('\n')],
+              ['Quality rules', [...new Set(traced.map(row => row.qualityRule))].join(', ')],
+            );
+            const summary = element('summary', 'cursor-interaction');
+            const title = element('span', 'ov-gate-title');
+            title.append(element('span', '', item.name), element('code', 'ov-time', item.id), ...testTypeBadges(types));
+            summary.append(title);
+            detail.append(summary, facts(rows));
+            return detail;
+          })));
+        }
+        group.append(heading, body);
+        pane.append(group);
+      }
+    }
+    function showInspector(data, snapshot, selection, comparison) {
       const pane = part('inspector');
       pane.replaceChildren();
+      pane.classList.toggle('ov-trace-inspector', mode === 'architecture' && selection.inspector === 'traceability');
       if (selection.inspector === 'decisions') {
         showDesignDecisions(pane, snapshot);
+        return;
+      }
+      if (selection.inspector === 'supporting') {
+        showSupportingDesign(pane, snapshot, selection.detailGroup);
+        return;
+      }
+      if (mode === 'design' && selection.inspector === 'traceability') {
+        showDesignTraces(pane, snapshot);
+        return;
+      }
+      if (selection.inspector === 'suites') {
+        showTestSuiteDesign(pane, snapshot);
         return;
       }
       if (selection.inspector === 'tests') {
@@ -847,6 +1177,12 @@
             ...['Planned changes', 'Verification', 'Apply status'].map(label => [label, snapshot.fields[label]]));
         }
         pane.append(facts(rows));
+        if (comparison) {
+          const details = element('details', 'ov-gate');
+          details.append(element('summary', 'cursor-interaction', 'Revision field changes'),
+            comparisonDetails(snapshot, comparison.prior, comparison.attributes).diff);
+          pane.append(details);
+        }
         return;
       }
       if (selection.inspector === 'overview') {
@@ -872,35 +1208,83 @@
           action: 'Review roadmap task', title: snapshot.label}));
         return;
       }
-      const selected = snapshot.nodes.find(node => node.id === selection.node) || snapshot.nodes[0];
+      const nodes = comparison?.nodes || snapshot.nodes;
+      const selected = nodes.find(node => node.id === selection.node) || nodes[0];
       if (!selected) {
         pane.append(element('p', '', 'No items in this snapshot.'));
         return;
       }
+      const change = comparison?.changes.get(selected.id);
+      const origin = change === 'deleted' ? comparison.prior : snapshot;
+      if (change) {
+        pane.append(withChange(change, element('span', 'ov-time', snapshotLabel(origin))));
+      }
+      if (mode === 'architecture' && selection.inspector === 'traceability') {
+        showArchitectureTrace(pane, origin, selected);
+        return;
+      }
+      const connections = comparison?.edges.filter(edge => edge.from === selected.id || edge.to === selected.id);
+      showMapNode(pane, origin, selected, {historical: origin !== snapshot,
+        connections, nodes: comparison?.nodes});
+      if (mode !== 'design' && connections?.some(edge => edge.change)) {
+        pane.append(section('Connection changes', ...connections.filter(edge => edge.change).map(edge => {
+          const peer = edge.from === selected.id ? edge.to : edge.from;
+          const text = edge.from === selected.id ? edge.label + ' → ' : '← ' + edge.label + ' · ';
+          const label = element('span', '', text);
+          label.append(taskLink(peer));
+          return withChange(edge.change, label);
+        })));
+      }
+      const paths = comparison?.attributePaths.get(selected.id);
+      if (paths) pane.append(section('Planned attribute changes', element('p', '', paths)));
+      if (change === 'edited') {
+        if (comparison.proofChanges.has(selected.id)) {
+          pane.append(element('p', '', 'Saved file content or mode changed.'));
+        }
+        const details = element('details', 'ov-gate');
+        const previous = element('div', 'ov-previous-details');
+        showMapNode(previous, comparison.prior, comparison.before.get(selected.id), {historical: true});
+        details.append(element('summary', 'cursor-interaction', 'Previous details'),
+          element('p', 'ov-time', snapshotLabel(comparison.prior)), previous);
+        pane.append(details);
+      }
+    }
+    function withChange(change, label) {
+      const row = element('div', 'ov-map-change-line');
+      row.append(mapChangeBadge(change), label);
+      return row;
+    }
+    function showMapNode(pane, snapshot, selected, {historical = false,
+      connections = (snapshot.edges || []).filter(edge => edge.from === selected.id || edge.to === selected.id),
+      nodes = snapshot.nodes} = {}) {
       if (mode === 'roadmap') {
-        showRoadmapTask(pane, snapshot, selected);
+        showRoadmapTask(pane, snapshot, selected, historical);
         return;
       }
       if (mode === 'design') {
+        if (selected.discipline) pane.append(element('p', 'ov-time', designDetails[selected.discipline].label));
         showDesignNode(pane, selected);
-        const connections = (snapshot.edges || []).filter(edge => edge.from === selected.id || edge.to === selected.id);
         if (connections.length) {
           pane.append(section('Connections', ...connections.map(edge => {
             const outbound = edge.from === selected.id;
-            const system = selection.track === 'system';
-            const direction = system ? (outbound ? 'Outgoing · ' : 'Incoming · ') : '';
+            const direction = outbound ? 'Outgoing · ' : 'Incoming · ';
             const row = element('p', '', direction + edge.label + ' · ');
             const peer = outbound ? edge.to : edge.from;
-            row.append(taskLink(peer, system ? snapshot.nodes.find(node => node.id === peer)?.name : undefined));
-            if (!edge.contract) return row;
+            row.append(taskLink(peer, nodes.find(node => node.id === peer)?.name));
+            const label = edge.change ? withChange(edge.change, row) : row;
+            if (!edge.contract) return label;
             const connection = element('div', 'ov-review-callout');
             const disclosure = element('details', 'ov-data-contract');
             const heading = element('summary', 'cursor-interaction', 'Data contract');
             heading.setAttribute('aria-label', 'Data contract for ' + edge.label);
             disclosure.append(heading, facts(Object.entries(edge.contract)));
-            connection.append(row, disclosure);
+            connection.append(label, disclosure);
             return connection;
           })));
+        }
+        if (snapshot.traceability.some(row => row.node === selected.id)) {
+          const roadmap = roadmapTaskAction(snapshot);
+          if (roadmap) pane.append(roadmap);
         }
         return;
       }
@@ -968,29 +1352,35 @@
         .map(from => ({from, to: node.id, label, kind: 'dependency'})));
     }
 
-    function showGraph(items, activeId, {name, edges, flow = false}) {
+    function showGraph(items, activeId, {name, edges, flow = false, connections, comparison}) {
       const data = states[mode];
       const selection = selections[mode];
-      const profile = data.tracks?.[selection.track] || data;
-      const mapIcon = profile.mapIcon || {roadmap: 'list-checks', architecture: 'file-code', infrastructure: 'boxes'}[mode];
-      const key = JSON.stringify([mode, selection.id, selection.track, selection.view, flow ? selection.flow : null]);
+      const mapIcon = data.mapIcon || {roadmap: 'list-checks', architecture: 'file-code', infrastructure: 'boxes'}[mode];
+      const key = JSON.stringify([mode, selection.id, selection.view,
+        flow ? selection.flow : comparison?.prior.id]);
       const order = flow ? items.slice(1).map((_, index) => ({from: String(index), to: String(index + 1),
-        label: 'Next review step', kind: 'walkthrough'})) : edges;
+        label: connections?.[index] ?? 'Next review step', kind: 'walkthrough'})) : edges;
       map.show({
-        key, label: name || profile.mapLabel, edges: order, flow, active: activeId,
+        key, label: name || data.mapLabel, edges: order, flow, active: activeId,
         cards: items.map((node, index) => ({
           id: flow ? String(index) : node.id,
           create() {
             const choice = button('ov-node', false);
             if (flow) choice.dataset.step = index;
             else choice.dataset.node = node.id;
-            const nodeIcon = node.gate ? 'shield-check' : node.inspector === 'evidence' ? 'file-check' : mapIcon;
+            const nodeIcon = node.gate ? 'shield-check' : node.inspector === 'evidence' ? 'file-check' :
+              designDetails[node.discipline]?.icon || mapIcon;
             choice.append(withIcon(nodeIcon, element('strong', '', node.name)));
             const source = node.path || (!node.gate && node.inspector !== 'evidence' && node.id !== node.name ? node.id : '');
             if (source) choice.append(element('code', '', source));
             const summary = node.summary || node.note;
             if (summary) choice.append(element('span', 'ov-node-summary', summary));
-            if (node.state) {
+            const change = comparison?.changes.get(node.id);
+            if (change) {
+              choice.dataset.change = change;
+              choice.append(mapChangeBadge(change));
+            }
+            if (node.state && node.state !== mapChangeLabels[change]) {
               const kind = node.kind || (['Blocked', 'Deleted'].includes(node.state) ? 'destructive' :
                 ['Ready', 'Modified', 'Added'].includes(node.state) ? 'positive' : 'neutral');
               choice.append(badge(node.state, kind));
@@ -1001,7 +1391,7 @@
       });
     }
     function showFlow(flows, selection, infrastructure) {
-      const {name, steps} = flows[selection.flow];
+      const {name, steps, connections} = flows[selection.flow];
       const step = steps[selection.step];
       const next = steps[selection.step + 1];
       part('flow-choice').hidden = flows.length < 2;
@@ -1019,7 +1409,9 @@
       part('flow-title').textContent = step.name;
       part('flow-note').textContent = step.note;
       part('flow-next').hidden = !next;
-      part('flow-next').textContent = next ? (infrastructure ? 'Next in review order · ' : 'Next · ') + next.name : '';
+      const nextAction = connections?.[selection.step];
+      const nextLabel = infrastructure || (mode === 'design' && !connections) ? 'Next in review order · ' : 'Next · ';
+      part('flow-next').textContent = next ? nextLabel + (nextAction ? nextAction + ' → ' : '') + next.name : '';
       part('flow-jump').hidden = steps.length < 2;
       const jump = part('flow-step-select');
       jump.replaceChildren(...steps.map((item, index) => {
@@ -1030,7 +1422,7 @@
       }));
       root.querySelector('[data-move="-1"]').setAttribute('aria-disabled', String(selection.step === 0));
       root.querySelector('[data-move="1"]').setAttribute('aria-disabled', String(selection.step === steps.length - 1));
-      showGraph(steps, String(selection.step), {name, flow: true});
+      showGraph(steps, String(selection.step), {name, flow: true, connections});
       return step;
     }
     function comparePlanAttributes(snapshot, prior) {
@@ -1051,8 +1443,71 @@
       }
       return {rows, redacted};
     }
-    function showComparison(snapshot, prior) {
-      const body = part('snapshot-body');
+    function contentKey(value) {
+      return JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
+        ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+    }
+    function compareEdges(after, before) {
+      const identity = edge => JSON.stringify([edge.from, edge.to, edge.label]);
+      const groups = Map.groupBy(before, identity);
+      const compared = [];
+      for (const [id, current] of Map.groupBy(after, identity)) {
+        const previous = groups.get(id) || [];
+        const changed = [];
+        for (const edge of current) {
+          const key = contentKey(edge);
+          const match = previous.findIndex(item => contentKey(item) === key);
+          if (match === -1) changed.push(edge);
+          else {
+            compared.push(edge);
+            previous.splice(match, 1);
+          }
+        }
+        compared.push(...changed.map((edge, index) => ({...edge, change: index < previous.length ? 'edited' : 'added'})));
+        previous.splice(0, changed.length);
+      }
+      for (const previous of groups.values()) {
+        compared.push(...previous.map(edge => ({...edge, change: 'deleted'})));
+      }
+      return compared;
+    }
+    function compareMaps(snapshot, prior) {
+      // A candidate may keep a deleted file as a review card even though its path is absent.
+      const present = node => mode !== 'architecture' || node.state !== 'Deleted';
+      const before = new Map(prior.nodes.filter(present).map(node => [node.id, node]));
+      const after = new Map(snapshot.nodes.filter(present).map(node => [node.id, node]));
+      const edgesIn = (revision, nodes) => mapEdges(revision).filter(edge => nodes.has(edge.from) && nodes.has(edge.to));
+      const edges = compareEdges(edgesIn(snapshot, after), edgesIn(prior, before));
+      const changedEndpoints = new Set(edges.filter(edge => edge.change).flatMap(edge => [edge.from, edge.to]));
+      const attributes = comparePlanAttributes(snapshot, prior);
+      const attributePaths = new Map(attributes.rows);
+      const changes = new Map();
+      const proofChanges = new Set();
+      const content = ({fileProof, relationships, dependencies, ...node}) => contentKey({
+        ...node, dependencies: dependencies?.slice().sort(),
+        relationships: relationships?.map(contentKey).sort(),
+      });
+      for (const [id, node] of after) {
+        const previous = before.get(id);
+        if (!previous) changes.set(id, 'added');
+        else {
+          if (node.fileProof && previous.fileProof && contentKey(node.fileProof) !== contentKey(previous.fileProof)) {
+            proofChanges.add(id);
+          }
+          if (changedEndpoints.has(id) || attributePaths.has(id) || proofChanges.has(id) || content(node) !== content(previous)) {
+            changes.set(id, 'edited');
+          }
+        }
+      }
+      const nodes = [...after.values()];
+      for (const [id, node] of before) {
+        if (after.has(id)) continue;
+        nodes.push(node);
+        changes.set(id, 'deleted');
+      }
+      return {nodes, edges, changes, prior, before, attributes, attributePaths, proofChanges};
+    }
+    function comparisonDetails(snapshot, prior, attributes = {rows: [], redacted: false}) {
       const diff = element('div', 'ov-diff');
       if (mode === 'architecture' && (snapshot.base !== prior.base || snapshot.plan !== prior.plan)) {
         diff.append(element('p', 'ov-diff-note', 'Different plan or Git base. Comparing saved review details.'));
@@ -1078,7 +1533,6 @@
         diff.append(row);
         changed += 1;
       }
-      const attributes = comparePlanAttributes(snapshot, prior);
       if (attributes.rows.length) {
         const row = element('div', 'ov-diff-row');
         row.append(element('h3', '', 'Planned attribute changes'), facts(attributes.rows));
@@ -1087,8 +1541,7 @@
       }
       if (attributes.redacted) diff.append(element('p', 'ov-diff-note', 'Sensitive values are redacted in this comparison.'));
       if (!changed && !attributes.redacted) diff.append(element('p', 'ov-diff-row', 'No recorded changes in these fields.'));
-      body.replaceChildren(diff);
-      return {changed, redacted: attributes.redacted};
+      return {diff, changed};
     }
     function render() {
       const onHome = mode === 'overview';
@@ -1099,8 +1552,6 @@
       part('empty').hidden = true;
       part('sources').hidden = mode !== 'infrastructure';
       review.hidden = onHome || onChanges;
-      const trackControls = part('design-tracks');
-      trackControls.hidden = mode !== 'design';
       if (shownMode !== mode) {
         part('viewport').scrollTop = 0;
         shownMode = mode;
@@ -1110,15 +1561,15 @@
         map.clear();
         if (onChanges) showChanges();
         else showOverview();
+        void syncGitChanges();
         return;
       }
       const data = states[mode];
       const selection = selections[mode];
-      const profile = data.tracks?.[selection.track] || data;
-      const snapshot = snapshotForTrack(data.snapshots.find(item => item.id === selection.id), selection.track);
-      const prior = snapshot ? snapshotForTrack(baseline(data, selection), selection.track) : undefined;
+      const snapshot = data.snapshots.find(item => item.id === selection.id);
+      const prior = baseline(data, selection);
       const comparing = selection.view === 'compare' && prior;
-      const flows = snapshot ? walkthroughs(profile, snapshot) : [];
+      const flows = snapshot ? walkthroughs(data, snapshot) : [];
       if (selection.view === 'flows' && !flows.length) selection.view = 'snapshot';
       const playing = selection.view === 'flows';
       part('title').textContent = data.title;
@@ -1128,7 +1579,6 @@
       if (!snapshot) {
         map.clear();
         review.hidden = true;
-        trackControls.hidden = true;
         const empty = part('empty');
         empty.hidden = false;
         empty.textContent = {
@@ -1140,15 +1590,16 @@
         }[mode];
         return;
       }
+      const hasDesignDetails = mode === 'design' && (snapshot.frontend.nodes.length || snapshot.backend.nodes.length);
+      const hasTrace = mode === 'architecture' ||
+        (mode === 'design' && (snapshot.governingRoadmap || snapshot.traceability.length || snapshot.traceIssue));
+      const availableInspector = name => data.inspectorTabs.includes(name) &&
+        (name !== 'supporting' || hasDesignDetails) && (name !== 'traceability' || hasTrace);
+      if (!availableInspector(selection.inspector)) selection.inspector = 'details';
       part('history-heading').textContent = data.headings.history;
-      part('workspace-heading').textContent = comparing ? 'Compare' : profile.heading || data.headings.workspace;
+      part('workspace-heading').textContent = comparing ? 'Compare' : data.headings.workspace;
       part('inspector-heading').textContent = data.headings.inspector;
       showCandidateChanges(mode === 'architecture' && !snapshot.phase && !comparing && !playing ? snapshot : null);
-      if (data.tracks) {
-        trackControls.querySelectorAll('[data-track]').forEach(control =>
-          control.setAttribute('aria-pressed', String(control.dataset.track === selection.track)));
-        paintIcons(trackControls);
-      }
       part('plan-summary').hidden = mode !== 'infrastructure';
       if (mode === 'infrastructure') {
         const body = part('plan-body');
@@ -1195,6 +1646,8 @@
         control.setAttribute('aria-pressed', String(control.dataset.view === selection.view));
       });
       part('compare-controls').hidden = !comparing;
+      const legend = part('map-comparison-legend');
+      legend.hidden = !comparing || mode === 'plan';
       part('flow-controls').hidden = !playing;
       part('caption').hidden = playing;
       const select = part('compare-base');
@@ -1206,15 +1659,28 @@
         select.append(option);
       }
       let inspectorSelection = selection;
-      if (comparing) {
+      let comparison;
+      if (comparing && mode !== 'plan') {
+        comparison = compareMaps(snapshot, prior);
+        const {nodes, edges, changes, attributes} = comparison;
+        const active = nodes.find(node => node.id === selection.node)?.id || changes.keys().next().value || nodes[0]?.id;
+        inspectorSelection = {...selection, node: active};
+        showGraph(nodes, active, {edges, comparison});
+        const counts = Map.groupBy(changes.values(), change => change);
+        legend.replaceChildren(...Object.entries(mapChangeLabels).map(([change, label]) =>
+          mapChangeBadge(change, label + ' ' + (counts.get(change)?.length || 0))));
+        part('caption').textContent = (changes.size ? 'Select a card to inspect its revision details.' : 'No recorded map changes.')
+          + (attributes.redacted ? ' Sensitive values are redacted.' : '');
+      } else if (comparing) {
         map.clear();
-        const {changed, redacted} = showComparison(snapshot, prior);
+        const {diff, changed} = comparisonDetails(snapshot, prior);
+        part('snapshot-body').replaceChildren(diff);
         part('caption').textContent = changed + (changed === 1 ? ' recorded change' : ' recorded changes')
-          + ' · ' + snapshotLabel(prior) + ' → ' + label + (redacted ? ' · Sensitive values redacted' : '');
+          + ' · ' + snapshotLabel(prior) + ' → ' + label;
       } else if (playing) {
         const step = showFlow(flows, selection, Boolean(snapshot.scope));
         inspectorSelection = {
-          track: selection.track,
+          detailGroup: selection.detailGroup,
           node: step.node || selection.node,
           inspector: selection.flowInspector || step.inspector,
           gate: step.gate,
@@ -1227,27 +1693,26 @@
         body.replaceChildren(content);
         part('caption').textContent = snapshot.issue || '';
         part('caption').hidden = !snapshot.issue;
-      } else if (selection.track === 'system' && !snapshot.nodes.length) {
-        map.clear();
-        part('snapshot-body').replaceChildren(element('p', 'ov-home-empty', 'No system design saved for this revision.'));
-        part('caption').hidden = true;
       } else {
-        showGraph(snapshot.nodes, selection.node, {edges: mapEdges(snapshot)});
-        part('caption').textContent = profile.caption;
+        const active = snapshot.nodes.find(node => node.id === selection.node)?.id || snapshot.nodes[0]?.id;
+        inspectorSelection = {...selection, node: active};
+        showGraph(snapshot.nodes, active, {edges: mapEdges(snapshot)});
+        part('caption').textContent = mode === 'design' && !snapshot.hasSystemMap
+          ? 'Showing saved screens and service steps. This revision has no recorded system map.' : data.caption;
       }
-      part('detail-button-label').textContent = profile.detailLabel;
+      part('detail-button-label').textContent = data.detailLabel;
       root.querySelectorAll('.ov-inspector > header [data-inspector]').forEach(control => {
-        control.hidden = !data.inspectorTabs.includes(control.dataset.inspector);
+        control.hidden = !availableInspector(control.dataset.inspector);
         control.setAttribute('aria-pressed', String(control.dataset.inspector === inspectorSelection.inspector));
       });
-      showInspector(data, snapshot, inspectorSelection);
+      showInspector(data, snapshot, inspectorSelection, comparison);
       paintIcons(review);
-      const workspaceKey = [mode, snapshot.id, selection.view, selection.track].join(':');
+      const workspaceKey = [mode, snapshot.id, selection.view].join(':');
       if (shownWorkspace !== workspaceKey) {
         part('workspace').scrollTop = 0;
         shownWorkspace = workspaceKey;
       }
-      const inspectorKey = JSON.stringify([mode, snapshot.id, selection.track, inspectorSelection.inspector,
+      const inspectorKey = JSON.stringify([mode, snapshot.id, comparing ? prior.id : null, inspectorSelection.detailGroup, inspectorSelection.inspector,
         inspectorSelection.node, inspectorSelection.gate]);
       if (shownInspector !== inspectorKey) {
         part('inspector-panel').scrollTop = 0;
@@ -1286,32 +1751,21 @@
         mode = control.dataset.openReview;
         const data = states[mode];
         if (data) {
-          const revision = data.snapshots.find(item => item.id === control.dataset.targetRevision);
-          const track = data.tracks ? designTrack(revision, control.dataset.targetTrack) : undefined;
-          const target = snapshotForTrack(revision, track);
+          const target = data.snapshots.find(item => item.id === control.dataset.targetRevision);
           Object.assign(selections[mode], {id: target.id, view: 'snapshot', step: 0, flow: 0,
-            flowInspector: null, track, node: control.dataset.targetNode || target.nodes[0]?.id,
+            flowInspector: null, detailGroup: undefined, node: control.dataset.targetNode || target.nodes[0]?.id,
             inspector: control.dataset.targetInspector || (['roadmap', 'design'].includes(mode) ? 'details' : 'evidence')});
         }
         render();
         root.querySelector('[data-mode="' + mode + '"]').focus();
-      } else if (control.dataset.track) {
-        if (selection.track === control.dataset.track) return;
-        selection.track = control.dataset.track;
-        const snapshot = snapshotForTrack(states.design.snapshots.find(item => item.id === selection.id), selection.track);
-        selection.node = snapshot.nodes[0]?.id;
-        selection.flow = 0;
-        showStep(selection, 0);
       } else if (control.dataset.view) {
         selection.view = control.dataset.view;
         render();
       } else if (control.dataset.revision) {
         const data = states[mode];
-        const revision = data.snapshots.find(item => item.id === control.dataset.revision);
-        const track = data.tracks && !revision[selection.track]?.nodes.length ? designTrack(revision) : selection.track;
-        if (selection.id === revision.id && selection.view === 'snapshot' && selection.track === track) return;
-        Object.assign(selection, {id: revision.id, track, view: 'snapshot', flow: 0, flowInspector: null});
-        const snapshot = snapshotForTrack(revision, track);
+        const snapshot = data.snapshots.find(item => item.id === control.dataset.revision);
+        if (selection.id === snapshot.id && selection.view === 'snapshot') return;
+        Object.assign(selection, {id: snapshot.id, detailGroup: undefined, view: 'snapshot', flow: 0, flowInspector: null});
         if (!snapshot.nodes.some(node => node.id === selection.node)) selection.node = snapshot.nodes[0]?.id;
         showStep(selection, 0);
         Array.from(part('history').querySelectorAll('button')).find(option => option.dataset.revision === selection.id)?.focus();
@@ -1324,17 +1778,30 @@
       } else if (control.dataset.node) {
         const id = control.dataset.node;
         if (selection.view === 'flows') {
-          const snapshot = snapshotForTrack(states[mode].snapshots.find(item => item.id === selection.id), selection.track);
-          selection.flow = 0;
-          showStep(selection, snapshot.nodes.findIndex(node => node.id === id));
-          part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
-        } else {
-          selection.node = id;
-          selection.inspector = 'details';
-          render();
-          const selectedNode = Array.from(part('snapshot-body').querySelectorAll('button')).find(option => option.dataset.node === id);
-          (selectedNode || root.querySelector('.ov-side-actions [data-inspector="details"]')).focus({preventScroll: true});
+          const data = states[mode];
+          const snapshot = data.snapshots.find(item => item.id === selection.id);
+          if (snapshot.designFlows?.length) {
+            const steps = walkthroughs(data, snapshot)[selection.flow].steps;
+            const next = steps.findIndex((step, index) => step.node === id && index > selection.step);
+            const index = next === -1 ? steps.findIndex(step => step.node === id) : next;
+            if (index !== -1) {
+              showStep(selection, index);
+              part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
+              return;
+            }
+            selection.view = 'snapshot';
+          } else {
+            selection.flow = 0;
+            showStep(selection, snapshot.nodes.findIndex(node => node.id === id));
+            part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
+            return;
+          }
         }
+        selection.node = id;
+        if (mode !== 'architecture' || selection.inspector !== 'traceability') selection.inspector = 'details';
+        render();
+        const selectedNode = Array.from(part('snapshot-body').querySelectorAll('button')).find(option => option.dataset.node === id);
+        (selectedNode || root.querySelector('.ov-side-actions [data-inspector="details"]')).focus({preventScroll: true});
       } else if (control.dataset.inspector) {
         const inspector = control.dataset.inspector;
         if (selection.view === 'flows') selection.flowInspector = inspector;
@@ -1430,4 +1897,8 @@
     openHash();
     paintIcons(root);
     render();
+    if (gitEndpoint) {
+      document.addEventListener('visibilitychange', syncGitChanges);
+      window.setInterval(syncGitChanges, 1500);
+    }
   })();

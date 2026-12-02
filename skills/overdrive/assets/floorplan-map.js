@@ -256,12 +256,13 @@ function createFloorplanMap(host, tools) {
         }
         const byId = new Map(links.map(edge => [edge.id, edge]));
         for (const edge of layout.edges ?? []) {
-          const {from, to, label: description, kind} = byId.get(edge.id);
+          const {from, to, label: description, kind, change} = byId.get(edge.id);
           const section = edge.sections?.[0];
           if (!section) continue;
           const path = roundedMapPath([section.startPoint, ...(section.bendPoints ?? []), section.endPoint]);
           const group = svg('g', {class: 'ov-map-edge', 'data-kind': kind}, layer);
-          svg('title', {}, group).textContent = description;
+          if (change) group.setAttribute('data-change', change);
+          svg('title', {}, group).textContent = change ? change[0].toUpperCase() + change.slice(1) + ' · ' + description : description;
           const trace = svg('path', {class: 'ov-map-trace', d: path, 'marker-end': 'url(#ov-map-arrow)'}, group);
           if (flow) svg('path', {class: 'ov-flow-signal', d: path, pathLength: 1}, group);
           traces.push({group, trace, from, to});

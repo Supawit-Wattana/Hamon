@@ -19,7 +19,7 @@ Add the exact roadmap version to the shared [workspace review](../../../referenc
 Use one short walkthrough in the Roadmap Review message. Lead with the version, intended outcome, and interactive viewer link. On a revision, summarize what changed since the last version the human reviewed.
 
 - **Task sequence.** Point to the few task cards and dependency links that explain what can start, what is blocked, and why. Name the acceptance criterion or prerequisite the reviewer should check.
-- **Gate rules.** Direct the reviewer to the Approve and Quality tabs. Call out numeric Quality targets and how they will be measured, plus proposed or changed rules that affect evidence, responsibility, failure routing, or the Git endpoint.
+- **Gate rules.** Open **Gates** in the inspector to review Approve and Quality. Call out numeric Quality targets and how they will be measured, plus proposed or changed rules that affect evidence, responsibility, failure routing, or the Git endpoint.
 - **Decisions and next action.** Identify open decisions, their owners, and which tasks they unblock. Ask the human to accept the exact roadmap version or request revisions. Name the next action and owner.
 
 Capture decisions in the source record and [save explicit acceptance](../../../references/workflow-evidence.md#roadmap-acceptance) before planning. Bind the exact source and artifact digests and keep earlier snapshots in history.
@@ -52,7 +52,7 @@ node "<review-skill>/examples/roadmap-history.mjs" .overdrive/scratch
 ```
 
 1. Select **R10-48DB4AC7E8D1**. The latest draft adds comma escaping to `REPORT-CSV-EXPORT-A3AAACA5B556`. In **Gates → Quality**, verify the `4/4` target, verifier, and failure route.
-2. Select **Compare** and choose **R9-6984B1A767B1** to see the added scenario. The sample's roadmap lists revisions in descending numeric prefix order. Each frozen snapshot links to the proof for its own source section. [Shared roadmap order](../../../references/task-state.md#roadmap-order)
+2. Select **Compare** and choose **R9-6984B1A767B1**. Select the edited CSV task to compare its acceptance criteria and open **Evidence → Revision field changes** for the Quality target change. The sample's roadmap lists revisions in descending numeric prefix order. Each frozen snapshot links to the proof for its own source section. [Shared roadmap order](../../../references/task-state.md#roadmap-order)
 
 Example message for the agent to give the reviewer:
 

@@ -38,7 +38,7 @@ function validatePolicy(policy) {
 
 const readPolicy = (root, path) => validatePolicy(repoJson(root, path));
 
-function checkedApproval(root, record, {lineage = new Set(), workflow} = {}) {
+export function checkedApproval(root, record, {lineage = new Set(), workflow} = {}) {
   const approved = checkApprovals(root, record, {live: workflow !== undefined});
   if (workflow !== undefined) {
     const checkpoint = currentTaskCheckpoint(root, approved.task);

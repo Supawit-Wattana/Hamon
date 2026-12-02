@@ -42,9 +42,9 @@ Keep one workflow record per plan version under `.overdrive/evidence/workflow/`.
    node "$workflow" terms .overdrive/evidence/workflow/T1.json
    ~~~
 
-   Insert the saved inventory into the draft record with a local script before running `terms`. If an applicable Approve rule declares `designApproval: true`, save the [Design artifact and approved decision](workspace-review.md#design-snapshots) as `plan.design.artifact` and `plan.design.decision` whole-file proofs. The Design must match this task and frozen roadmap and the decision must match that exact revision and the rule's `decider`. Inspect the relevant paths and use the draft record for full file hashes. When feedback changes the draft, refresh the affected inputs and recompute the plan and terms digests.
+   Insert the saved inventory into the draft record with a local script before running `terms`. When a [Design snapshot](workspace-review.md#design-snapshots) includes structured traceability or needs approval under an applicable `designApproval: true` rule, save its whole-file proof as `plan.design.artifact`. For a required decision, also save the approved `plan.design.decision` whole-file proof. The design must match this task and frozen roadmap. The required decision must match that exact revision and the rule's `decider`. The plan must include every traced case or scenario ID under the cited Quality rule. Inspect the relevant paths and use the draft record for full file hashes. When feedback changes the draft, refresh the affected inputs and recompute the plan and terms digests.
 
-3. Present the plan and terms digests. Terms bind scope, inventory, endpoint, Quality, prerequisites, and allowed legacy disposition. Required Design approval and [scheduled Quality rules](grooming.md#quality-gate-metrics) bind the frozen roadmap. Use rule IDs for scheduled checks. Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. After explicit approval, record `plan.approval`, bind the checkpoint's `workflow` to that receipt, and clear the resolved planning blocker. Run approval before edits. It verifies the roadmap binding, eligibility, and prerequisites.
+3. Present the plan and terms digests. Terms bind scope, inventory, endpoint, Quality, prerequisites, and allowed legacy disposition. They also bind a linked Design revision with structured traceability and any required Design decision to the frozen roadmap. Use rule IDs for [scheduled Quality checks](grooming.md#quality-gate-metrics). Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. After explicit approval, record `plan.approval`, bind the checkpoint's `workflow` to that receipt, and clear the resolved planning blocker. Run approval before edits. It verifies the roadmap binding, eligibility, and prerequisites.
 
    ~~~shell
    node "$workflow" approval .overdrive/evidence/workflow/T1.json > .overdrive/scratch/T1-approval.json
@@ -57,7 +57,7 @@ The receipt uses these fields. Each proof is the JSON object printed by proof. T
 | schemaVersion | `4` for new or revised terms |
 | task | Stable task ID |
 | roadmap | id, source proof, artifact proof for the whole HTML, and approval with by, reference, sha256 for the source, and artifactSha256 |
-| plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, `design` proofs when required, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
+| plan | id, source proof, scope array, endpoint, endpointKind, optional adoptPreexisting and carryForwardPrerequisites arrays, `design.artifact` for a linked Design with traceability or required approval, `design.decision` when the roadmap requires it, and approval with by, reference, sha256 for the plan, roadmapSha256, and termsSha256 |
 | inventory | Unchanged output of capture for plan.scope |
 | quality | Required `checks`, matching `verifiers` (`command`, `job`, or `reviewer`), `testPaths`, and `productionPaths`. Add `nonCodePaths`, standing `policy` proof, or `allowLegacyDisposition` where applicable. Record [RED and named test targets](test-design.md#record-named-test-results). Set `decisionBy` if the roadmap requires a final human Quality decision. |
 | prerequisites | Map from each required task ID to a whole-file proof of its handoff receipt |
@@ -85,6 +85,8 @@ Verify dependencies from the same accepted roadmap revision. To reuse an earlier
 After verifying the [pre-edit map](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map), run `proof` on its frozen HTML and save it as `architecture.implementation` in the workflow receipt. For schema 3 and later, `approval` reports `implementationMap: true` when it matches the approved starting inventory. Required hooks check this before covered edits. Keep the map for the life of the approved plan.
 
 After implementation exit, build and verify the [candidate review](../subskills/overdrive-review/references/architecture.md#prepare-the-architecture-review). Save the whole-file proof as `architecture.candidate` before final Quality. Update it if the candidate changes.
+
+When the plan binds Design evidence, architecture cards can reference the saved System Design node IDs. The map builder checks those IDs against the bound Design and records its artifact proof with the Blueprint or candidate. The viewer uses that proof to [trace code to requirements](workspace-review.md#trace-code-to-requirements).
 
 ## Verify implementation exit
 

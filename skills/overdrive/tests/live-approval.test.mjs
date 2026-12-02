@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readDesignEvidence } from '../scripts/design-evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
@@ -15,7 +16,7 @@ const older = '.overdrive/evidence/workflow/T1-P1.json';
 const rule = {title: 'Review', applies: 'Before delivery', pass: '1/1 checks', evidence: 'Saved result',
   decider: 'Owner', onFail: 'Revise'};
 
-function fixture(t, {task: overrides, decisions = [], approve = [rule]} = {}) {
+function fixture(t, {task: overrides, decisions = [], approve = [rule], quality = [rule]} = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'overdrive-live-approval-'));
   t.after(() => rmSync(cwd, {recursive: true, force: true}));
   const exec = (command, args, input) => execFileSync(command, args, {cwd, input, encoding: 'utf8', stdio: 'pipe'});
@@ -37,7 +38,7 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule]} = {}) {
     status: 'ready', dependencies: [], acceptance: ['Verify export']});
   const model = {title: 'CSV', summary: 'Verify export', version: 'R1', source: source.path, sourceProof: source,
     state: 'proposed', git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['CSV'], out: []},
-    tasks: [{...task('T1'), ...overrides}, task('T2')], decisions, gates: {approve, quality: [rule]}};
+    tasks: [{...task('T1'), ...overrides}, task('T2')], decisions, gates: {approve, quality}};
   function freeze(group = 'csv', payload = model) {
     const path = '.overdrive/evidence/roadmap-review/' + group + '/R1/index.html';
     write('roadmap.json', payload);
@@ -65,17 +66,22 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule]} = {}) {
     '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'implementation',
       status: 'in-progress', workflow: path}) + '\n```\n');
   function saveDesign({task = 'T1', revision = 'D1', by = 'Owner', outcome = 'approved', road = artifact.path,
-    track = 'backend'} = {}) {
+    track = 'backend', traceability, flows, historicalDecision = false} = {}) {
     write('design.md', '# CSV design\n');
     write('design.json', {title: 'CSV design', summary: 'Stream CSV rows', sourceProof: proof('design.md'),
-      roadmapArtifact: road, [track]: {nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
+      roadmapArtifact: road, traceability, [track]: {flows, nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
         checks: ['Verify header'], ...(track === 'system' ? {details: {Boundary: 'Reports service'}} : {contract: {response: '200'}})}]}});
     node(design, 'record', task, revision, 'design.json');
     const folder = '.overdrive/evidence/design-review/' + task;
     const designArtifact = proof(folder + '/' + revision + '.json');
-    write('decision.json', {designSha256: designArtifact.sha256, outcome, by, reference: 'Design review'});
-    node(design, 'decide', task, revision, 'decision.json');
-    return {artifact: designArtifact, decision: proof(folder + '/decisions/' + revision + '.json')};
+    const decision = {designSha256: designArtifact.sha256, outcome, by, reference: 'Design review'};
+    const decisionPath = folder + '/decisions/' + revision + '.json';
+    if (historicalDecision) write(decisionPath, decision);
+    else {
+      write('decision.json', decision);
+      node(design, 'decide', task, revision, 'decision.json');
+    }
+    return {artifact: designArtifact, decision: proof(decisionPath)};
   }
   return {cwd, exec, record, run, save, approvePlan, checkpoint, freeze, write, saveDesign};
 }
@@ -168,7 +174,7 @@ test('required Design review blocks missing, rejected, mismatched, and replaced 
   };
   f.record.plan.design = f.saveDesign({outcome: 'changes-requested'});
   assert.throws(verify, /Design.*changes requested/i);
-  f.record.plan.design = f.saveDesign({revision: 'D2', by: 'Other'});
+  f.record.plan.design = f.saveDesign({revision: 'D2', by: 'Other', historicalDecision: true});
   assert.throws(verify, /Design reviewer.*Owner/i);
   f.record.plan.design = f.saveDesign({task: 'T2'});
   assert.throws(verify, /Design.*task/i);
@@ -207,4 +213,62 @@ test('Design rule selectors are validated and only apply to matching tasks', t =
   const f = fixture(t, {approve: [{...designRule, tasks: ['T2']}]});
   f.approvePlan();
   assert.equal(f.run('approval', current).task, 'T1');
+});
+
+test('Design review distinguishes a required reviewer from an advisory decision', async t => {
+  const f = fixture(t, {approve: [designRule]});
+  assert.throws(() => f.saveDesign({by: 'Other'}), /Design reviewer must be Owner/);
+  f.saveDesign({by: 'Other', historicalDecision: true});
+  f.saveDesign({revision: 'D2'});
+  const {path, sha256} = f.record.roadmap.artifact;
+  const road = {id: path, artifact: path + ' · ' + sha256, status: 'Accepted',
+    nodes: [{id: 'T1', checks: ['Verify export']}], gates: {approve: [designRule], quality: []}};
+  const [right, wrong] = await readDesignEvidence(f.cwd, [road], []);
+  assert.equal(right.status, 'Approved');
+  assert.equal(wrong.status, 'Reviewer mismatch');
+  assert.match(wrong.decision, /Other/);
+  assert.match(wrong.decisionIssue, /Owner/);
+  const [advisory] = await readDesignEvidence(f.cwd, [{...road, status: 'Draft'}], []);
+  assert.equal(advisory.status, 'Decision recorded');
+});
+
+test('checkpoint reports changed Design source even when the recorded approval files match', t => {
+  const f = fixture(t, {approve: [designRule]});
+  f.record.plan.design = f.saveDesign();
+  f.approvePlan();
+  f.checkpoint(current);
+  f.exec(process.execPath, [fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url))]);
+  assert.equal(f.run('checkpoint', 'T1').reviewSync.state, 'current');
+  f.write('design.md', '# Changed design');
+  const status = f.run('checkpoint', 'T1');
+  assert.equal(status.reviewSync.state, 'stale');
+  assert.ok(status.syncIssues.some(item => item.path === 'design.md' && /Design source/.test(item.message)));
+});
+
+test('Design traces tie exact roadmap criteria and checks to the planned case IDs', t => {
+  const qualityRule = {...rule, id: 'csv-checks', tasks: ['T1'], enforceAt: 'implementation-exit',
+    testTargets: {cases: 'all', scenarios: 'all'}};
+  const f = fixture(t, {approve: [designRule], quality: [qualityRule]});
+  f.record.quality.checks = ['csv-checks'];
+  f.record.quality.verifiers = {'csv-checks': {command: 'node --test'}};
+  f.record.quality.testTargets = {'csv-checks': {cases: {ids: ['CSV-HEADER'], minimumPassed: 1},
+    scenarios: {ids: ['CSV-RANGE'], minimumPassed: 1}}};
+  const trace = {criterion: 'Verify export', node: 'csv', check: 'Verify header',
+    qualityRule: 'csv-checks', testCases: ['CSV-HEADER'], testScenarios: ['CSV-RANGE']};
+  assert.throws(() => f.saveDesign({revision: 'D0', track: 'system', traceability: [{...trace, check: 'Missing'}]}),
+    /trace.*check/i);
+  assert.throws(() => f.saveDesign({revision: 'D0', track: 'system', traceability: [{...trace, criterion: 'Missing'}]}),
+    /trace.*criterion/i);
+  assert.throws(() => f.saveDesign({revision: 'D0', track: 'system', flows: [{name: 'Broken', steps: ['csv', 'csv']}]}),
+    /flow.*connection/i);
+  f.record.plan.design = f.saveDesign({track: 'system', traceability: [trace]});
+  f.approvePlan();
+  assert.equal(f.run('approval', current).plan, 'P2');
+  f.record.quality.testTargets['csv-checks'].cases.ids = ['OTHER'];
+  f.save();
+  assert.throws(() => f.run('terms', current), /trace.*CSV-HEADER/i);
+  f.record.quality.testTargets['csv-checks'].cases.ids = ['CSV-HEADER'];
+  f.record.quality.testTargets['csv-checks'].scenarios.ids = ['OTHER'];
+  f.save();
+  assert.throws(() => f.run('terms', current), /trace.*CSV-RANGE/i);
 });

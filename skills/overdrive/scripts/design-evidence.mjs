@@ -2,7 +2,8 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { designDecision, frozenDesign, proof, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { designDecision, designReviewers, designTraces, embeddedSnapshot, frozenDesign, proof, repoPath, sha256,
+  verifyProof } from './evidence.mjs';
 import { directories, directFile, entries, reviewJson, writeReview } from './render-review.mjs';
 
 const storage = '.overdrive/evidence/design-review';
@@ -11,6 +12,31 @@ const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(val
 const text = value => typeof value === 'string' && value.trim();
 const arrayOf = (value, valid) => Array.isArray(value) && value.every(valid);
 const textFields = value => value && !Array.isArray(value) && typeof value === 'object' && Object.values(value).every(text);
+const testTypes = new Set(['unit', 'integration', 'regression', 'e2e']);
+
+function designFlows(flows, nodes, edges) {
+  if (flows === undefined) return [];
+  if (!Array.isArray(flows)) throw new Error('System Design flows must be a list');
+  const names = new Set();
+  const ids = new Set(nodes.map(node => node.id));
+  const links = Map.groupBy(edges, edge => JSON.stringify([edge.from, edge.to]));
+  return flows.map(flow => {
+    const {name, steps, via} = flow ?? {};
+    if (!text(name) || names.has(name.trim()) || !arrayOf(steps, id => ids.has(id)) || !steps.length ||
+        (via !== undefined && (!arrayOf(via, text) || via.length !== steps.length - 1))) {
+      throw new Error('System Design flow needs a unique name and ordered node IDs');
+    }
+    names.add(name.trim());
+    const connections = steps.slice(1).map((to, index) => {
+      const candidates = links.get(JSON.stringify([steps[index], to])) ?? [];
+      const matches = via ? candidates.filter(edge => edge.label === via[index]) : candidates;
+      if (matches.length !== 1) throw new Error('System Design flow connection is missing or ambiguous: ' + name +
+        ' · ' + steps[index] + ' → ' + to);
+      return matches[0].label;
+    });
+    return {name: name.trim(), steps, connections};
+  });
+}
 
 function designTrack(input, track) {
   const nodes = [];
@@ -27,7 +53,7 @@ function designTrack(input, track) {
     const content = track === 'frontend' ? {preview: {message: preview.message,
       action: preview.action, error: preview.error === true}} : track === 'backend' ? {contract} : {details: details ?? {}};
     nodes.push({id, name, summary, checks, ...content});
-    const information = content.preview ? [preview.message, preview.action] :
+    const information = content.preview ? [preview.message, preview.action, ...(content.preview.error ? ['Error state'] : [])] :
       Object.entries(content.contract ?? content.details).map(([key, value]) => key + ': ' + value);
     fields.set(id, [name, summary, ...checks, ...information].join('\n'));
   }
@@ -48,14 +74,60 @@ function designTrack(input, track) {
     const lines = Object.entries(contract ?? {}).map(([name, value]) => '  ' + name + ': ' + value);
     fields.set(from, [fields.get(from), label + ' → ' + to, ...lines].join('\n'));
   }
-  return {nodes, fields: Object.fromEntries(fields), designDecisions, edges: connections};
+  return {nodes, fields: Object.fromEntries(fields), designDecisions, edges: connections,
+    ...(track === 'system' ? {flows: designFlows(input?.flows, nodes, connections)} : {})};
 }
 
-function validatedDesign({title, summary, sourceProof, roadmapArtifact, frontend, backend, system}) {
+function testSuiteDesign(input) {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || !input.length) throw new Error('Test suite design needs at least one suite');
+  const suiteIds = new Set();
+  const caseIds = new Set();
+  const scenarioIds = new Set();
+  const validId = (id, ids) => typeof id === 'string' && safeName.test(id) && !ids.has(id);
+  const validSetup = value => value === undefined || text(value);
+  function testItems(input, kind, ids) {
+    if (!Array.isArray(input)) throw new Error('Expected a list of test ' + kind + 's');
+    return input.map(item => {
+      const {id, name, setup, action, expected, types} = item ?? {};
+      if (!validId(id, ids) || ![name, action, expected].every(text) || !validSetup(setup)) {
+        throw new Error('Test ' + kind + ' needs a distinct ID, name, action, and expected result');
+      }
+      if (types !== undefined && (!arrayOf(types, type => testTypes.has(type)) || new Set(types).size !== types.length)) {
+        throw new Error('Use distinct test types (unit, integration, regression, e2e) for ' + id);
+      }
+      ids.add(id);
+      return {id, name, setup, action, expected, types};
+    });
+  }
+  const suites = input.map(suite => {
+    const {id, name, layer, setup, verifier, cases = [], scenarios = []} = suite ?? {};
+    if (!validId(id, suiteIds) || ![name, layer, verifier].every(text) || !validSetup(setup)) {
+      throw new Error('Test suite needs a distinct ID, name, layer, and verifier');
+    }
+    suiteIds.add(id);
+    const caseList = testItems(cases, 'case', caseIds);
+    const scenarioList = testItems(scenarios, 'scenario', scenarioIds)
+      .map((scenario, index) => ({...scenario, cases: scenarios[index].cases}));
+    if (!caseList.length && !scenarioList.length) throw new Error('Test suite needs a case or scenario: ' + id);
+    return {id, name, layer, setup, verifier, cases: caseList, scenarios: scenarioList};
+  });
+  for (const {scenarios} of suites) {
+    for (const scenario of scenarios) {
+      if (scenario.cases !== undefined && (!arrayOf(scenario.cases, id => caseIds.has(id)) ||
+          new Set(scenario.cases).size !== scenario.cases.length)) {
+        throw new Error('Test scenario must link to distinct saved case IDs: ' + scenario.id);
+      }
+    }
+  }
+  return suites;
+}
+
+function validatedDesign({title, summary, sourceProof, roadmapArtifact, frontend, backend, system, testSuites}) {
   if (![title, summary, sourceProof?.path].every(text) || !isDigest(sourceProof?.sha256)) {
     throw new Error('Missing design detail or source proof');
   }
-  return {title, summary, sourceProof, roadmapArtifact,
+  return {title, summary, sourceProof, roadmapArtifact, testSuites: testSuiteDesign(testSuites),
     frontend: designTrack(frontend, 'frontend'), backend: designTrack(backend, 'backend'), system: designTrack(system, 'system')};
 }
 
@@ -64,6 +136,20 @@ async function savedDecision(root, folder, revision, hash) {
   if (!decisions) return undefined;
   const path = join(decisions, revision + '.json');
   if (await directFile(path)) return designDecision(JSON.parse(await readFile(path)), hash);
+}
+
+function projectedDesignDecision(decision, road, task) {
+  if (!decision) return {status: 'In review'};
+  const reviewer = road ? designReviewers({gates: road.gates, tasks: road.nodes}).get(task) : undefined;
+  const outcome = decision.outcome === 'approved' ? 'Approved' : 'Changes requested';
+  const label = [outcome, decision.by, decision.reference].join(' · ');
+  if (reviewer !== undefined && decision.by !== reviewer) {
+    return {status: 'Reviewer mismatch', decision: label, decisionIssue: 'This task requires a Design decision from ' + reviewer + '.'};
+  }
+  if (outcome === 'Approved' && (reviewer === undefined || road.status !== 'Accepted')) {
+    return {status: 'Decision recorded', decision: label, decisionIssue: 'The governing roadmap has no accepted Design approval rule for this task.'};
+  }
+  return {status: outcome, decision: label};
 }
 
 export async function readDesignEvidence(root, roadmap, warnings) {
@@ -81,7 +167,8 @@ export async function readDesignEvidence(root, roadmap, warnings) {
         const bytes = await readFile(filename);
         const data = JSON.parse(bytes);
         const saved = data.snapshotSha256 === undefined && data.design === undefined ? null : frozenDesign(data, task.name, revision);
-        const {title, summary, sourceProof, roadmapArtifact, ...tracks} = validatedDesign(saved?.design ?? data);
+        const design = saved?.design ?? data;
+        const {title, summary, sourceProof, roadmapArtifact, testSuites, ...tracks} = validatedDesign(design);
         let sourceCurrent = false;
         try { sourceCurrent = Boolean(verifyProof(root, sourceProof)); }
         catch { warnings.push('Design source could not be verified: ' + path); }
@@ -91,16 +178,30 @@ export async function readDesignEvidence(root, roadmap, warnings) {
           try { decision = await savedDecision(root, folder, revision, artifactSha256); }
           catch { warnings.push('Design review decision could not be verified: ' + path); }
         }
-        const outcome = decision?.outcome === 'approved' ? 'Approved' : decision ? 'Changes requested' : 'In review';
-        const status = !sourceCurrent ? 'Source unverified' : saved ? outcome : 'Legacy evidence';
         const roadmapSha256 = saved?.design.roadmapSha256;
         const road = roadmap.find(item => item.id === roadmapArtifact &&
           (roadmapSha256 === undefined || item.artifact.endsWith(' · ' + roadmapSha256)));
+        const review = projectedDesignDecision(decision, road, task.name);
+        const criteria = road?.nodes.find(node => node.id === task.name)?.checks ?? [];
+        let traceability = [];
+        let traceIssue;
+        if (design.traceability !== undefined) {
+          try {
+            const tracedRoadmap = road && {gates: road.gates, tasks: [{id: task.name, acceptance: criteria}]};
+            traceability = designTraces(design, tracedRoadmap, task.name);
+          } catch (error) {
+            traceIssue = error.message;
+          }
+        }
+        const status = !sourceCurrent ? 'Source unverified' : !saved ? 'Legacy evidence' :
+          traceIssue ? 'Trace unverified' : review.status;
         found.push({id: path, version: revision, group: task.name, time: saved?.recordedAt ?? stat.mtime.toISOString(),
           label: title, note: summary, status, kind: status === 'Approved' ? 'positive' : 'attention',
           governingRoadmap: road?.id, task: task.name,
           source: sourceProof.path + ' · ' + sourceProof.sha256, artifact: path + ' · ' + artifactSha256,
-          decision: decision && [outcome, decision.by, decision.reference].join(' · '), ...tracks});
+          decision: review.decision, decisionIssue: sourceCurrent ? review.decisionIssue : 'The Design source could not be verified.',
+          testSuites, traceability, traceIssue, untracedCriteria: criteria.filter(criterion =>
+            !traceability.some(row => row.criterion === criterion)), ...tracks});
       } catch {
         warnings.push('Unreadable or changed design evidence: ' + path);
       }
@@ -120,7 +221,7 @@ async function main([mode, task, revision, input, ...extra]) {
   const path = join(root, folder, revision + '.json');
   let result;
   if (mode === 'record') {
-    const {title, summary, sourceProof, roadmapArtifact, ...tracks} = validatedDesign(data);
+    const {title, summary, sourceProof, roadmapArtifact, testSuites, ...tracks} = validatedDesign(data);
     if (!Object.values(tracks).some(track => track.nodes.length)) throw new Error('Include at least one populated design track');
     if (roadmapArtifact !== undefined &&
         !/^\.overdrive\/evidence\/roadmap-review\/[^/]+\/[^/]+\/index\.html$/.test(repoPath(roadmapArtifact))) {
@@ -128,7 +229,13 @@ async function main([mode, task, revision, input, ...extra]) {
     }
     verifyProof(root, sourceProof);
     const roadmapSha256 = roadmapArtifact === undefined ? undefined : proof(root, roadmapArtifact).sha256;
-    const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256,
+    let traceability;
+    if (data.traceability !== undefined) {
+      if (!roadmapArtifact) throw new Error('Design traceability requires the frozen governing roadmap');
+      const roadmap = embeddedSnapshot(verifyProof(root, {path: roadmapArtifact, sha256: roadmapSha256}), 'roadmap-data');
+      traceability = designTraces(data, roadmap, task);
+    }
+    const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256, traceability, testSuites,
       ...Object.fromEntries(Object.keys(tracks).map(track => [track, data[track]]))};
     const snapshot = {schemaVersion: 1, task, revision, recordedAt: new Date().toISOString(), design};
     const content = reviewJson({...snapshot, snapshotSha256: sha256(reviewJson(snapshot))}) + '\n';
@@ -144,6 +251,12 @@ async function main([mode, task, revision, input, ...extra]) {
     const saved = frozenDesign(JSON.parse(bytes), task, revision);
     verifyProof(root, saved.design.sourceProof);
     const decision = designDecision(data, sha256(bytes));
+    const {roadmapArtifact, roadmapSha256} = saved.design;
+    if (roadmapArtifact && roadmapSha256) {
+      const roadmap = embeddedSnapshot(verifyProof(root, {path: roadmapArtifact, sha256: roadmapSha256}), 'roadmap-data');
+      const reviewer = designReviewers(roadmap).get(task);
+      if (reviewer !== undefined && decision.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
+    }
     const decisionFolder = await directories(root, folder + '/decisions', true);
     const decisionPath = join(decisionFolder, revision + '.json');
     await directFile(decisionPath);

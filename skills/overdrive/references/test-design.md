@@ -8,6 +8,8 @@ A **test suite** groups related tests under a shared setup and verifier. Inspect
 
 In the plan, record each affected suite, the in-scope requirements it verifies, relevant shared fixtures, and the commands and enforcement points for local and CI runs. Follow the repository's mandatory checks. When proposing suite organization for the whole repository, apply the same design to the agreed scope and record it in the repository's existing test documentation.
 
+When presenting a System Design revision, include the planned suites and their scenario and case IDs in [Design → Test suite](workspace-review.md#design-snapshots) so reviewers can inspect the planned coverage before Approve. Keep the versioned plan as the source for approved test scope and verifiers.
+
 ## Derive coverage from the requirements
 
 1. List the approved requirements, user journeys, and affected boundaries. **Design the happy path first.** Start with one representative successful scenario for the main in-scope journey and the cases needed to prove it. For an isolated rule, start with its normal valid case. Reuse any existing test that already proves the result. Add cases or scenarios for distinct required outcomes, relevant boundaries, and regressions indicated by the change. Keep an approved failure outcome in scope even when success is already covered. Clarify uncertain outcomes or input precision during grooming or plan review.

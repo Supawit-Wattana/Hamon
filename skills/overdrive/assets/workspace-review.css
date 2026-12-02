@@ -197,6 +197,16 @@
     #overdrive-review .ov-flow-bar label { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
     #overdrive-review .ov-flow-bar select { max-width: min(100%, 15rem); }
     #overdrive-review .ov-compare-controls { padding: 8px 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-bottom: 1px solid var(--ov-line); }
+    #overdrive-review .ov-map-legend { display: flex; flex-wrap: wrap; gap: 5px; margin-inline-start: auto; }
+    #overdrive-review .ov-map-change-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 8px; }
+    #overdrive-review .ov-previous-details { display: grid; gap: 9px; margin-block-start: 8px; }
+    #overdrive-review .ov-gate > .ov-gate { margin-block-start: 7px; margin-inline-start: 12px; }
+    #overdrive-review [data-change="added"] { --ov-change-color: light-dark(#08794b, #72dda6); }
+    #overdrive-review [data-change="edited"] { --ov-change-color: light-dark(#855400, #f4c461); }
+    #overdrive-review [data-change="deleted"] { --ov-change-color: var(--ov-danger-ink); }
+    #overdrive-review .ov-badge[data-change] {
+      background: color-mix(in oklch, var(--ov-change-color) 11%, transparent); color: var(--ov-change-color);
+    }
     #overdrive-review select { max-width: 100%; }
     #overdrive-review [data-part="workspace"]:has(.ov-map-body) { display: flex; flex-direction: column; }
     #overdrive-review [data-part="workspace"]:has(.ov-map-body) > :not(.ov-map-body) { flex: none; }
@@ -224,6 +234,8 @@
     #overdrive-review .ov-map-edge[data-kind="contains"] .ov-map-trace { stroke: var(--ov-muted); opacity: .46; }
     #overdrive-review .ov-map-edge[data-kind="unverified"] .ov-map-trace { stroke-dasharray: 6 5; }
     #overdrive-review .ov-map-edge:is(.is-related, :hover) .ov-map-trace { opacity: 1; stroke-width: 2.5; }
+    #overdrive-review .ov-map-edge[data-change] .ov-map-trace { stroke: var(--ov-change-color); opacity: .9; }
+    #overdrive-review .ov-map-edge[data-change="deleted"] .ov-map-trace { stroke-dasharray: 5 4; }
     #overdrive-review .ov-flow-map .ov-map-edge:not(.is-visited, .is-next) .ov-map-trace { opacity: .26; }
     #overdrive-review .ov-map-edge .ov-flow-signal { display: none; fill: none; }
     #overdrive-review .ov-map-edge.is-next .ov-flow-signal {
@@ -245,6 +257,8 @@
     #overdrive-review .ov-map-fallback .ov-node { position: static; }
     #overdrive-review .ov-node:hover { border-color: var(--ov-focus); }
     #overdrive-review .ov-node[aria-pressed="true"] { border-color: var(--ov-primary); background: var(--ov-accent); }
+    #overdrive-review .ov-node[data-change] { box-shadow: inset 3px 0 var(--ov-change-color), var(--ov-shadow); }
+    #overdrive-review .ov-node[data-change="deleted"] { border-style: dashed; }
     #overdrive-review .ov-flow-map .ov-node[data-flow-role="next"] { border-color: var(--ov-focus); border-style: dashed; }
     #overdrive-review .ov-node code { color: var(--ov-muted); overflow-wrap: anywhere; }
     #overdrive-review .ov-node strong { line-height: 1.25; font-size: 13px; overflow-wrap: anywhere; }
@@ -259,6 +273,7 @@
     #overdrive-review .ov-side-body ul { padding-left: 16px; }
     #overdrive-review .ov-side-body dt { color: var(--ov-muted); font-size: 11px; }
     #overdrive-review .ov-side-body dl { display: grid; gap: 7px; }
+    #overdrive-review :is(.ov-test-suite, .ov-trace-inspector) dd { white-space: pre-wrap; }
     #overdrive-review .ov-review-section { display: grid; gap: 5px; padding-top: 9px; border-top: 1px solid var(--ov-line); }
     #overdrive-review .ov-review-callout {
       display: grid; gap: 5px; padding: 8px 9px; border-radius: var(--ov-radius-md); background: var(--ov-subtle);
@@ -373,14 +388,27 @@
       display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
     }
     #overdrive-review .ov-home-section { display: grid; gap: 7px; min-width: 0; }
-    #overdrive-review .ov-change-list { list-style: none; padding: 0; }
     #overdrive-review .ov-change-row { padding: 10px 14px; }
-    #overdrive-review .ov-change-row + .ov-change-row { border-block-start: 1px solid var(--ov-line); }
+    #overdrive-review :is(.ov-change-tree, .ov-change-tree ul) { list-style: none; padding: 0; }
+    #overdrive-review .ov-change-tree :is(.ov-change-folder, .ov-change-file) {
+      padding: 6px 14px;
+      padding-inline-start: calc(14px + var(--ov-change-depth) * clamp(7px, 2vw, 14px));
+    }
+    #overdrive-review .ov-change-tree .ov-change-folder {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center;
+      font-size: 13px; font-weight: 600; background: var(--ov-subtle);
+    }
+    #overdrive-review .ov-change-folder::-webkit-details-marker { display: none; }
+    #overdrive-review .ov-change-folder > .ov-icon { color: var(--ov-muted); }
+    #overdrive-review details[open] > .ov-change-folder > .ov-icon { transform: rotate(90deg); }
+    #overdrive-review .ov-change-tree .ov-change-file { border-block-start: 1px solid var(--ov-line); }
+    #overdrive-review .ov-change-tree .ov-change-folder:focus-visible { outline-offset: -2px; }
+    #overdrive-review .ov-change-tree .ov-icon-label { overflow-wrap: anywhere; }
     #overdrive-review .ov-change-path { min-width: 0; overflow-wrap: anywhere; }
     #overdrive-review .ov-change-status { display: flex; flex-wrap: wrap; gap: 4px; }
     #overdrive-review .ov-candidate-changes { border-block-end: 1px solid var(--ov-line); }
-    #overdrive-review .ov-candidate-changes summary { padding: 8px 12px; font-size: 13px; font-weight: 600; }
-    #overdrive-review .ov-candidate-changes .ov-change-list { max-block-size: 14rem; overflow: auto; border-block-start: 1px solid var(--ov-line); }
+    #overdrive-review .ov-candidate-changes > summary { padding: 8px 12px; font-size: 13px; font-weight: 600; }
+    #overdrive-review .ov-candidate-changes .ov-change-tree { max-block-size: 14rem; overflow: auto; border-block-start: 1px solid var(--ov-line); }
     #overdrive-review .ov-home-row {
       display: grid; grid-template-columns: minmax(0, 1fr) auto;
       align-items: start; gap: 8px 14px; padding: 14px;
@@ -498,7 +526,7 @@
     }
     @media (pointer: coarse), (max-width: 430px) {
       #overdrive-review :is(.ov-button.ov-icon-label, .ov-modes button, select, .ov-node, .ov-task-link, .ov-gate summary, .ov-data-contract summary) { min-height: 44px; }
-      #overdrive-review :is(.ov-history-group > summary, .ov-revision) { min-block-size: 44px; }
+      #overdrive-review :is(.ov-history-group > summary, .ov-revision, .ov-change-folder) { min-block-size: 44px; }
     }
     @media (max-height: 700px) {
       #overdrive-review .ov-top { padding-block: 7px; }

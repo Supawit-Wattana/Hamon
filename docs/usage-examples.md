@@ -4,7 +4,7 @@ Send these prompts to your coding agent from the project worktree. Send one mess
 
 ## Open the review workspace
 
-After `$overdrive init` reports readiness, the agent reads the workdir's existing project documents and summarizes the context with source links. Open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. Use the Roadmap, Plan, Design, Architecture, and Infrastructure as Code tabs to inspect the relevant revision or candidate.
+After `$overdrive init` reports readiness, the agent reads the workdir's existing project documents and summarizes the context with source links. Open `.overdrive/review/index.html` in your browser. **Hamon Overdrive Review** opens on Overview. Use Roadmap, Plan, Design, Architecture, and Infrastructure to inspect saved revisions or candidates. Use **Changes** to inspect the worktree.
 
 To keep the review page dark while your device is in light mode, choose **Dark** in the header’s **Theme** selector. Choose **System default** to follow the device again. [Theme settings](../skills/overdrive/references/workspace-review.md#theme)
 
@@ -17,7 +17,7 @@ overdrive_dir="$PWD/.agents/skills/overdrive"
 node "$overdrive_dir/subskills/overdrive-review/examples/roadmap-history.mjs" .overdrive/scratch
 ~~~
 
-Open the printed review page. In **Roadmap**, select **R10**, then choose **Compare** with **R9**. Open **Gates → Quality** to inspect the revised target. Select **Flows** to walk through the dependency sequence. The example creates a workspace inside scratch. [Roadmap walkthrough](../skills/overdrive/subskills/overdrive-review/references/roadmap.md#worked-example)
+Open the printed review page. In **Roadmap**, select **R10**, then choose **Compare** with **R9**. Inspect the changed task cards on the same canvas and select a changed card for details. Select **Gates** to inspect the selected revision's Quality rules, or **Evidence → Revision field changes** to compare them. Use **Flows** to walk through the dependency sequence. The example creates a workspace inside scratch. [Roadmap walkthrough](../skills/overdrive/subskills/overdrive-review/references/roadmap.md#worked-example)
 
 ## Deliver a new feature
 
@@ -78,7 +78,18 @@ If you request changes, identify the criterion or finding to address. The agent 
 
 ## Review a design or infrastructure change
 
-If the roadmap calls for design review, ask the agent to present the exact design before you approve the plan. In **Design**, select the relevant revision. Use **Frontend** for UI states, **Backend** for service contracts, and **System Design** to trace the export request across the API, worker, and storage boundaries. Select the worker and expand **Data contract** under its incoming queue connection to inspect the message and retry behavior. Check **Decisions** for open tradeoffs, then approve the revision or request changes. A changed design gets a new revision that preserves the prior decision in history. [Record a Design revision](../skills/overdrive/references/workspace-review.md#design-snapshots)
+### Trace a CSV date-range change
+
+Suppose the accepted roadmap requires CSV export to include only rows in the active region and the inclusive UTC date range. It preserves region-only export when dates are omitted and excludes changes to the CSV schema and reporting time-zone settings.
+
+1. Open **Design** on the exact revision for the task. Use **Flows** to follow the named export path through validation, row selection, and the CSV writer. Expand **Data contract** to inspect the filters sent across a boundary.
+2. Open **Traceability** to find the roadmap criterion, System Design check, Quality rule, and planned IDs. Open **Test suite** to review the shared setup and verifier, then expand the cases for inclusive boundaries, omitted dates, and invalid ranges. A case may carry both **Integration** and **Regression** badges. Use **Gates** to distinguish the recorded Design decision from verified approval when the roadmap requires it. [Design review](../skills/overdrive/references/workspace-review.md#prepare-the-system-design-review)
+3. Open **Plan → Scope** and **Test cases** and verify the exact plan and terms in **Evidence** before Approve. Ask the agent to show the bound Design proof and confirm that the traced test IDs appear under the matching Quality rule. [Bind Design evidence](../skills/overdrive/references/workflow-evidence.md#plan-approval)
+4. Open **Architecture** on the saved candidate and select the export file in **Changed files** or the code map. Open **Traceability** to follow the file to the linked Design component, then to the roadmap task. Check the roadmap exclusions and the approved file paths beside those links. If the candidate lacks a verified Design link, ask the agent to identify the missing proof or mapping. [Architecture traceability](../skills/overdrive/references/workspace-review.md#trace-code-to-requirements)
+
+If the date-range requirement or exclusions change, return to Roadmap Review. An accepted amendment needs a matching approved plan before edits resume. [Revision and amendment rules](../skills/overdrive/references/task-state.md#draft-and-approved-versions)
+
+### Review infrastructure changes
 
 For an infrastructure task with a saved Terraform plan, export the plan JSON into scratch and record it against the approved workflow. This example assumes a project-local Codex install and an existing `REPORT-INFRA` workflow receipt.
 
@@ -91,7 +102,18 @@ terraform show -json /path/to/reports.tfplan > .overdrive/scratch/reports-plan.j
     --workflow .overdrive/evidence/workflow/REPORT-INFRA.json
 ~~~
 
-Open **Infrastructure as Code** and inspect the changed resources, plan readiness, and Terraform checks. The linked task adds its own gate and verification evidence. Add `--state` for a state snapshot or `--ast` for parsed IaC when those sources are available. The saved revision contains the sanitized projection. Keep raw exports in scratch. [Infrastructure history](../skills/overdrive/references/workspace-review.md#save-infrastructure-history)
+Open **Infrastructure** and inspect the changed resources, plan readiness, and Terraform checks. The linked task adds its own gate and verification evidence. Add `--state` for a state snapshot or `--ast` for parsed IaC when those sources are available. The saved revision contains the sanitized projection. Keep raw exports in scratch. [Infrastructure history](../skills/overdrive/references/workspace-review.md#save-infrastructure-history)
+
+## Follow Git changes live
+
+From the worktree under review, start the local preview. Point `overdrive_dir` to the package loaded by your harness.
+
+~~~sh
+overdrive_dir="$PWD/.agents/skills/overdrive"
+node "$overdrive_dir/scripts/workspace-review.mjs" --serve
+~~~
+
+Open the printed URL and select **Changes**. Expand a folder to inspect staged, unstaged, or untracked files. The folder stays open as Git status updates. Use **Architecture → Changed files** when you want the recorded changes for a saved candidate. Stop the preview with `Ctrl+C`. [Live review](../skills/overdrive/references/workspace-review.md#follow-git-changes-live)
 
 ## Resume or review a saved task
 

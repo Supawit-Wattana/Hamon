@@ -6,12 +6,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { proof } from '../skills/overdrive/scripts/evidence.mjs';
+import { capture, GIT_INVENTORY_FORMAT, proof } from '../skills/overdrive/scripts/evidence.mjs';
 
 const packageRoot = new URL('../skills/overdrive/', import.meta.url);
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
 
-function reviewFixture(t, taskCount = 1) {
+function reviewFixture(t, taskCount = 1, qualityRule = undefined) {
   const cwd = mkdtempSync(join(tmpdir(), 'overdrive-browser-'));
   t.after(() => rmSync(cwd, {recursive: true, force: true}));
   const write = (path, data) => {
@@ -34,7 +34,7 @@ function reviewFixture(t, taskCount = 1) {
     }));
     write('roadmap.json', {title: 'Reports', version, summary, source, sourceProof: proof(cwd, source),
       scope: {in: ['Export'], out: []}, state: 'proposed', git: {endpoint: 'Local commit', state: 'proposed'},
-      gates: {approve: [rule], quality: [rule]}, decisions: [], tasks});
+      gates: {approve: [rule], quality: [qualityRule ?? rule]}, decisions: [], tasks});
     run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', `${head}/${version}/index.html`);
   }
   return {cwd, url: pathToFileURL(join(cwd, '.overdrive/review/index.html')).href, write, run};
@@ -48,6 +48,11 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   write('plan.json', {format_version: '1.2', resource_changes: [{address: 'fixture_bucket.reports',
     change: {actions: ['create'], after: {secret: 'private fixture value'}, after_sensitive: {secret: true}}}]});
   run('scripts/infrastructure-evidence.mjs', '--stack', 'reports', '--revision', 'I1', '--plan', 'plan.json');
+  write('ast.json', {resources: [{address: 'fixture_bucket.reports'},
+    {address: 'fixture_policy.read', dependencies: ['fixture_bucket.reports']}]});
+  write('plan.json', {format_version: '1.2', resource_changes: [{address: 'fixture_bucket.reports',
+    change: {actions: ['update'], before: {}, after: {enabled: true}}}]});
+  run('scripts/infrastructure-evidence.mjs', '--stack', 'reports', '--revision', 'I2', '--plan', 'plan.json', '--ast', 'ast.json');
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({offline: true, colorScheme: 'light', viewport: {width: 360, height: 740}});
@@ -80,17 +85,27 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   assert.equal(await wip(), false);
   await part('history').getByRole('button', {name: /R2.*Draft/}).click();
   await page.locator('[data-view="compare"]').click();
-  assert.match(await part('snapshot-body').innerText(), /Export all rows.*Export filtered rows/s);
+  const task = part('snapshot-body').locator('[data-node="EXPORT"][data-change="edited"]');
+  await task.waitFor({state: 'visible'});
+  assert.match(await task.innerText(), /Export filtered rows.*Edited/s);
+  assert.equal(await page.getByRole('button', {name: 'Fit map'}).isEnabled(), true);
+  await task.click();
+  await part('inspector').getByText('Previous details', {exact: true}).click();
+  assert.match(await part('inspector').innerText(), /Export filtered rows.*Export all rows/s);
   await page.locator('[data-view="flows"]').click();
   assert.equal(await wip(), true);
   assert.equal(await part('flow-title').innerText(), 'CSV export');
   await page.locator('.ov-inspector button[data-inspector="gates"]').click();
   assert.match(await part('inspector').innerText(), /Check the export criteria/);
 
-  await page.getByRole('button', {name: 'Infrastructure as Code', exact: true}).click();
+  await page.getByRole('button', {name: 'Infrastructure', exact: true}).click();
   assert.equal(await wip(), true);
   await page.locator('.ov-graph.is-ready').waitFor();
   assert.match(await part('snapshot-body').innerText(), /fixture_bucket\.reports/);
+  await page.locator('[data-view="compare"]').click();
+  await part('snapshot-body').locator('[data-node="fixture_policy.read"][data-change="added"]').waitFor({state: 'visible'});
+  assert.equal(await part('snapshot-body').locator('[data-node="fixture_bucket.reports"][data-change="edited"]').count(), 1);
+  assert.equal(await part('snapshot-body').locator('.ov-map-edge[data-change="added"]').count(), 1);
   await page.goto(url + '#infrastructure?revision=' + encodeURIComponent('.overdrive/evidence/infrastructure-review/reports/I1.json'));
   await page.reload();
   await page.locator('.ov-graph.is-ready').waitFor();
@@ -179,7 +194,7 @@ test('review panels display their button icons alongside readable labels', {
   await inspectButtons('Overview', '[data-part="home"] button.ov-icon-label:visible');
   const mapHeader = page.locator('[data-part="workspace"] > header');
   for (const [mode, status, wip] of [['Roadmap', 'Draft', true], ['Design', 'In review', true],
-    ['Architecture', 'Quality pending', true], ['Infrastructure as Code', 'Saved', false]]) {
+    ['Architecture', 'Quality pending', true], ['Infrastructure', 'Saved', false]]) {
     await page.getByRole('button', {name: mode, exact: true}).click();
     assert.equal(await mapHeader.getByText(status, {exact: true}).isVisible(), true, `${mode} progression`);
     assert.equal(await mapHeader.getByText('WIP', {exact: true}).isVisible(), wip, `${mode} WIP`);
@@ -193,13 +208,10 @@ test('review panels display their button icons alongside readable labels', {
       await page.locator('.ov-map-edge path.ov-map-trace').first().waitFor({state: 'attached'});
     }
     if (mode === 'Design') {
-      await inspectButtons('Design tracks', '[data-part="design-tracks"] button:visible');
-      await page.getByRole('button', {name: 'Backend', exact: true}).click();
-      assert.equal(await mapHeader.getByText(status, {exact: true}).isVisible(), true);
-      assert.equal(await mapHeader.getByText('WIP', {exact: true}).isVisible(), true);
-      await page.locator('.ov-map-edge path.ov-map-trace').first().waitFor({state: 'attached'});
+      assert.equal(await page.getByRole('heading', {name: 'System Design', exact: true}).isVisible(), true);
+      assert.equal(await page.locator('.ov-map-edge').count(), 2);
     }
-    if (mode === 'Infrastructure as Code') {
+    if (mode === 'Infrastructure') {
       await page.getByText('Load local sources', {exact: true}).click();
       await inspectButtons('Load sources', '[data-part="source-form"] button:visible');
     }
@@ -212,28 +224,53 @@ test('review panels display their button icons alongside readable labels', {
   assert.deepEqual(missing, [], `Incomplete icon + label controls ${JSON.stringify(missing)}`);
 });
 
-test('system design shows connection contracts at both endpoints and in revision comparisons', {
+test('one system design map preserves connection contracts, supporting details and old revisions', {
   skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
 }, async t => {
   const {chromium} = createRequire(import.meta.url)(playwrightPath);
-  const {cwd, url, write, run} = reviewFixture(t);
+  const {cwd, url, write, run} = reviewFixture(t, 1, {id: 'csv-checks', title: 'CSV checks',
+    applies: 'Export work', pass: 'Check passes', evidence: 'Test result', decider: 'Reviewer', onFail: 'Revise',
+    tasks: ['EXPORT'], enforceAt: 'implementation-exit', testTargets: {scenarios: 'all'}});
   write('design.md', '# Report system');
   const design = {title: 'Report export design', summary: 'Trace requests from the API to storage.',
+    roadmapArtifact: '.overdrive/evidence/roadmap-review/reports/R2/index.html',
     sourceProof: proof(cwd, 'design.md')};
   const api = {id: 'api', name: 'Report API', summary: 'Accept report requests', checks: ['Validate filters']};
-  write('design.json', {...design, backend: {nodes: [{...api, contract: {Response: '202 Accepted'}}]}});
+  const frontend = {nodes: [{...api, name: 'CSV export', preview: {message: 'Export CSV', action: 'Download'}}]};
+  const backend = {nodes: [{...api, contract: {Response: '202 Accepted'}}],
+    decisions: [{question: 'What is the response timeout?', owner: 'Delivery'}]};
+  write('design.json', {...design, frontend, backend});
   run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D1', 'design.json');
   const system = {
     nodes: [{...api, details: {Boundary: 'Public API', 'Failure mode': 'Queue unavailable', Recovery: 'Return a retryable error'}},
-      {id: 'queue', name: 'Export queue', summary: 'Buffer work', checks: ['Retain the original filter']}],
-    edges: [{from: 'api', to: 'queue', label: 'Submit export job'}],
+      {id: 'queue', name: 'Export queue', summary: 'Buffer work', checks: ['Retain the original filter']},
+      {id: 'legacy', name: 'Legacy export', summary: 'Runs synchronously', checks: []},
+      {id: 'storage', name: 'Report storage', summary: 'Retains downloadable reports', checks: []}],
+    edges: [{from: 'api', to: 'queue', label: 'Submit export job'}, {from: 'api', to: 'legacy', label: 'Start legacy export'}],
     decisions: [{question: 'How long should jobs be retained?', owner: 'Operations', rationale: 'Longer retention costs more.'}],
   };
   write('design.json', {...design, system});
   run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D2', 'design.json');
+  system.nodes[2] = {id: 'worker', name: 'CSV worker', summary: 'Generate the report', checks: []};
+  system.edges[1] = {from: 'queue', to: 'worker', label: 'Run export'};
   system.edges[0].contract = {Interface: 'export.requested.v1', Message: 'jobId: UUID\nregion: string',
     Delivery: 'At least once. Deduplicate by jobId.'};
-  write('design.json', {...design, system});
+  system.flows = [{name: 'Generate CSV', steps: ['api', 'queue', 'worker']},
+    {name: 'Inspect storage', steps: ['storage']}];
+  write('design.json', {...design, system,
+    traceability: [{criterion: 'Export filtered rows', node: 'api', check: 'Validate filters',
+      qualityRule: 'csv-checks', testScenarios: ['CSV-DATE-RANGE']}],
+    testSuites: [{id: 'REPORT-EXPORT', name: 'CSV export integration', layer: 'Integration',
+      setup: 'Seed rows on both sides of the selected date range.', verifier: 'node --test tests/export.test.mjs',
+      scenarios: [{id: 'CSV-DATE-RANGE', name: 'Preview and download the same rows', cases: ['CSV-BOUNDARY'],
+        types: ['e2e', 'regression'],
+        action: 'Preview and export with the same region and dates.', expected: 'The preview count equals the CSV data-row count.'}],
+      cases: [{id: 'CSV-BOUNDARY', name: 'Include the end date',
+        action: 'Export a range ending on a report date.', expected: 'The row on the end date is included.'},
+      {id: 'CSV-INVALID', name: 'Reject a reversed range', types: ['unit'],
+        action: 'Validate reversed dates.', expected: 'Validation returns an error.'}]}],
+    frontend: {nodes: [{...frontend.nodes[0], preview: {...frontend.nodes[0].preview, error: true}}]},
+    backend: {...backend, nodes: [{...backend.nodes[0], contract: {Response: '200 OK'}}]}});
   run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D3', 'design.json');
 
   const browser = await chromium.launch();
@@ -243,7 +280,34 @@ test('system design shows connection contracts at both endpoints and in revision
   const button = name => page.getByRole('button', {name, exact: true});
   const workspace = page.locator('[data-part="workspace"]');
   const inspector = page.locator('[data-part="inspector"]');
-  assert.equal(await button('System Design').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('heading', {name: 'System Design', exact: true}).isVisible(), true);
+  assert.equal(await button('Frontend').count(), 0);
+  assert.equal(await button('Backend').count(), 0);
+  await workspace.locator('.ov-graph.is-ready').waitFor();
+  assert.equal(await workspace.locator('[data-map-card]').count(), 4);
+  assert.equal(await workspace.getByText('CSV export', {exact: true}).count(), 0);
+  await button('Traceability').click();
+  assert.match(await inspector.innerText(), /Export filtered rows.*Report API.*Validate filters.*csv-checks.*CSV-DATE-RANGE/s);
+  await button('Test suite').click();
+  assert.match(await inspector.innerText(), /1 suite.*1 scenario.*2 cases/s);
+  assert.match(await inspector.innerText(), /CSV export integration.*Integration.*Seed rows.*node --test/s);
+  const typeMarks = name => inspector.locator('summary').filter({has: page.getByText(name, {exact: true})})
+    .locator('[data-test-type]').allTextContents();
+  assert.deepEqual(await typeMarks('Preview and download the same rows'), ['E2E', 'Regression']);
+  assert.deepEqual(await typeMarks('Include the end date'), ['Integration']);
+  assert.deepEqual(await typeMarks('Reject a reversed range'), ['Unit']);
+  await inspector.getByText('Preview and download the same rows', {exact: true}).click();
+  assert.match(await inspector.innerText(), /The preview count equals the CSV data-row count.*CSV-BOUNDARY.*Export filtered rows.*csv-checks/s);
+  await inspector.getByText('Include the end date', {exact: true}).click();
+  assert.match(await inspector.innerText(), /The row on the end date is included/);
+  await button('Design details').click();
+  await inspector.getByText('Frontend · 1 screen', {exact: true}).click();
+  await inspector.getByText('CSV export', {exact: true}).click();
+  assert.match(await inspector.innerText(), /Screen preview.*Export CSV.*Download/s);
+  await inspector.getByText('Backend · 1 service step', {exact: true}).click();
+  await inspector.getByText('Report API', {exact: true}).click();
+  assert.match(await inspector.innerText(), /Response.*200 OK/s);
+  await button('Component').click();
   assert.match(await inspector.innerText(), /System details.*Queue unavailable.*Return a retryable error/s);
   const dataContract = inspector.getByText('Data contract', {exact: true});
   assert.equal(await dataContract.count(), 1);
@@ -251,36 +315,151 @@ test('system design shows connection contracts at both endpoints and in revision
   assert.match(await inspector.innerText(), /Outgoing.*Submit export job.*Export queue/s);
   assert.match(await inspector.innerText(), /export\.requested\.v1.*jobId: UUID\s+region: string/s);
   await button('Flows').click();
+  assert.match(await page.locator('[data-part="flow-next"]').innerText(), /Submit export job.*Export queue/);
+  await page.getByLabel('Walkthrough').selectOption({label: 'Inspect storage'});
+  assert.equal(await page.locator('[data-part="flow-title"]').innerText(), 'Report storage');
+  await page.getByLabel('Walkthrough').selectOption({label: 'Generate CSV'});
   await page.getByLabel('Jump to step').selectOption('1');
   assert.equal(await page.locator('[data-part="flow-title"]').innerText(), 'Export queue');
   assert.match(await inspector.innerText(), /Incoming.*Submit export job.*Report API/s);
   await dataContract.click();
   assert.match(await inspector.innerText(), /Deduplicate by jobId/);
+  await inspector.getByRole('button', {name: 'CSV worker', exact: true}).click();
+  assert.equal(await page.locator('[data-part="flow-title"]').innerText(), 'CSV worker');
   await button('Compare').click();
-  assert.match(await workspace.innerText(), /export\.requested\.v1/);
+  const card = (id, change) => workspace.locator(`[data-node="${id}"][data-change="${change}"]`);
+  await card('api', 'edited').waitFor({state: 'visible'});
+  assert.match(await card('worker', 'added').innerText(), /CSV worker.*Added/s);
+  assert.match(await card('legacy', 'deleted').innerText(), /Legacy export.*Deleted/s);
+  assert.equal(await workspace.locator('[data-node="storage"]').getAttribute('data-change'), null);
+  assert.equal(await workspace.locator('.ov-map-edge[data-change="edited"]').count(), 1);
+  assert.equal(await workspace.locator('.ov-map-edge[data-change="deleted"]').count(), 1);
+  await card('api', 'edited').click();
+  await dataContract.click();
+  assert.match(await inspector.innerText(), /export\.requested\.v1/);
+  await button('Fit map').click();
+  await card('legacy', 'deleted').click();
+  assert.match(await inspector.innerText(), /Deleted.*D2.*Legacy export.*Runs synchronously/s);
+
+  const compareBase = page.getByLabel('Compare with');
+  await compareBase.selectOption({label: 'D1 · In review'});
+  await card('api', 'added').waitFor({state: 'visible'});
+  assert.equal(await workspace.locator('[data-node="legacy"]').count(), 0);
+  await button('Evidence').click();
+  await inspector.getByText('Revision field changes', {exact: true}).click();
+  assert.match(await inspector.innerText(), /Backend.*202 Accepted.*200 OK/s);
+  assert.match(await inspector.innerText(), /CSV export integration.*The row on the end date is included/s);
+  assert.match(await inspector.innerText(), /Type.*E2E, Regression/);
 
   await button('Overview').click();
   const decision = page.getByRole('button', {name: 'Review decision for How long should jobs be retained? (D3)', exact: true});
   assert.equal(await decision.isVisible(), true);
   await decision.click();
-  assert.equal(await button('System Design').getAttribute('aria-pressed'), 'true');
   assert.match(await inspector.innerText(), /Longer retention costs more/);
+  assert.match(await inspector.innerText(), /What is the response timeout/);
   const history = page.locator('[data-part="history"]');
   await history.getByRole('button', {name: /D1.*In review/}).click();
-  assert.equal(await button('Backend').getAttribute('aria-pressed'), 'true');
+  await workspace.locator('.ov-graph.is-ready').waitFor();
+  assert.match(await workspace.innerText(), /Showing saved screens and service steps/);
+  assert.equal(await workspace.locator('[data-map-card]').count(), 2);
+  await button('Test suite').click();
+  assert.match(await inspector.innerText(), /No test suite design saved for this revision/);
+  await button('Traceability').click();
+  assert.match(await inspector.innerText(), /Criteria without a saved trace.*Export filtered rows/s);
   await history.getByRole('button', {name: /D3.*In review/}).click();
-  assert.equal(await button('System Design').getAttribute('aria-pressed'), 'true');
+  await workspace.locator('.ov-graph.is-ready').waitFor();
+  assert.equal(await workspace.locator('[data-map-card]').count(), 4);
   const legacy = '.overdrive/evidence/design-review/EXPORT/D1.json';
-  await page.goto(url + '#design?revision=' + encodeURIComponent(legacy) + '&track=system');
-  assert.equal(await button('System Design').getAttribute('aria-pressed'), 'true');
-  assert.match(await workspace.innerText(), /No system design saved for this revision/);
-  await button('Backend').click();
-  await button('Contract').click();
+  await page.goto(url + '#design?revision=' + encodeURIComponent(legacy) + '&track=backend');
+  assert.equal(await button('Design details').getAttribute('aria-pressed'), 'true');
+  await inspector.getByText('Report API', {exact: true}).click();
   assert.match(await inspector.innerText(), /202 Accepted/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 });
 
-test('Changes shows staged, unstaged, renamed, and untracked paths from the saved worktree snapshot', {
+test('code cards trace to exact design components, roadmap criteria, and approved scope', {
+  skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
+}, async t => {
+  const {chromium} = createRequire(import.meta.url)(playwrightPath);
+  const {cwd, url, write, run} = reviewFixture(t, 1, {id: 'csv-checks', title: 'CSV checks',
+    applies: 'Export work', pass: 'Check passes', evidence: 'Test result', decider: 'Reviewer', onFail: 'Revise',
+    tasks: ['EXPORT'], enforceAt: 'implementation-exit', testTargets: {cases: 'all'}});
+  execFileSync('git', ['init', '-q', '--template='], {cwd});
+  const road = '.overdrive/evidence/roadmap-review/reports/R2/index.html';
+  write('design.md', 'CSV export design');
+  const api = {id: 'csv-api', name: 'CSV API', summary: 'Validates export filters', checks: ['Apply the selected range']};
+  const design = {title: 'CSV design', summary: 'Apply dates when exporting rows', roadmapArtifact: road,
+    sourceProof: proof(cwd, 'design.md'), system: {nodes: [api]},
+    traceability: [{criterion: 'Export filtered rows', node: api.id, check: api.checks[0],
+      qualityRule: 'csv-checks', testCases: ['CSV-RANGE']}]};
+  write('design.json', design);
+  run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D1', 'design.json');
+  write('design.json', {...design, system: {nodes: [{...api, name: 'New CSV API'}]}});
+  run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D2', 'design.json');
+
+  write('plan.md', '# Plan\n\nImplement filtered exports.\n');
+  write('src/csv.js', 'export const csv = () => [];\n');
+  const designPath = '.overdrive/evidence/design-review/EXPORT/D1.json';
+  const workflow = '.overdrive/evidence/workflow/EXPORT.json';
+  const source = proof(cwd, 'R2.md');
+  const artifact = proof(cwd, road);
+  const scope = ['src/csv.js'];
+  const plan = proof(cwd, 'plan.md');
+  const record = {schemaVersion: 3, task: 'EXPORT', inventory: capture(cwd, scope, undefined, GIT_INVENTORY_FORMAT), roadmap: {
+    id: 'R2', source, artifact, approval: {by: 'Reviewer', reference: 'R2 review', sha256: source.sha256, artifactSha256: artifact.sha256}},
+    plan: {id: 'P1', source: plan, scope, endpoint: 'local worktree', design: {artifact: proof(cwd, designPath)},
+      approval: {by: 'Reviewer', reference: 'Plan review', sha256: plan.sha256, roadmapSha256: source.sha256}},
+    quality: {checks: ['csv-checks'], verifiers: {'csv-checks': {command: 'node --test'}},
+      testTargets: {'csv-checks': {cases: {ids: ['CSV-RANGE'], minimumPassed: 1}}},
+      testPaths: [], productionPaths: [], nonCodePaths: scope}};
+  write(workflow, record);
+  record.plan.approval.termsSha256 = JSON.parse(run('scripts/workflow.mjs', 'terms', workflow)).sha256;
+  write(workflow, record);
+  const map = {task: 'EXPORT', plan: 'P1', workflow, title: 'CSV Blueprint', summary: 'Follow the CSV entry point',
+    nodes: [{id: 'exporter', kind: 'component', title: 'Export module', summary: 'Filters CSV rows'},
+      {id: 'source', kind: 'file', title: 'CSV implementation', summary: 'Serializes filtered rows', path: scope[0], component: 'exporter'}],
+    edges: [], entryPoints: ['source'], coverage: []};
+  const build = 'subskills/overdrive-review/scripts/build-architecture.mjs';
+  write('map.json', {...map, nodes: [{...map.nodes[0], designNodes: ['missing']}, map.nodes[1]]});
+  assert.throws(() => run(build, '--implementation', 'map.json'), /Unknown System Design node.*missing/i);
+  write('map.json', {...map, nodes: [{...map.nodes[0], designNodes: [api.id]}, map.nodes[1]]});
+  const output = run(build, '--implementation', 'map.json').toString();
+  const revision = output.match(/at .*?(\.overdrive\/evidence\/architecture-review\/[^\n]+\/index\.html)/)[1];
+  assert.match(run(build, '--check', revision).toString(), /Verified EXPORT implementation map/);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
+  await page.goto(url + '#architecture?revision=' + encodeURIComponent(revision) + '&node=source&inspector=traceability');
+  const inspector = page.locator('[data-part="inspector"]');
+  const trace = page.locator('.ov-inspector header').getByRole('button', {name: 'Traceability', exact: true});
+  assert.equal(await trace.getAttribute('aria-pressed'), 'true');
+  await page.locator('.ov-graph.is-ready').waitFor();
+  await page.getByRole('button', {name: 'Fit map'}).click();
+  await page.locator('[data-map-card="exporter"]').click();
+  assert.match(await inspector.innerText(), /Export module.*D1.*CSV API/s);
+  await page.locator('[data-map-card="source"]').click();
+  assert.match(await inspector.innerText(), /CSV implementation.*src\/csv\.js.*Export module.*D1.*CSV API.*Export filtered rows.*CSV-RANGE/s);
+  assert.match(await inspector.innerText(), /Roadmap R2.*In scope.*Export.*Approved plan scope.*Paths.*src\/csv\.js/s);
+  const planLink = inspector.getByRole('button', {name: /Open plan scope.*P1/});
+  assert.equal(await planLink.isVisible(), true);
+  await inspector.getByRole('button', {name: /Open design component.*CSV API.*D1/}).click();
+  assert.match(await inspector.innerText(), /CSV API.*Apply the selected range/s);
+  assert.doesNotMatch(await inspector.innerText(), /New CSV API/);
+  await inspector.getByRole('button', {name: /Open roadmap task.*R2/}).click();
+  assert.match(await inspector.innerText(), /CSV export.*Acceptance criteria.*Export filtered rows/s);
+  await page.getByRole('button', {name: 'Architecture', exact: true}).click();
+  await planLink.click();
+  assert.match(await inspector.innerText(), /Plan scope.*src\/csv\.js/s);
+
+  write('design.md', 'Source changed after approval');
+  run('scripts/workspace-review.mjs');
+  await page.reload();
+  assert.match(await inspector.innerText(), /recorded Design revision could not be verified/i);
+  assert.equal(await inspector.getByRole('button', {name: /Open design component/}).count(), 0);
+});
+
+test('Changes groups saved worktree paths in a collapsible tree and retains Git statuses', {
   skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
 }, async t => {
   const {chromium} = createRequire(import.meta.url)(playwrightPath);
@@ -296,10 +475,11 @@ test('Changes shows staged, unstaged, renamed, and untracked paths from the save
   write('src/report.js', 'export const report = [1];\n');
   git('add', 'src/report.js');
   write('src/report.js', 'export const report = [1, 2];\n');
-  git('mv', 'src/old name.js', 'src/new name.js');
+  mkdirSync(join(cwd, 'src/previews'));
+  git('mv', 'src/old name.js', 'src/previews/new name.js');
   git('rm', '-q', 'src/recreated.js');
   write('src/recreated.js', 'New file at the same path');
-  write('src/preview.js', 'fixture body omitted from the generated review');
+  write('src/previews/preview.js', 'fixture body omitted from the generated review');
   write('ignored.local', 'ignored fixture');
   write('.overdrive/scratch/temporary.js', 'temporary fixture');
   run('scripts/workspace-review.mjs');
@@ -310,19 +490,31 @@ test('Changes shows staged, unstaged, renamed, and untracked paths from the save
   await page.goto(url);
   await page.getByRole('button', {name: 'View changes', exact: true}).click();
   const files = page.getByRole('list', {name: 'Changed files'});
-  const entry = path => files.getByRole('listitem').filter({hasText: path});
-  assert.equal(await files.getByRole('listitem').count(), 4);
+  const entry = path => files.locator('[data-change-path="' + path + '"]');
+  const sourceFolder = files.locator('details[data-change-directory="src"]');
+  const previewFolder = sourceFolder.locator('details[data-change-directory="src/previews"]');
+  assert.equal(await files.locator('[data-change-path]').count(), 4);
+  assert.match(await sourceFolder.locator(':scope > summary').innerText(), /src.*4 files/s);
+  assert.equal(await previewFolder.locator('[data-change-path]').count(), 2);
+  assert.equal(await entry('src/previews/preview.js').locator('code').innerText(), 'preview.js');
   assert.match(await entry('src/report.js').innerText(), /Staged · Modified.*Unstaged · Modified/s);
-  assert.match(await entry('src/new name.js').innerText(), /src\/old name\.js.*Staged · Renamed/s);
-  assert.match(await entry('src/preview.js').innerText(), /Untracked/);
+  assert.match(await entry('src/previews/new name.js').innerText(), /src\/old name\.js.*Staged · Renamed/s);
+  assert.match(await entry('src/previews/preview.js').innerText(), /Untracked/);
   const recreated = await entry('src/recreated.js').innerText();
   assert.match(recreated, /Staged · Deleted/);
   assert.match(recreated, /Untracked/);
   assert.doesNotMatch(await page.content(), /fixture body omitted from the generated review/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await sourceFolder.locator(':scope > summary').press('Enter');
+  assert.equal(await entry('src/report.js').isVisible(), false);
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
+  await page.getByRole('button', {name: 'View changes', exact: true}).click();
+  assert.equal(await entry('src/report.js').isVisible(), false);
+  await sourceFolder.locator(':scope > summary').click();
+  assert.equal(await entry('src/report.js').isVisible(), true);
   await page.goto(url + '#changes');
   await page.reload();
-  assert.equal(await files.getByRole('listitem').count(), 4);
+  assert.equal(await files.locator('[data-change-path]').count(), 4);
 });
 
 test('the Code map lists the selected candidate’s changed files and opens the mapped file', {
@@ -333,17 +525,20 @@ test('the Code map lists the selected candidate’s changed files and opens the 
   execFileSync('git', ['init', '-q', '--template='], {cwd});
   write('src/report.js', 'export const report = [];\n');
   write('src/preview.js', 'export const preview = [];\n');
-  function saveCandidate(version, changes, file, task = 'EXPORT') {
+  function saveCandidate(version, changes, file, task = 'EXPORT', extraNodes = []) {
     const path = '.overdrive/evidence/architecture-review/' + task + '/' + version + '/index.html';
     write('architecture.json', {task, plan: 'P1', title: 'Reports candidate', summary: 'Export code review.',
       changes, nodes: [{id: 'reports', kind: 'component', title: 'Reports', summary: 'Report generation'},
-        {id: 'report', kind: 'file', component: 'reports', path: file, title: 'Report module', summary: 'Formats CSV'}],
+        {id: 'report', kind: 'file', component: 'reports', path: file, title: 'Report module', summary: 'Formats CSV'},
+        ...extraNodes],
       edges: [], entryPoints: ['report'], coverage: []});
     run('subskills/overdrive-review/scripts/build-architecture.mjs', 'architecture.json', path);
     return path;
   }
   const c1 = saveCandidate('C1', [{path: 'src/report.js', status: 'modified'}, {path: 'src/old.js', status: 'deleted'}], 'src/report.js');
-  saveCandidate('C2', [{path: 'src/preview.js', status: 'added'}], 'src/preview.js');
+  write('src/report.js', 'export const report = ["date"];\n');
+  saveCandidate('C2', [{path: 'src/report.js', status: 'modified'}, {path: 'src/preview.js', status: 'added'}], 'src/report.js',
+    'EXPORT', [{id: 'preview', kind: 'file', component: 'reports', path: 'src/preview.js', title: 'Preview', summary: 'Previews CSV'}]);
   saveCandidate('C1', [{path: 'src/preview.js', status: 'modified'}], 'src/preview.js', 'EXPORT-ARCHIVE');
   write('unrelated.js', 'Other worktree change');
   run('scripts/workspace-review.mjs');
@@ -363,20 +558,24 @@ test('the Code map lists the selected candidate’s changed files and opens the 
   assert.match(await summary.innerText(), /1 modified.*1 deleted/s);
   await summary.click();
   const files = workspace.getByRole('list', {name: 'Candidate changed files'});
-  assert.match(await files.innerText(), /src\/old\.js.*Deleted/s);
-  assert.doesNotMatch(await files.innerText(), /unrelated\.js|src\/preview\.js/);
+  const sourceFolder = files.locator('details[data-change-directory="src"]');
+  assert.match(await sourceFolder.locator(':scope > summary').innerText(), /src.*2 files/s);
+  assert.match(await files.innerText(), /old\.js.*Deleted/s);
+  assert.doesNotMatch(await files.innerText(), /unrelated\.js|preview\.js/);
   await files.getByRole('button', {name: 'src/report.js', exact: true}).click();
   const inspector = page.locator('[data-part="inspector"]');
   assert.match(await inspector.innerText(), /Source path.*src\/report\.js.*Candidate change.*Modified/s);
 
   await page.getByRole('button', {name: 'Compare', exact: true}).click();
-  assert.equal(await workspace.locator('.ov-diff').isVisible(), true);
+  await workspace.locator('[data-node="report"][data-change="edited"]').waitFor({state: 'visible'});
+  assert.equal(await workspace.locator('[data-node="preview"][data-change="deleted"]').isVisible(), true);
+  assert.match(await inspector.innerText(), /Saved file content or mode changed/);
   await revisionButton('EXPORT', 'C2').click();
   assert.equal(await page.getByRole('button', {name: 'Snapshot', exact: true}).getAttribute('aria-pressed'), 'true');
   assert.match(await summary.innerText(), /1 added/);
   await summary.click();
-  assert.match(await files.innerText(), /src\/preview\.js.*Added/s);
-  assert.doesNotMatch(await files.innerText(), /src\/report\.js/);
+  assert.match(await files.innerText(), /preview\.js.*Added/s);
+  assert.match(await files.innerText(), /report\.js.*Modified/s);
   await group('EXPORT-ARCHIVE').locator('summary').click();
   await revisionButton('EXPORT-ARCHIVE', 'C1').click();
   assert.match(await summary.innerText(), /1 modified/);
@@ -395,6 +594,56 @@ test('the Code map lists the selected candidate’s changed files and opens the 
   const exactTime = await timestamp.getAttribute('datetime');
   assert.ok(Number.isFinite(Date.parse(exactTime)));
   assert.notEqual(await timestamp.innerText(), exactTime);
+});
+
+test('live Changes follows Git staging and commits without losing folder state', {
+  skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
+}, async t => {
+  const {chromium} = createRequire(import.meta.url)(playwrightPath);
+  const {cwd, write} = reviewFixture(t);
+  const {serveWorkspaceReview} = await import(new URL('scripts/workspace-review.mjs', packageRoot));
+  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false',
+    '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args], {cwd});
+  git('init', '-q', '--template=');
+  write('src/report.js', 'Baseline');
+  git('add', '.');
+  git('commit', '-qm', 'Baseline');
+  write('src/report.js', 'Modified report');
+  const {server, url} = await serveWorkspaceReview(cwd);
+  t.after(() => server.close());
+  assert.equal(server.address().address, '127.0.0.1');
+  assert.equal((await fetch(new URL('.git/config', url))).status, 404);
+  assert.equal((await fetch(new URL('changes.json', url), {method: 'POST'})).status, 405);
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url + '#changes');
+  await page.getByText('Git worktree · Live sync', {exact: true}).waitFor();
+  const folder = page.locator('details[data-change-directory="src"]');
+  const heading = folder.locator(':scope > summary');
+  await heading.click();
+  write('src/nested/preview.js', 'File contents stay in the workspace');
+  await heading.getByText('2 files', {exact: true}).waitFor();
+  const preview = folder.locator('[data-change-path="src/nested/preview.js"]');
+  assert.equal(await preview.isVisible(), false);
+  await heading.click();
+  await preview.getByText('Untracked', {exact: true}).waitFor();
+  git('add', 'src/nested/preview.js');
+  await preview.getByText('Staged · Added', {exact: true}).waitFor();
+  assert.doesNotMatch(await page.content(), /File contents stay in the workspace/);
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
+  const overview = page.locator('[data-part="home-changes"]');
+  await overview.getByText('2 changed files', {exact: true}).waitFor();
+  git('add', 'src/report.js');
+  git('commit', '-qm', 'Update files');
+  await overview.getByText('0 changed files', {exact: true}).waitFor();
+  await page.getByRole('button', {name: 'Changes', exact: true}).click();
+  await page.getByText('No code changes in this worktree.', {exact: true}).waitFor();
+
+  server.close();
+  await page.getByText('Git sync interrupted · Showing last known changes', {exact: true}).waitFor();
+  assert.equal(await page.getByText('No code changes in this worktree.', {exact: true}).isVisible(), true);
 });
 
 test('dense maps keep cards readable and let reviewers reach later tasks and flow steps', {

@@ -409,25 +409,75 @@ export function designDecision(data, designSha256) {
   return {designSha256, outcome, by, reference};
 }
 
+export function designTraces(design, roadmap, taskId, quality) {
+  const {traceability} = design;
+  if (traceability === undefined) return [];
+  if (!Array.isArray(traceability) || !traceability.length) throw new Error('Design traceability needs at least one row');
+  const nodes = new Map((design.system?.nodes ?? []).map(node => [node.id, node]));
+  const criteria = new Set(roadmap?.tasks.find(task => task.id === taskId)?.acceptance);
+  const rules = new Map((roadmap?.gates?.quality ?? []).filter(rule =>
+    rule.testTargets && (!rule.tasks?.length || rule.tasks.includes(taskId))).map(rule => [rule.id, rule.testTargets]));
+  const seen = new Set();
+  return traceability.map(row => {
+    const {criterion, node, check, qualityRule, testCases, testScenarios} = row ?? {};
+    const checks = nodes.get(node)?.checks;
+    if (!Array.isArray(checks) || typeof check !== 'string' || !checks.includes(check)) {
+      throw new Error('Design trace must name a saved System Design node and check');
+    }
+    if (!criteria.has(criterion)) throw new Error('Design trace criterion must match the task in its governing roadmap');
+    const targets = rules.get(qualityRule);
+    if (!targets) throw new Error('Design trace needs a task Quality rule with named test targets: ' + qualityRule);
+    if (testCases === undefined && testScenarios === undefined) throw new Error('Design trace needs planned case or scenario IDs');
+    const key = JSON.stringify([criterion, node, check, qualityRule]);
+    if (seen.has(key)) throw new Error('Duplicate Design trace for ' + node + ' · ' + check);
+    seen.add(key);
+    const planned = quality && Object.hasOwn(quality.testTargets ?? {}, qualityRule) ? quality.testTargets[qualityRule] : undefined;
+    for (const [kind, ids] of [['cases', testCases], ['scenarios', testScenarios]]) {
+      if (ids === undefined) continue;
+      if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length ||
+          ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))) {
+        throw new Error('Design trace needs distinct planned IDs for ' + kind);
+      }
+      if (!Object.hasOwn(targets, kind)) throw new Error('Design trace Quality rule ' + qualityRule + ' has no target for ' + kind);
+      const expected = planned?.[kind]?.ids;
+      const missing = quality && ids.find(id => !Array.isArray(expected) || !expected.includes(id));
+      if (missing) throw new Error('Design trace ID ' + missing + ' is missing from plan Quality rule ' + qualityRule);
+    }
+    return {criterion, node, check, qualityRule, testCases, testScenarios};
+  });
+}
+
+export function readTaskDesign(root, reference, taskId) {
+  const artifact = wholeFileProof(reference, 'Design artifact');
+  const match = /^\.overdrive\/evidence\/design-review\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.json$/.exec(artifact.path);
+  if (match?.[1] !== taskId) throw new Error('Design artifact must belong to task ' + taskId);
+  const [, task, revision] = match;
+  const {design} = frozenDesign(JSON.parse(verifyProof(root, artifact)), task, revision);
+  return {artifact, design, revision};
+}
+
 function planDesignApproval(root, record, reviewed) {
   const reviewer = designReviewers(reviewed).get(record.task);
-  if (reviewer === undefined) return;
-  if (!(record.schemaVersion >= 3)) throw new Error('Required Design approval needs workflow schemaVersion 3 or later');
-  if (!record.plan.design) throw new Error('Missing required Design approval for task ' + record.task);
-  const artifact = wholeFileProof(record.plan.design.artifact, 'Design artifact');
-  const decision = wholeFileProof(record.plan.design.decision, 'Design decision');
-  const match = /^\.overdrive\/evidence\/design-review\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.json$/.exec(artifact.path);
-  if (match?.[1] !== record.task) throw new Error('Design artifact must belong to task ' + record.task);
-  const [, task, revision] = match;
-  if (decision.path !== '.overdrive/evidence/design-review/' + task + '/decisions/' + revision + '.json') {
-    throw new Error('Design decision must belong to the same frozen revision');
+  if (!record.plan.design) {
+    if (reviewer !== undefined) throw new Error('Missing required Design approval for task ' + record.task);
+    return;
   }
-  const {design} = frozenDesign(JSON.parse(verifyProof(root, artifact)), task, revision);
+  if (!(record.schemaVersion >= 3)) throw new Error('Linked Design evidence needs workflow schemaVersion 3 or later');
+  const task = record.task;
+  const {artifact, design, revision} = readTaskDesign(root, record.plan.design.artifact, task);
+  // Earlier advisory attachments were not part of the approved terms.
+  if (reviewer === undefined && design?.traceability === undefined) return;
   if (design?.roadmapArtifact !== record.roadmap.artifact.path ||
       design.roadmapSha256 !== record.roadmap.artifact.sha256) {
     throw new Error('Design revision must match the accepted roadmap artifact');
   }
   verifyProof(root, design.sourceProof);
+  designTraces(design, reviewed, task, record.quality);
+  if (reviewer === undefined) return {artifact, roadmapSha256: record.roadmap.artifact.sha256};
+  const decision = wholeFileProof(record.plan.design.decision, 'Design decision');
+  if (decision.path !== '.overdrive/evidence/design-review/' + task + '/decisions/' + revision + '.json') {
+    throw new Error('Design decision must belong to the same frozen revision');
+  }
   const saved = designDecision(JSON.parse(verifyProof(root, decision)), artifact.sha256);
   if (saved.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
   if (saved.outcome !== 'approved') throw new Error('Design changes requested for ' + revision);
@@ -628,5 +678,6 @@ export function checkApprovals(root, record, {live = false} = {}) {
     ...(record.schemaVersion === undefined ? {} : {schemaVersion: record.schemaVersion})};
   // The approved thresholds are consumed by gate checks, separate from the serialized approval summary.
   if (metrics?.size) Object.defineProperty(approved, 'metrics', {value: metrics});
+  if (designApproval) Object.defineProperty(approved, 'designArtifact', {value: designApproval.artifact});
   return approved;
 }

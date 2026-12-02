@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
-import { proof, readRepoFile, repoJson, sha256 } from './evidence.mjs';
+import { proof, readRepoFile, repoJson, sha256, verifyProof } from './evidence.mjs';
 
 export const workflowFolder = '.overdrive/evidence/workflow';
 const taskFolder = '.overdrive/tasks';
@@ -133,6 +133,7 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
     const actual = proofDigests.get(key);
     inputs.set(key, actual);
     if (actual !== expected) evidenceIssue(path, label + ' no longer matches its saved proof.');
+    return actual === expected;
   }
 
   const record = json(task.workflow, 'Workflow receipt', true);
@@ -156,13 +157,23 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
   for (const [reference, label] of [
     [task.roadmap, 'Roadmap acceptance'], [record?.roadmap?.source, 'Roadmap source'],
     [record?.roadmap?.artifact, 'Roadmap snapshot'], [record?.plan?.source, 'Approved plan source'],
-    [record?.plan?.design?.artifact, 'Design snapshot'], [record?.plan?.design?.decision, 'Design decision'],
+    [record?.plan?.design?.decision, 'Design decision'],
     [record?.architecture?.implementation, 'Blueprint'], [record?.architecture?.candidate, 'Architecture review'],
     [record?.red?.source, 'RED result'], [record?.quality?.policy, 'Guardrail policy'],
     [task.findings, 'Candidate findings'], [task.qualityDecision, 'Quality decision'],
     [handoff?.endpoint, 'Hosted endpoint observation'], [handoff?.findings, 'Handoff findings'],
     [handoff?.qualityDecision, 'Handoff Quality decision'],
   ]) linked(reference, label);
+  const design = record?.plan?.design?.artifact;
+  if (linked(design, 'Design snapshot')) {
+    try {
+      const {design: savedDesign} = JSON.parse(verifyProof(root, design));
+      if (!savedDesign?.sourceProof?.path) throw new Error('Missing source proof');
+      linked(savedDesign.sourceProof, 'Design source');
+    } catch {
+      evidenceIssue(design.path, 'Design snapshot source proof could not be read.');
+    }
+  }
   for (const reference of Object.values(record?.prerequisites ?? {})) linked(reference, 'Prerequisite handoff');
   // Hash the parsed checkpoint and the actual bytes of its proved sources, excluding the generated page.
   return {digest: sha256(JSON.stringify([task, [...inputs].sort()])), issues: [...issues.values()]};

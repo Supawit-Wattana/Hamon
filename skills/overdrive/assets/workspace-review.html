@@ -53,7 +53,7 @@
       <button type="button" class="cursor-interaction" data-mode="plan" aria-pressed="false">Plan</button>
       <button type="button" class="cursor-interaction" data-mode="design" aria-pressed="false">Design</button>
       <button type="button" class="cursor-interaction" data-mode="architecture" aria-pressed="false">Architecture</button>
-      <button type="button" class="cursor-interaction" data-mode="infrastructure" aria-pressed="false">Infrastructure as Code</button>
+      <button type="button" class="cursor-interaction" data-mode="infrastructure" aria-pressed="false">Infrastructure</button>
       <button type="button" class="cursor-interaction" data-mode="changes" aria-pressed="false">Changes</button>
     </nav>
   </header>
@@ -63,17 +63,6 @@
         <h1 data-part="title">Review overview</h1>
         <p class="ov-context" data-part="context"></p>
       </div>
-      <nav class="ov-tab-group" data-part="design-tracks" aria-label="Design discipline" hidden>
-        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="frontend" aria-pressed="true">
-          <i class="ov-icon" data-lucide="panels-top-left" aria-hidden="true"></i><span>Frontend</span>
-        </button>
-        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="backend" aria-pressed="false">
-          <i class="ov-icon" data-lucide="server" aria-hidden="true"></i><span>Backend</span>
-        </button>
-        <button type="button" class="ov-button ov-icon-label cursor-interaction" data-track="system" aria-pressed="false">
-          <i class="ov-icon" data-lucide="boxes" aria-hidden="true"></i><span>System Design</span>
-        </button>
-      </nav>
     </div>
         <section class="ov-sources" data-part="sources" aria-label="Infrastructure evidence sources" hidden>
           <div class="ov-source-chain" data-part="source-chain" aria-label="Source priority"></div>
@@ -146,6 +135,7 @@
         <div class="ov-compare-controls" data-part="compare-controls" hidden>
           <label for="ov-review-compare-base">Compare with</label>
           <select id="ov-review-compare-base" data-part="compare-base"></select>
+          <div class="ov-map-legend" data-part="map-comparison-legend" aria-label="Map change counts" role="group" hidden></div>
         </div>
         <section class="ov-flow-panel" data-part="flow-controls" aria-label="Flow playback" hidden>
           <div class="ov-flow-bar">
@@ -196,6 +186,15 @@
             </button>
             <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="details" aria-pressed="false">
               <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span data-part="detail-button-label">Task</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="supporting" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="clipboard-list" aria-hidden="true"></i><span>Design details</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="traceability" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span>Traceability</span>
+            </button>
+            <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="suites" aria-pressed="false" hidden>
+              <i class="ov-icon" data-lucide="flask-conical" aria-hidden="true"></i><span>Test suite</span>
             </button>
             <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="decisions" aria-pressed="false" hidden>
               <i class="ov-icon" data-lucide="circle-help" aria-hidden="true"></i><span>Decisions</span>

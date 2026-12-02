@@ -1,12 +1,15 @@
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { renderPlanDocument } from '../assets/plan-document.mjs';
 import { verifyQualityDecision } from './delivery-evidence.mjs';
 import { readDesignEvidence } from './design-evidence.mjs';
-import { checkApprovals, designReviewers, embeddedSnapshot, git, qualitySchedule, repoJson, repoPath, sha256,
+import { checkApprovals, designReviewers, embeddedSnapshot, git, qualitySchedule, readRepoFile, repoJson, repoPath, sha256,
   verifyProof, worktree } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { planReviews } from './plan-evidence.mjs';
@@ -88,9 +91,13 @@ function validArchitecture(model) {
       (model.candidate.base !== null && model.candidate.base !== undefined && !revision(model.candidate.base)) ||
       (model.candidate.commit !== undefined && !revision(model.candidate.commit)) ||
       (model.candidate.qualityDigest !== undefined && !digest(model.candidate.qualityDigest)) ||
+      (model.candidate.designArtifact !== undefined &&
+        (!hasText(model.candidate.designArtifact, 'path') || !digest(model.candidate.designArtifact.sha256))) ||
       (model.workflow !== undefined && !text(model.workflow)) ||
       !arrayOf(model.nodes, node => hasText(node, 'id', 'title', 'summary') &&
-        (node.kind === 'component' || (node.kind === 'file' && hasText(node, 'path', 'component')))) ||
+        (node.kind === 'component' || (node.kind === 'file' && hasText(node, 'path', 'component'))) &&
+        (node.designNodes === undefined ||
+          (arrayOf(node.designNodes, text) && new Set(node.designNodes).size === node.designNodes.length))) ||
       !arrayOf(model.changes, change => hasText(change, 'path') && ['added', 'modified', 'deleted'].includes(change.status)) ||
       !arrayOf(model.coverage, text)) return false;
   const ids = new Set(model.nodes.map(node => node.id));
@@ -340,30 +347,49 @@ function candidateQuality(root, model, record, records, approval, checkpoint, me
     qualityStatus: decision.qualityDecision?.outcome === 'approved' ? 'Approved' : 'Checks verified'};
 }
 
-function architectureView(root, snapshot, records, roadmap, checkpoints) {
-  const {model, path, scope, time, sha256: digest, version} = snapshot;
+function architectureView(root, snapshot, records, roadmap, designById, checkpoints) {
+  const {model, path, scope, time, sha256: artifactDigest, version} = snapshot;
   const candidate = model.candidate;
   const implementation = model.phase === 'implementation';
   const record = records.get(model.workflow);
-  const linkedRoadmap = roadmap.find(road => road.id === record?.roadmap?.artifact?.path &&
-    road.artifact.endsWith(' · ' + record.roadmap.artifact.sha256));
-  let approval, metrics;
-  if (record?.task === model.task && record.plan?.id === model.plan && linkedRoadmap?.status === 'Accepted' &&
-      (!implementation || record.plan.approval?.termsSha256 === candidate.approvedTerms)) {
+  const matchesPlan = record?.task === model.task && record.plan?.id === model.plan &&
+    (!candidate.approvedTerms || record.plan.approval?.termsSha256 === candidate.approvedTerms);
+  const linkedRoadmap = matchesPlan ? roadmap.find(road => road.id === record.roadmap?.artifact?.path &&
+    road.artifact.endsWith(' · ' + record.roadmap.artifact.sha256)) : undefined;
+  let approval, approved;
+  if (linkedRoadmap?.status === 'Accepted') {
     try {
-      metrics = checkApprovals(root, record).metrics;
+      approved = checkApprovals(root, record);
       approval = decision(record.plan.approval, record.plan.source.sha256);
     } catch { /* An unverifiable decision stays unrecorded in the viewer. */ }
   }
   const {verification, ...qualityState} = implementation ? {verification: 'Candidate checks follow implementation.'} :
-    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), metrics);
+    candidateQuality(root, model, record, records, approval, checkpoints.get(model.task), approved?.metrics);
+  const designProof = candidate.designArtifact ?? approved?.designArtifact;
+  const design = designById.get(designProof?.path);
+  const matchesDesign = design && approved?.designArtifact?.path === designProof.path &&
+    approved.designArtifact.sha256 === designProof.sha256 && design.artifact.endsWith(' · ' + designProof.sha256) &&
+    design.task === model.task && design.governingRoadmap === linkedRoadmap?.id;
+  const linkedDesign = matchesDesign ? design : undefined;
+  const designIssue = designProof && !linkedDesign ? 'The recorded Design revision could not be verified.' : undefined;
   const changes = model.changes.map(({path, status}) => ({path, status: status[0].toUpperCase() + status.slice(1)}));
   const changeByPath = new Map(changes.map(change => [change.path, change.status]));
+  const fileProofs = new Map((Array.isArray(candidate.files) ? candidate.files : [])
+    .filter(file => digest(file?.sha256)).map(({path, sha256, mode}) => [path, {sha256, mode}]));
   const edges = model.edges;
+  const components = new Map(model.nodes.filter(node => node.kind === 'component').map(node => [node.id, node]));
+  const designIds = new Set(linkedDesign?.system.nodes.map(node => node.id));
+  const mappings = node => {
+    if (!candidate.designArtifact || !linkedDesign) return {};
+    const inherited = node.designNodes === undefined && node.kind === 'file';
+    const refs = node.designNodes ?? components.get(node.component)?.designNodes ?? [];
+    const designNodes = refs.filter(id => designIds.has(id));
+    return designNodes.length ? {designNodes, designNodesInherited: inherited} : {};
+  };
   const nodes = model.nodes.map(node => ({id: node.id, name: node.title, summary: node.summary,
-    path: node.kind === 'file' ? node.path : undefined,
+    path: node.kind === 'file' ? node.path : undefined, fileProof: fileProofs.get(node.path),
     state: implementation && node.planned ? 'Planned' : changeByPath.get(node.path),
-    component: node.kind === 'file' ? node.component : undefined, checks: [],
+    component: node.kind === 'file' ? node.component : undefined, checks: [], ...mappings(node),
     relationships: edges.filter(edge => edge.from === node.id || edge.to === node.id),
     dependencies: edges.filter(edge => edge.from === node.id).map(edge => edge.to)}));
   const {handoff} = qualityState;
@@ -376,10 +402,11 @@ function architectureView(root, snapshot, records, roadmap, checkpoints) {
     status, kind: handoff || status === 'Passed' ? 'positive' : 'neutral',
     plan: model.plan, task: model.task, base: candidate.base, qualityCandidate: candidate.qualityDigest, workflow: model.workflow,
     approval, nodes, changes, ...qualityState,
-    entryPoints: model.entryPoints, governingRoadmap: linkedRoadmap?.id,
+    entryPoints: model.entryPoints, governingRoadmap: linkedRoadmap?.id, governingDesign: linkedDesign?.id, designIssue,
+    governingPlan: approval ? model.workflow : undefined, planScope: approval ? approved.scope : undefined,
     source: (implementation ? 'Blueprint ' : 'Candidate ') + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
-    artifact: path + ' · ' + digest,
-    fields: {Task: model.task, Plan: model.plan, Summary: model.summary, Verification: verification,
+    artifact: path + ' · ' + artifactDigest,
+    fields: {Task: model.task, Plan: model.plan, 'Design revision': linkedDesign?.version, Summary: model.summary, Verification: verification,
       Files: changes.map(change => change.path + ' · ' + change.status).join('\n'),
       Relationships: edges.map(edge => edge.from + ' → ' + edge.to + ' · ' + edge.label + ' · ' + edge.confidence).join('\n'),
       Coverage: model.coverage.join('\n')},
@@ -445,10 +472,11 @@ async function workspaceData(root, changes) {
   const accepted = await readAcceptedRoadmaps(root, records, warnings);
   const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(item, accepted)));
   const plan = planReviews(root, records, warnings);
-  const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
-    architectureView(root, item, records, roadmap, checkpoints));
-  const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
   const design = await readDesignEvidence(root, roadmap, warnings);
+  const designById = new Map(design.map(item => [item.id, item]));
+  const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
+    architectureView(root, item, records, roadmap, designById, checkpoints));
+  const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
   let guardrail;
   try { guardrail = repoJson(root, '.overdrive/guardrail.json'); }
   catch { /* A workspace may not have an active guardrail session. */ }
@@ -528,9 +556,58 @@ export async function refreshWorkspaceReview(root, {onWarnings} = {}) {
   }
 }
 
+export async function serveWorkspaceReview(cwd) {
+  const root = worktree(cwd);
+  await refreshWorkspaceReview(root);
+  const host = '127.0.0.1';
+  const route = '/review/' + randomBytes(16).toString('hex') + '/';
+  const server = createServer((request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (request.headers.host !== host + ':' + server.address()?.port ||
+        (request.url !== route && request.url !== route + 'changes.json')) {
+      response.writeHead(404).end();
+      return;
+    }
+    if (request.method !== 'GET') {
+      response.writeHead(405, {Allow: 'GET'}).end();
+      return;
+    }
+    if (request.url === route + 'changes.json') {
+      const site = request.headers['sec-fetch-site'];
+      if (site && site !== 'same-origin' && site !== 'none') {
+        response.writeHead(403).end();
+        return;
+      }
+      const changes = worktreeChanges(root);
+      response.writeHead(changes?.files ? 200 : 503, {'Content-Type': 'application/json; charset=utf-8'})
+        .end(JSON.stringify(changes));
+      return;
+    }
+    try {
+      const page = readRepoFile(root, workspaceReviewPath).toString('utf8').replace('</head>',
+        '<meta name="overdrive-live-changes" content="changes.json"></head>');
+      response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page);
+    } catch {
+      response.writeHead(503, {'Content-Type': 'text/plain; charset=utf-8'}).end('Workspace review is unavailable.');
+    }
+  });
+  const listening = once(server, 'listening');
+  server.listen(0, host);
+  await listening;
+  return {server, url: `http://${host}:${server.address().port}${route}`};
+}
+
+async function main(args) {
+  if (args.length === 0) return refreshWorkspaceReview(process.cwd());
+  if (args.length === 1 && args[0] === '--serve') return (await serveWorkspaceReview(process.cwd())).url;
+  throw new Error('Usage: workspace-review.mjs [--serve]');
+}
+
 if (process.argv[1] && existsSync(process.argv[1]) &&
     realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  refreshWorkspaceReview(process.cwd()).then(console.log).catch(error => {
+  main(process.argv.slice(2)).then(console.log).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

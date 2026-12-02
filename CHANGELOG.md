@@ -10,13 +10,20 @@
 - Test planning starts with the happy path and designs the minimum repository suite, scenario, and case coverage needed for the approved scope.
 - Roadmap and plan drafts keep their version IDs through feedback. Changes to an approved version get a new ID and go through review before taking effect.
 - Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
-- Quality and handoff verify recorded candidate findings. Scheduled numeric targets compare proved observations to the accepted threshold.
+- Workflow schema 4 binds candidate findings to Quality and Git handoff. Scheduled numeric targets compare proved observations to the accepted threshold.
 - Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.
 - The shared Plan tab formats draft and approved plans as navigable documents, preserves exact Markdown in **Source**, and compares saved versions alongside scope, checks, gates, and approval evidence.
-- The Design tab adds a System Design track for reviewing component boundaries, data flows and contracts, failure and recovery behavior, and open tradeoffs.
-- The Changes tab shows staged, unstaged, and untracked Git paths, including renamed files and merge conflicts, from the worktree at review generation.
-- Architecture’s Code map shows the selected candidate’s changed files and links mapped paths to their cards.
+- The Design tab uses one System Design map for component boundaries, data flows, and contracts. The inspector holds supporting screens and service contracts and gathers decisions across the revision.
+- System Design reviews start with the governing task and review decision, trace affected paths and failure handling, and link material assumptions and design decisions to plan checks and declared Quality rules.
+- Design reviews distinguish recorded decisions from verified approval, check the underlying design source during checkpoint sync, and support named walkthroughs and structured links from acceptance criteria to planned tests.
+- The Design inspector shows planned test suites, scenarios, cases, setup, verifiers, and expected results for the selected revision.
+- Test suite design marks suites, scenarios, and cases with Unit, Integration, Regression, and E2E badges.
+- The Changes tab and Overview count can follow the active Git worktree in the local live review. The saved HTML still includes a worktree snapshot.
+- The Changes tab and Architecture’s Code map group changed files in expandable directory trees. The code map links mapped candidate files to their cards.
+- Architecture Traceability follows code cards to the exact Design revision, roadmap acceptance criteria, and approved plan scope.
 - Review history groups revisions by roadmap stream, task ID, or stack. On wide screens it sits beside the map, with a clearer selection marker and readable dates. Selecting a revision opens its map or plan document.
+- **Compare** uses the Snapshot canvas in Roadmap, Architecture, Infrastructure, and Design. Added, edited, and deleted cards and connections stay visible in the map, with previous details available in the inspector.
+- The review tab for Terraform evidence is named **Infrastructure**.
 
 ## v0.1.2-beta
 

@@ -1,6 +1,6 @@
 # Hamon Overdrive Review
 
-Open `.overdrive/review/index.html` from the active workdir. This offline page contains Overview, Roadmap, Plan, Design, Architecture, Infrastructure as Code, and Changes. Share the tab and exact revision under review. A link can include `#roadmap`, `#plan`, or `#architecture` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
+Open `.overdrive/review/index.html` from the active workdir. This offline page contains Overview, Roadmap, Plan, Design, Architecture, Infrastructure, and Changes. Share the tab and exact revision under review. For a saved review, use `#roadmap`, `#plan`, `#design`, `#architecture`, or `#infrastructure` followed by `?revision=` and the URL-encoded workspace-relative evidence path.
 
 ## Theme
 
@@ -11,19 +11,27 @@ The **Theme** selector is in the header beside the Hamon Overdrive wordmark. **S
 - **Overview** shows the current task checkpoint, reviews awaiting attention, and open decisions and issues. An active guardrail selects its task. Otherwise, the page selects a single unfinished checkpoint. Its verified roadmap binding takes precedence. Within one unbound roadmap stream, the latest accepted revision is selected by `R<number>` or recorded revision dates. Ambiguous streams or versions are reported.
 - **Roadmap and Architecture** load the frozen artifacts under `.overdrive/evidence/roadmap-review/` and `.overdrive/evidence/architecture-review/`. Record [roadmap acceptance](workflow-evidence.md#roadmap-review-and-approve) to show the exact accepted round before planning. Earlier draft rounds stay in history and leave the review queue. Architecture history includes [pre-edit implementation maps](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map) and candidate snapshots. Apply the gates with the workflow receipt and candidate evidence.
 - **Plan** shows the proved task-plan text, scope and Git endpoint, planned checks, and the saved Approve decision for each plan version. [Plan Review](#plan-review)
-- **Design** shows frozen Frontend, Backend, and System Design tracks, with their maps, decisions, and review history. [Design snapshots](#design-snapshots)
-- **Infrastructure as Code** combines Terraform state, plan, and parsed IaC AST when supplied. Resource context uses state first, plan second, and AST third. The plan supplies proposed actions and readiness. Use browser imports for the current session or [save a sanitized revision](#save-infrastructure-history) for history.
-- **Changes** lists staged, unstaged, untracked, and conflicted paths in the active Git worktree. It records filenames and status, including the previous path for a rename, and excludes ignored files and `.overdrive/`. From Overview, select **View changes**. [Refresh the review page](#refresh-the-review-page) and reload the browser to capture newer worktree changes.
+- **Design** opens one high-level **System Design** map with data contracts, named flows, supporting screens and service contracts, traceability, and test suites. [Design snapshots](#design-snapshots)
+- **Infrastructure** combines Terraform state, plan, and parsed IaC AST when supplied. Resource context uses state first, plan second, and AST third. The plan supplies proposed actions and readiness. Use browser imports for the current session or [save a sanitized revision](#save-infrastructure-history) for history.
+- **Changes** groups staged, unstaged, untracked, and conflicted paths in an expandable folder tree. Folder counts include nested files. File rows show status and the previous path for a rename. The worktree view excludes ignored files and `.overdrive/`. From Overview, select **View changes**. Use the [live review](#follow-git-changes-live) to follow Git updates or refresh the saved page for an updated snapshot.
 
 Each map header shows the selected revision’s progression, including review status, Quality, Git handoff, or Terraform plan readiness where available. The pill stays visible in **Flows**. Select a map card to open its inspector. Drag the canvas to pan, use **Zoom in** or **Zoom out**, and use **Fit map** to see the full graph. From the focused canvas, arrow keys pan, plus and minus zoom, and Home fits the map. Use **Flows** to bring each step into view and **Compare** to inspect saved revisions from the same review group.
 
-History groups saved revisions by roadmap stream, task ID, or infrastructure stack. It sits beside the map on wide screens and above it on narrower screens. The selected group opens automatically, and a checkmark identifies the selected revision. Dates use the browser's locale. Select any revision to open its map in **Snapshot**, or its **Document** in the Plan tab. Design keeps the selected track when it has evidence for that revision and opens an available track otherwise.
+In **Compare**, pick a baseline with **Compare with**. The Snapshot canvas shows **Added**, **Edited**, and **Deleted** cards and highlights their changed connections. Unchanged cards stay in place for context. Select a deleted card to read the baseline evidence. Select an edited card and expand **Previous details** to review its earlier fields and connections. Open **Evidence → Revision field changes** for changes to revision-level fields such as roadmap scope, gate rules, or Terraform plan summaries.
+
+History groups saved revisions by roadmap stream, task ID, or infrastructure stack. It sits beside the map on wide screens and above it on narrower screens. The selected group opens automatically, and a checkmark identifies the selected revision. Dates use the browser's locale. Select any revision to open its map in **Snapshot**, or its **Document** in the Plan tab.
 
 The viewer shows saved task and revision IDs using their existing spelling. Generated labels follow the [naming conventions](task-state.md#naming). History shows a Blueprint as `BLUEPRINT-<12 uppercase hex digits>` and a local infrastructure import as `LOCAL-1`, `LOCAL-2`, and so on. **Evidence** shows the full saved artifact path and proof. Saved revision links use the artifact path.
 
-**WIP** marks the latest open draft in each roadmap stream, the latest design per task awaiting a decision or changes, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map header, including **Flows**.
+**WIP** marks the latest open draft in each roadmap stream, the latest Design revision per task that needs review or evidence verification, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map header, including **Flows**.
 
-In **Architecture**, **Blueprint** identifies the pre-edit map and **Passed** identifies a saved candidate with verified passing checks. Use **Gates** to see the human Quality decision and Git handoff. In **Snapshot**, expand **Changed files** above the code map to see the selected candidate’s added, modified, and deleted paths. Select a linked path to open its map card and inspector. The file list comes from the frozen candidate, so changing revisions also changes the list. Use **Changes** for the Git worktree at review generation.
+In **Architecture**, **Blueprint** identifies the pre-edit map and **Passed** identifies a saved candidate with verified passing checks. Use **Gates** to see the human Quality decision and Git handoff. In **Snapshot**, expand **Changed files** above the code map to browse the selected candidate’s added, modified, and deleted files by folder. Select a linked file to open its map card and inspector. Changing revisions loads that revision’s frozen file tree. In **Compare**, a mapped file can be marked **Edited** when saved file content or mode differs across revisions.
+
+### Trace code to requirements
+
+Select an Architecture card and open **Traceability** to follow it to its mapped System Design components in the exact revision bound to the plan. The inspector shows linked roadmap criteria, Quality rules, and planned test IDs alongside the roadmap's included and excluded scope and the approved plan paths. Use the links to open the Design component, roadmap task, or plan scope. Files can inherit their owning component's mappings. Missing or unverifiable evidence shows up as a gap. [Author mappings in the architecture input](../subskills/overdrive-review/references/architecture.md#map-input)
+
+To share the selected trace, use `#architecture?revision=<encoded-evidence-path>&node=<encoded-node-id>&inspector=traceability`. To open a Design component, use `#design?revision=<encoded-evidence-path>&node=<encoded-node-id>`. Append `&inspector=traceability` to open the Design revision's trace list.
 
 ## Plan Review
 
@@ -69,11 +77,21 @@ Replace `<installed-overdrive>` with the absolute path of the package loaded by 
 
 After updating the installed skill, use [`$overdrive migrate`](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to update storage rules and rebuild the shared page together.
 
+### Follow Git changes live
+
+From the worktree you want to watch, resolve the installed package path and start the local preview.
+
+```shell
+node "<installed-overdrive>/scripts/workspace-review.mjs" --serve
+```
+
+Open the printed local URL and select **Changes** or **Overview**. Those tabs update from Git while visible, preserving folder expansion in Changes. The preview serves the generated page and Git path statuses on loopback. Stop the preview with `Ctrl+C`. The saved HTML still opens offline with the captured Git snapshot. Use Architecture to inspect the frozen changes for a specific candidate.
+
 ### Checkpoint consistency
 
 Save the required evidence, verify it, update the checkpoint, then refresh the review. During refresh, the helper compares saved task records with their linked receipts and includes any mismatch in Overview warnings with its path and owner. An exact verified handoff saved before the checkpoint advanced is reported for reconciliation. The checkpoint stays at its recorded stage until the agent verifies the receipt and saves the update during authorized work.
 
-`$overdrive status <task>` compares that task's saved checkpoint, linked receipts, and proved inputs with their fingerprint embedded in the generated review. `reviewSync` reports `current`, `stale`, `missing`, or `unverified`. `current` means the page reflects those saved records, including any outstanding evidence warnings. Refresh and reload after a stale or missing page. Use the normal Git candidate checks for worktree edits and refresh the Changes tab when you need a newer worktree snapshot.
+`$overdrive status <task>` compares that task's saved checkpoint, linked receipts, and proved inputs with their fingerprint embedded in the generated review. For a linked Design revision, it checks the Design source as well as the snapshot and any decision proof. `reviewSync` reports `current`, `stale`, `missing`, or `unverified`. `current` means the page reflects those saved records, including any outstanding evidence warnings. Refresh and reload after a stale or missing page. Use the normal Git candidate checks for worktree edits.
 
 ## Save infrastructure history
 
@@ -89,9 +107,21 @@ The recorder freezes `.overdrive/evidence/infrastructure-review/reports-staging/
 
 When this revision reviews an approved delivery, append `--workflow .overdrive/evidence/workflow/T1.json` to bind the plan summary to the current verified worktree candidate. Add `--commit <full-id>` to bind a committed candidate. The Gates and Tests panels show applicable workflow evidence alongside plan-time Terraform results. Refresh after recording the Quality decision to display the outcome for that candidate.
 
+## Prepare the system design review
+
+Use this procedure when grooming identifies a material change to system boundaries, shared interfaces, data ownership, deployment topology, or reliability. Use the existing roadmap Approve rule when the workspace owner requires a formal Design decision.
+
+1. **Lead with the decision.** In the design source, link the exact governing roadmap revision and task. State the outcome, scope, relevant constraints, and the decision the reviewer needs to make. Explain the simplest viable design that fits the existing architecture. Describe another option and its tradeoff when that choice matters.
+2. **Trace the affected paths.** Build the high-level map around the components that matter to the decision. Save named flows for the main user journey and any failure or recovery paths that affect acceptance. At each changed boundary, show the interface, relevant data and ownership, and applicable error or retry behavior. Include screen states and service contracts when they clarify those paths.
+3. **Record assumptions and targets.** Include expected workload, data volume, latency, or reliability only where they affect a design choice. Cite a requirement or observed baseline where available. Label estimates and unknowns, and give material unknowns an owner and a way to resolve them. Link each agreed measurable target to its declared Quality rule, workload or other measurement conditions, and verifier. Route a change to the target or measurement back to Roadmap Review.
+4. **Link design to delivery.** For each material behavior or contract change, connect the exact roadmap criterion to a saved node check, its governing Quality rule, and the intended cases or scenarios. Assign stable test IDs during design and bind those same IDs in the plan before Approve. Use a declared Quality rule with a matching named test target. When rollout, rollback, or monitoring affects the design, state the affected environment, the evidence that would trigger action, and the owner. Follow the authorized endpoint for delivery.
+5. **Present the exact evidence.** Open the saved revision at **Design**, walk the relevant contracts and open decisions, and name the next action and its owner. Use [Design snapshots](#design-snapshots) to freeze the reviewed content and record any required decision.
+
+For a CSV date-range correction, trace **preview count** and **CSV export** through the same normalized region and inclusive UTC date range. Show where invalid ranges are rejected and how omission preserves the existing region-only query. Link the shared selection rule to checks for boundary dates, omitted and invalid ranges, and preview/export parity. A 1,200-row correctness fixture establishes expected row selection for that dataset. A throughput target needs a stated workload, conditions, and its own verifier.
+
 ## Design snapshots
 
-When a task needs design review, prepare a scratch JSON with `title`, `summary`, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Set `roadmapArtifact` to the exact frozen roadmap for a required Design approval. The recorder saves its digest and the Design tab shows its declared rules. Include the relevant tracks, `frontend`, `backend`, or `system`. Each has `nodes` and optional `edges` and `decisions`. Nodes have `id`, `name`, `summary`, and acceptance `checks`. Each edge supplies `from`, `to`, and `label` within its track. Open decisions have `question`, `owner`, and optional `rationale`.
+Prepare a scratch JSON with `title`, a `summary` that leads with the review decision and scope, and `sourceProof` from the [proof helper](workflow-evidence.md#roadmap-review-and-approve). Point the proof at the durable, revision-specific design source and preserve earlier sources. Set `roadmapArtifact` to the exact frozen governing roadmap. The recorder saves its digest and the Design tab shows its declared rules. Use `system` for the high-level map and include `frontend` and `backend` when their details help the review. Each has `nodes` and optional `edges` and `decisions`. Nodes have `id`, `name`, `summary`, and acceptance `checks`. Each edge supplies `from`, `to`, and `label` within its section. Open decisions have `question`, `owner`, and optional `rationale`.
 
 - **Frontend** nodes add a `preview` with `message` and `action` for a screen state.
 - **Backend** nodes add a plain-text `contract` field map for a service or API step.
@@ -99,14 +129,19 @@ When a task needs design review, prepare a scratch JSON with `title`, `summary`,
 
 Use **System Design** when a change spans system boundaries or changes data ownership, deployment topology, or reliability behavior. Add an optional plain-text `contract` field map to a `system.edges` entry to describe the data exchanged across that connection. Record the interface or protocol, payload or request and response, and relevant error, ordering, or retry behavior. For example, a queue edge can describe `Interface` as `export.requested.v1`, `Message` as `jobId: UUID, region: string`, and `Delivery` as `At least once. Deduplicate by jobId.`
 
-From either connected component, expand **Connections → Data contract** in the inspector. Open **Flows** to walk through the components and **Compare** to inspect component details, connections, and contract changes across revisions. Link a specific System Design revision with `#design?revision=<encoded-evidence-path>&track=system`.
+- Save named paths in `system.flows`. Each item has a unique `name` and `steps` in execution order, for example `{"name":"Generate CSV","steps":["dashboard","api","queue","worker"]}`. Every consecutive pair must have a saved directed connection. If a pair has multiple connections, add a `via` array containing one exact connection label per transition.
+- Save trace rows in top-level `traceability`. Each row includes `criterion` (exact task acceptance text), `node` (system node ID), `check` (one of that node's saved checks), and `qualityRule` (an applicable roadmap rule with named test targets). Use `testCases`, `testScenarios`, or both for stable planned IDs. The recorder verifies the roadmap and design references. Approve verifies the IDs against their matching `cases.ids` or `scenarios.ids` group under `quality.testTargets[qualityRule]` in the plan.
+- Include `testSuites` to present the [planned suite design](test-design.md#design-the-repository-suites). Each suite has `id`, `name`, `layer`, `verifier`, optional shared `setup`, and at least one item in `scenarios` or `cases`. Each item has `id`, `name`, `action`, `expected`, and optional `setup`. A scenario can list related case IDs in `cases`. Reuse the plan's test IDs and list the happy path first. The inspector shows linked criteria and Quality rules when the revision's traceability uses the same IDs.
+- Add a `types` list to a case or scenario to show badges for `unit`, `integration`, `regression`, or `e2e`. For example, `["integration", "regression"]` identifies an integration test that protects existing behavior. An explicit execution type takes precedence over the suite's layer. A test marked only `regression` also inherits the type from a recognized suite layer. The suite header shows the types used by its cases and scenarios.
+
+From either connected component, expand **Connections → Data contract** in the inspector. **Design details** holds screens and service contracts. **Traceability** shows saved links and lists roadmap criteria without a link. **Test suite** shows counts, setup, verifiers, and the actions and expected results for each planned scenario and case. **Decisions** brings together open questions from the whole revision. **Flows** plays the saved paths with their connection labels. Revisions without named paths show component review order. **Compare → Evidence → Revision field changes** includes changes to supporting details, flows, traceability, and suites. Older revisions with screen or service evidence use those saved items as their map. Link a specific revision with `#design?revision=<encoded-evidence-path>` and append `&inspector=suites` to open the suite view. Existing links with `track=frontend` or `track=backend` open the matching details group when available.
 
 ```shell
 node "<installed-overdrive>/scripts/design-evidence.mjs" record T1 D1 .overdrive/scratch/design.json
 node "<installed-overdrive>/scripts/workflow.mjs" proof .overdrive/evidence/design-review/T1/D1.json
 ```
 
-Present the Design revision and its exact SHA-256. After the review, prepare a JSON with that digest as `designSha256`, `outcome` set to `approved` or `changes-requested`, and the reviewer's `by` and decision `reference`. Save it with the recorder and link the frozen design and decision from the task record.
+Present the Design revision and its exact SHA-256. After the review, prepare a JSON with that digest as `designSha256`, `outcome` set to `approved` or `changes-requested`, and the reviewer's `by` and decision `reference`. Save it with the recorder and link the frozen design and decision from the task record. The recorder enforces the reviewer declared for that task. **Gates** shows the recorded decision separately from its verification. **Approved** requires a verified source and the designated reviewer on the accepted governing roadmap. Advisory approvals show **Decision recorded**.
 
 ```shell
 node "<installed-overdrive>/scripts/design-evidence.mjs" decide T1 D1 .overdrive/scratch/design-decision.json
