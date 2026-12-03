@@ -121,6 +121,16 @@ test('the installed Wizard registers the project-local Codex handler from its bu
   assert.deepEqual(config.hooks, bundled.hooks);
 });
 
+test('the installed Wizard diagnoses its own package and finds the bundled walkthrough', () => {
+  const script = join(packagePath, 'scripts', 'wizard-doctor.mjs');
+  const result = JSON.parse(run(process.execPath, [script, '--agent', 'codex']));
+  assert.equal(result.skill.installation, 'receipt-present');
+  assert.deepEqual(result.skill.missingOrInvalid, []);
+  assert.equal(result.registration.enforcement, 'unverified');
+  const guide = join(packagePath, 'subskills', 'overdrive-wizard', 'references', 'doctor-walkthrough.md');
+  assert.match(readFileSync(guide, 'utf8'), /^## Walkthrough$/m);
+});
+
 test('the installed package migrates the selected linked worktree', () => {
   const linked = join(scratch, 'linked worktree');
   run('git', ['worktree', 'add', '--quiet', '--detach', linked, baseline]);

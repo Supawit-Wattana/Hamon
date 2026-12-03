@@ -50,6 +50,8 @@ At a gate, stage change, pause, or handoff, update the task record and its [stru
 
 Record the intent, governing roadmap and plan, approval references, stage, status, worktree or branch, and candidate. Link consequential test results, reviews, findings, decisions, or experiments. On pause, record the blocker and unblock condition. Include the next action and owner, and the final Git reference at handoff. Refer to shared rules and proofs by path. Preserve relevant uncommitted changes and keep new evidence concise.
 
+For delegated work, link the latest [context dispatch receipt](worker-context.md#save-dispatch-evidence) in `contextDispatch` when saving the checkpoint. Use a fresh preview when resuming an assignment.
+
 Record when the human closes or supersedes a task. New requests and actionable Git or CI findings can enter grooming while other authorized work continues. Keep proposed decisions labeled until approved. Save lasting design decisions in the repo's established docs and standing instructions in its reviewed agent guidance. Link to sensitive evidence or use sanitized excerpts.
 
 For material issues or unplanned rework, run the [recurrence check](investigation.md#recurring-issues-and-rework) at the next gate, state change, pause, or handoff. Report pending patterns and link the acknowledgment from the task record. Read-only commands can inspect recorded patterns.

@@ -1,5 +1,7 @@
 # Worker model settings
 
+Report whether inference is local, cloud, or unresolved and identify the effective fallback. For cloud work, offer workspace-owner review of the destination and allowed sources through the [context policy](../../../references/worker-context.md#approve-a-cloud-route). Model selection and cloud data approval are separate.
+
 ## Configure worker models
 
 1. Select the worker or role in the intended harness, execution profile, and worktree. Use [discovery](multi-agent-setup.md#inspect-delegation) to find the effective native source. Determine whether the harness supports a per-worker setting, a shared default, or a per-run pin. Use the native model catalog or tool schema when available to check the requested model and supported reasoning effort.

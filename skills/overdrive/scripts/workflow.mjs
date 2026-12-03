@@ -12,7 +12,8 @@ import { pendingRecurrence } from './recurrence.mjs';
 import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
   verifyRoadmapAcceptance } from './roadmap-state.mjs';
-import { checkpointInputs, currentTaskCheckpoint, isUnfinished, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
+import { checkpointInputs, currentTaskCheckpoint, isUnfinished, readContextDispatch,
+  taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 import { inspectCodexRegistration } from './wizard-hooks.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
@@ -539,6 +540,16 @@ async function checkpointSummary(id) {
     workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap, findings: saved.findings,
     handoff: saved.handoff, commit: saved.commit, issue: saved.issue,
   } : null;
+  if (saved?.contextDispatch) {
+    try {
+      const receipt = readContextDispatch(root, saved);
+      const {mode, provider, model} = receipt.route;
+      summary.contextDispatch = {path: saved.contextDispatch.path, stage: receipt.scope.stage, role: receipt.role,
+        mode, provider, model, observedModel: receipt.observedModel ?? null, sourceCount: receipt.sources.length};
+    } catch {
+      summary.contextDispatch = {path: saved.contextDispatch.path, state: 'unverified'};
+    }
+  }
   let handoff;
   if (saved?.stage) {
     const sync = checkpointConsistency(root, saved);

@@ -165,11 +165,16 @@ For example, an accepted roadmap might have one of three tasks complete. The sec
 
 ## Check or set up a harness
 
-In the session that will perform the edits, check the current harness first.
+In the session that will perform the edits, check the installed skill and worktree. For example, inspect Codex and then walk through the Plan stage for an existing task.
 
 ~~~text
-$overdrive wizard
+$overdrive wizard doctor codex
+$overdrive wizard walkthrough plan --task REPORT-CSV
 ~~~
+
+Doctor reports package and runtime checks, adapter readiness, worktree policy, and the saved checkpoint. Walkthrough explains the next step, the evidence the stage produces, and whose decision is needed. Both are read-only. [Doctor and walkthrough](../skills/overdrive/subskills/overdrive-wizard/references/doctor-walkthrough.md)
+
+For hands-on coaching, send `$overdrive wizard walkthrough` and say “Guide me one step at a time using a CSV date-range change.” Wizard gives you the next message to send and what to expect in the result. Return with that result to continue. [Worked walkthrough](../skills/overdrive/subskills/overdrive-wizard/references/doctor-walkthrough.md#worked-example-with-a-csv-date-range)
 
 For example, to configure the Codex adapter for a project-local install, send this from the project session.
 

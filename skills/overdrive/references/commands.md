@@ -6,7 +6,8 @@ Use `$overdrive <command>` or `Use Overdrive <command>`. Resolve task IDs or una
 |---|---|
 | `help` | List commands for help, a bare mention, or an unknown command. |
 | `init` | [Prepare workspace storage](../subskills/overdrive-workspace-setup/SKILL.md#initialize), report readiness, then read existing project documents for context. |
-| `wizard [agent]` | [Inspect harness, guardrails, multi-agent support, and worker models](../subskills/overdrive-wizard/SKILL.md#inspect-the-executing-environment). |
+| `wizard doctor [agent] [--task <id>]` | [Diagnose the loaded skill, harness, worktree, and checkpoint](../subskills/overdrive-wizard/references/doctor-walkthrough.md#doctor). |
+| `wizard walkthrough [stage] [--task <id>]` | [Coach the user through the skill](../subskills/overdrive-wizard/references/doctor-walkthrough.md#walkthrough) with copyable prompts, expected evidence, and the next decision. |
 | `wizard setup --agent <name>` | [Set up and verify](../subskills/overdrive-wizard/SKILL.md#set-up-the-selected-harness) the selected harness, including append-only `AGENTS.md` for project setup. Offer separate choices for the playbook and worker models, then stop. |
 | `migrate` | [Upgrade workspace and review](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace). |
 | `migrate <task>` | [Adopt a task](../subskills/overdrive-migrate/SKILL.md#adopt-existing-work) through its earliest unresolved checkpoint. |
@@ -19,7 +20,7 @@ Use `$overdrive <command>` or `Use Overdrive <command>`. Resolve task IDs or una
 | `review [task]` | [Audit a candidate or review roadmap progress](../subskills/overdrive-review/SKILL.md). |
 | `multi-agent <request>` | [Coordinate delegated work](multi-agent.md) for an explicit Overdrive command or a new request. Follow the selected command's authorization and stopping point. |
 
-`progression review` aliases `review` without a task. `wizard setup <agent>` aliases `wizard setup --agent <name>`. `help`, `status`, `review`, `grind` without `--save`, and `wizard [agent]` are read-only. Command selection and human approval are recorded separately.
+`progression review` aliases `review` without a task. `wizard [agent]` aliases `wizard doctor [agent]`. `wizard setup <agent>` aliases `wizard setup --agent <name>`. `help`, `status`, `review`, `grind` without `--save`, and Wizard doctor and walkthrough are read-only. Command selection and human approval are recorded separately.
 
 Before routing explicit or default delivery, check the request and the saved roadmap and plan for paper-only intent. Route a [paper-only roadmap](grooming.md#paper-only-roadmaps) to Roadmap Review first. Route a [paper-only plan](delivery.md#paper-only-plans) to Plan Review or Approve. Keep delivery paused until the applicable promotion is recorded.
 

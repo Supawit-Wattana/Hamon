@@ -13,6 +13,8 @@ const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value
 const commitId = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
 const wholeFileProof = proof => text(proof?.path) && digest(proof.sha256) &&
   proof.begin === undefined && proof.end === undefined;
+const contextProof = proof => wholeFileProof(proof) &&
+  /^\.overdrive\/evidence\/context\/[a-z0-9][a-z0-9._-]*\.json$/i.test(proof.path);
 
 function isWorkflowPath(value) {
   return typeof value === 'string' && value.startsWith(workflowFolder + '/') &&
@@ -31,6 +33,7 @@ function parseCheckpoint(body, id, path) {
       (saved.candidate !== undefined && !digest(saved.candidate)) ||
       (saved.commit !== undefined && !commitId(saved.commit)) ||
       (saved.roadmap !== undefined && !wholeFileProof(saved.roadmap)) ||
+      (saved.contextDispatch !== undefined && !contextProof(saved.contextDispatch)) ||
       !['qualityDecision', 'findings'].every(key => saved[key] === undefined ||
         (wholeFileProof(saved[key]) && saved.workflow && saved.candidate))) {
     throw new Error('Invalid or unsupported checkpoint');
@@ -103,6 +106,21 @@ export async function taskCheckpoints(root, warnings) {
 export const isUnfinished = (checkpoint, handoff) =>
   Boolean(checkpoint.stage) && (checkpoint.stage !== 'done' || handoff?.state !== 'verified');
 
+export function readContextDispatch(root, task) {
+  const receipt = JSON.parse(verifyProof(root, task.contextDispatch));
+  if (receipt?.schemaVersion !== 1 || receipt.scope?.task !== task.id ||
+      !stages.includes(receipt.scope.stage) || !text(receipt.role) ||
+      !['local', 'cloud'].includes(receipt.route?.mode) ||
+      !text(receipt.route.provider) || !text(receipt.route.model) ||
+      !Array.isArray(receipt.sources) || !receipt.sources.every(wholeFileProof) ||
+      !digest(receipt.contextSha256) ||
+      (receipt.route.mode === 'cloud' && !digest(receipt.policySha256)) ||
+      (receipt.observedModel != null && !text(receipt.observedModel))) {
+    throw new Error('Invalid context dispatch receipt for ' + task.id);
+  }
+  return receipt;
+}
+
 export function checkpointInputs(root, task, {records, proofDigests = new Map()} = {}) {
   const inputs = new Map();
   const issues = new Map();
@@ -164,6 +182,10 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
     [handoff?.endpoint, 'Hosted endpoint observation'], [handoff?.findings, 'Handoff findings'],
     [handoff?.qualityDecision, 'Handoff Quality decision'],
   ]) linked(reference, label);
+  if (linked(task.contextDispatch, 'Context dispatch receipt')) {
+    try { readContextDispatch(root, task); }
+    catch { evidenceIssue(task.contextDispatch.path, 'Context dispatch receipt could not be verified.'); }
+  }
   const design = record?.plan?.design?.artifact;
   if (linked(design, 'Design snapshot')) {
     try {

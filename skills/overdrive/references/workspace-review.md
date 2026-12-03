@@ -72,6 +72,8 @@ Use the whole-file acceptance proof returned by `roadmap-accept` in `roadmap` wh
 
 Link the human Quality decision as a whole-file `qualityDecision` proof. The proved JSON contains `task`, `workflow`, `candidate`, `planSha256`, `termsSha256`, `outcome` (`approved` or `changes-requested`), `by`, and `reference`. The viewer reports check verification, the human decision, and Git handoff. The verifier blocks Quality and handoff on a current request for changes. [Quality verification](workflow-evidence.md#candidate-and-quality)
 
+Link an optional `contextDispatch` whole-file proof from `.overdrive/evidence/context/`. Status shows the saved route, role, and observed model when available. Keep the receipt body limited to dispatch metadata. [Context dispatch evidence](worker-context.md#save-dispatch-evidence)
+
 ## Refresh the review page
 
 Run the refresh helper from the active workdir after recording a task checkpoint or new structured approval, design, Quality, or handoff evidence. Use it to rebuild the page in an existing workspace. The standard checks path is `.overdrive/evidence/workflow/<receipt-name>-checks.json` beside `<receipt-name>.json`. The handoff receipt in the same directory links the exact workflow and checks paths. Standalone [reviews](../subskills/overdrive-review/SKILL.md) use the existing page and report missing or stale evidence in chat.

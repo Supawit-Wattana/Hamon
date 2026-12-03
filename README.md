@@ -221,7 +221,8 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | --- | --- |
 | `$overdrive help` | Lists commands and usage. |
 | `$overdrive init` | Prepares project storage, reports readiness, then reads and summarizes existing project documents. |
-| `$overdrive wizard [agent]` | Checks project instructions, skill loading, hook registration and trust, worktree guardrails, and native delegation and model routing. |
+| `$overdrive wizard doctor [agent] [--task <id>]` | Diagnoses the loaded skill, tools, instructions, guardrails, delegation, and task readiness. `$overdrive wizard [agent]` is an alias. |
+| `$overdrive wizard walkthrough [stage] [--task <id>]` | Guides you through what to send, what to inspect, and when to decide. Ask for one step at a time when learning the workflow. |
 | `$overdrive wizard setup --agent <name>` | Sets up the selected adapter and appends or creates the project’s `AGENTS.md` block. Offers playbook opt-in and worker model changes separately. The positional form remains an alias. |
 | `$overdrive groom <request>` | Researches and grooms the request, then presents the roadmap at Roadmap Review. |
 | `$overdrive grind [task or topic] [--save]` | Researches gaps before asking through Grillme. Add `--save` to carry the findings into a later session. |
@@ -234,11 +235,13 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive status [task]` | Reports one task's checkpoint, or summarizes the current roadmap and queue when no task is given. |
 | `$overdrive review [task]` | Audits the named candidate or walks through overall roadmap progress when no task is given. |
 
-`status`, `review`, `grind` without `--save`, and `wizard [agent]` are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use a task ID or an unambiguous task name in commands that take a task argument. [Full command reference](skills/overdrive/references/commands.md)
+`status`, `review`, `grind` without `--save`, and Wizard doctor and walkthrough are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use an exact task ID for Wizard’s `--task` option. Other task commands also accept an unambiguous task name. [Full command reference](skills/overdrive/references/commands.md)
 
 For example, `$overdrive multi-agent resume REPORT-CSV` delegates the next eligible work from the saved task. Workers receive the scope and evidence they need. The coordinator keeps the task at any outstanding approval. Wizard reports configured workers, active-session availability, and worktree verification separately. Enabling the playbook saves a local preference under `.overdrive/multi-agent/`. Each delegation still requires an explicit user request. [Multi-agent workflow](skills/overdrive/references/multi-agent.md) · [Wizard setup](skills/overdrive/subskills/overdrive-wizard/references/multi-agent-setup.md)
 
 For model routing, Wizard previews the worker, current and proposed models, and the exact native configuration change. It applies the change after approval and reports the configured model separately from the model observed in a worker run. [Worker model settings](skills/overdrive/subskills/overdrive-wizard/references/worker-models.md)
+
+Local workers use scoped repository references. The cloud sender uses a workspace-approved route and an exact preview of the assignment and selected excerpts. [Worker context and CSV example](skills/overdrive/references/worker-context.md)
 
 ## Inspirations
 

@@ -1,22 +1,21 @@
 ---
 name: overdrive-wizard
-description: Use to check or set up Overdrive hooks, native delegation, and worker models in Codex, Claude Code, Pi, oh-my-pi, Hermes Agent, or oh-my-hermes.
+description: Use to diagnose an Overdrive installation and worktree, walk through the workflow, or set up guardrails and worker routing for a supported harness.
 ---
 
 # Overdrive Wizard
 
 | Command | Scope |
 | --- | --- |
-| `$overdrive wizard [agent]` | Read-only readiness check. Default to the current harness when identifiable. |
+| `$overdrive wizard doctor [agent] [--task <id>]` | Diagnose the installed skill, harness, worktree, and checkpoint. Read-only. |
+| `$overdrive wizard walkthrough [stage] [--task <id>]` | Coach the user through what to send, what to inspect, and when to decide. Read-only. |
 | `$overdrive wizard setup --agent <name>` | Inspect, then configure the selected harness and project within scope. |
 
-Accept `wizard setup <agent>`, display names, and `codex`, `claude-code`, `pi`, `oh-my-pi` (or `omp`), `hermes`, or `oh-my-hermes`. Resolve the executor, launch options, profile, and Git worktree on the host that will edit. For an oh-my-hermes worker using another executor, use that executor's adapter. If the target is unclear, report what you can inspect and ask the user to identify it before writes.
+`wizard [agent]` aliases `wizard doctor [agent]`. Resolve the named modes before interpreting a positional argument as a harness. Accept `wizard setup <agent>`, display names, and `codex`, `claude-code`, `pi`, `oh-my-pi` (or `omp`), `hermes`, and `oh-my-hermes`. Default to the current harness when identifiable. Resolve worktree, launch options, profile, and actual executor on the host that will edit. If the target is unclear, report what you can inspect and ask the user to identify it before writes.
 
 ## Inspect the executing environment
 
-1. Find the loaded Overdrive package and check Git, Node.js, and Python 3. If a Hamon checkout is available, check drift with `python3 install.py --local --check --dest <loaded-skills-directory>` from that checkout. [Installation check](https://github.com/Supawit-Wattana/hamon#check-the-installed-copy)
-2. Run the [registration helper](../../references/guardrail-hook.md#register-in-your-harness) and check loading or trust in the target session. Run `node "<installed-overdrive>/scripts/workflow.mjs" status <observed-trust>` from the worktree root for policy, covered paths, task state, and the map builder. Use `unknown` when trust cannot be observed.
-3. Check [project instructions](../../references/guardrail-hook.md#project-instructions) and [worker discovery](references/multi-agent-setup.md#inspect-delegation), including what actually loads and the configured versus observed models.
+Use [Doctor](references/doctor-walkthrough.md#doctor) for a diagnosis. Use [Walkthrough](references/doctor-walkthrough.md#walkthrough) to demonstrate how to use Overdrive, with a copyable prompt and the expected result. Both routes are read-only.
 
 ## Set up the selected harness
 
