@@ -501,7 +501,43 @@ function checkpointProgress(root, saved, record, approved, active) {
   return progress;
 }
 
-async function checkpointSummary(id) {
+function compactTerms(record, approved) {
+  const terms = {roadmap: record.roadmap.source, plan: record.plan.source, termsSha256: approved.termsSha256,
+    ...(approved.paperOnly && {paperOnly: true})};
+  const omitted = [];
+  for (const [field, value, maxBytes] of [
+    ['acceptance', approved.acceptance, 768],
+    ['scope', approved.scope, 512],
+    ['endpoint', record.plan.endpoint, 256],
+  ]) {
+    if (value === undefined) continue;
+    if (Buffer.byteLength(JSON.stringify(value)) <= maxBytes) terms[field] = value;
+    else {
+      omitted.push(field);
+      if (Array.isArray(value)) terms[field + 'Count'] = value.length;
+    }
+  }
+  if (omitted.length) terms.omitted = omitted;
+  return terms;
+}
+
+function compactCheckpoint(summary) {
+  const result = {...summary};
+  const more = [];
+  for (const [field, count] of [
+    ['pendingRecurrence', 'pendingRecurrenceCount'], ['warnings', 'warningCount'], ['syncIssues', 'syncIssueCount'],
+    ...['unfinished', 'ready', 'carryForward', 'unmetPrerequisites', 'awaitingRoadmapDecision', 'needsReconciliation']
+      .map(key => [key, key + 'Count']),
+  ]) {
+    if (!summary[field]?.length) delete result[field];
+    else result[field] = summary[field].slice(0, 1);
+    if (summary[count] > 1) more.push(field);
+  }
+  if (more.length) result.more = more;
+  return result;
+}
+
+async function checkpointSummary(id, compact = false) {
   const {root, base} = workspaceGit();
   const warnings = [];
   const summary = {root, gitBase: base, ...await pendingRecurrence(root, warnings)};
@@ -571,6 +607,7 @@ async function checkpointSummary(id) {
     summary.approval = {state: 'verified', roadmap: approved.roadmap, plan: approved.plan, base: approved.base};
     const progress = checkpointProgress(root, saved, record, approved, active);
     if (Object.keys(progress).length) summary.progress = progress;
+    if (compact) summary.terms = compactTerms(record, approved);
   } catch (error) {
     summary.approval = {state: 'unverified', reason: excerpt(error.message)};
   }
@@ -603,7 +640,13 @@ async function checkpointSummary(id) {
 
 async function main([command, ...args]) {
   if (command === 'status' && args.length <= 2) return status(...args);
-  if (command === 'checkpoint' && args.length <= 1) return checkpointSummary(args[0]);
+  if (command === 'checkpoint') {
+    const compact = args.at(-1) === '--compact';
+    const task = compact ? args.slice(0, -1) : args;
+    if (task.length > 1 || task[0]?.startsWith('--')) throw new Error('Usage: workflow.mjs checkpoint [TASK_ID] [--compact]');
+    const summary = await checkpointSummary(task[0], compact);
+    return compact ? compactCheckpoint(summary) : summary;
+  }
   if (command === 'proof' && [1, 3].includes(args.length)) return proof(process.cwd(), ...args);
   if (command === 'roadmap-accept' && args.length === 2) {
     const {root} = workspaceGit();
@@ -664,7 +707,9 @@ async function main([command, ...args]) {
 
 if (process.argv[1] && existsSync(process.argv[1]) &&
     realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
-  main(process.argv.slice(2)).then(result => console.log(JSON.stringify(result, null, 2))).catch(error => {
+  const args = process.argv.slice(2);
+  const compact = args[0] === 'checkpoint' && args.at(-1) === '--compact';
+  main(args).then(result => console.log(JSON.stringify(result, null, compact ? 0 : 2))).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

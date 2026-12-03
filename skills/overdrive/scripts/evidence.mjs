@@ -695,5 +695,6 @@ export function checkApprovals(root, record, {live = false} = {}) {
   // The approved thresholds are consumed by gate checks, separate from the serialized approval summary.
   if (metrics?.size) Object.defineProperty(approved, 'metrics', {value: metrics});
   if (designApproval) Object.defineProperty(approved, 'designArtifact', {value: designApproval.artifact});
+  Object.defineProperty(approved, 'acceptance', {value: task.acceptance});
   return approved;
 }

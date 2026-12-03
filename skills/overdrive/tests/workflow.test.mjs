@@ -33,7 +33,8 @@ function fixture(t) {
   return {cwd, write, git, invoke, run, read};
 }
 
-function accepted(f, allowLegacyDisposition = false, tasks = [roadmapTask('T1'), roadmapTask('T2')]) {
+function accepted(f, allowLegacyDisposition = false, tasks = [roadmapTask('T1'), roadmapTask('T2')],
+  scope = ['src', 'tests']) {
   f.write('roadmap.md', 'Before\n<!-- start -->scope and gate rules<!-- end -->\nAfter\n');
   const source = f.run('proof', 'roadmap.md', '<!-- start -->', '<!-- end -->');
   f.write('roadmap.json', {
@@ -45,14 +46,14 @@ function accepted(f, allowLegacyDisposition = false, tasks = [roadmapTask('T1'),
   });
   f.invoke(roadmap, 'roadmap.json', 'roadmap.html');
   f.write('plan.md', 'Plan for R1');
-  f.write('scope.json', ['src', 'tests']);
+  f.write('scope.json', scope);
   const artifact = f.run('proof', 'roadmap.html');
   const planProof = f.run('proof', 'plan.md');
   const record = {
     task: 'T1', roadmap: {id: 'R1', source, artifact, approval: {
       by: 'Human', reference: 'chat/R1', sha256: source.sha256, artifactSha256: artifact.sha256
     }},
-    plan: {id: 'P1', source: planProof, scope: ['src', 'tests'], endpoint: 'local worktree', approval: {
+    plan: {id: 'P1', source: planProof, scope, endpoint: 'local worktree', approval: {
       by: 'Human', reference: 'chat/P1', sha256: planProof.sha256, roadmapSha256: source.sha256
     }},
     inventory: capture(f.cwd, f.read('scope.json')),
@@ -138,6 +139,98 @@ test('summarizes one checkpoint with verified approval and candidate without emi
   assert.equal(stale.approval.state, 'unverified');
   assert.equal(stale.candidate.state, 'unverified');
   assert.match(stale.approval.reason, /stale source/i);
+});
+
+test('compact checkpoint comparison preserves CSV and cross-component workflow decisions', async t => {
+  const scenarios = [
+    {name: 'CSV date-range', scope: ['src/export.js', 'tests/export.test.js'],
+      acceptance: ['Include both UTC date boundaries.', 'Preserve region-only export when dates are omitted.']},
+    {name: 'Cross-component change', scope: ['src/api/report.js', 'src/storage/export.js', 'tests/report.test.js'],
+      acceptance: ['Validate dates at the API boundary.', 'Apply region and date filters together in storage.']},
+  ];
+  for (const {name, scope, acceptance} of scenarios) {
+    await t.test(name, t => {
+      const f = fixture(t);
+      const workflowPath = '.overdrive/evidence/workflow/T1.json';
+      const checksPath = '.overdrive/evidence/workflow/T1-checks.json';
+      const handoffPath = '.overdrive/evidence/workflow/T1-handoff.json';
+      const record = accepted(f, false, [{...roadmapTask('T1'), acceptance}], scope);
+      f.write(workflowPath, record);
+      const measurements = [];
+
+      function compare(step) {
+        const fullText = f.invoke(workflow, 'checkpoint', 'T1');
+        const compactText = f.invoke(workflow, 'checkpoint', 'T1', '--compact');
+        const full = JSON.parse(fullText);
+        const compact = JSON.parse(compactText);
+        for (const key of ['task', 'approval', 'candidate', 'progress', 'qualityDecision', 'handoff', 'reviewSync',
+          'syncIssueCount', 'warningCount', 'pendingRecurrenceCount']) {
+          assert.deepEqual(compact[key], full[key], key);
+        }
+        let separateTermsBytes = 0;
+        if (full.approval.state === 'verified') {
+          const approvalText = f.invoke(workflow, 'approval', workflowPath);
+          const approved = JSON.parse(approvalText);
+          assert.deepEqual(compact.terms, {roadmap: record.roadmap.source, plan: record.plan.source,
+            termsSha256: approved.termsSha256, acceptance, scope: approved.scope, endpoint: record.plan.endpoint});
+          separateTermsBytes = Buffer.byteLength(approvalText) + Buffer.byteLength(JSON.stringify(acceptance));
+        } else {
+          assert.equal(compact.terms, undefined);
+        }
+        measurements.push({step, fullCheckpointBytes: Buffer.byteLength(fullText),
+          fullWithTermsBytes: Buffer.byteLength(fullText) + separateTermsBytes, compactBytes: Buffer.byteLength(compactText)});
+        return compact;
+      }
+
+      saveCheckpoint(f, 'T1', {stage: 'plan', status: 'paused', workflow: workflowPath,
+        blocker: 'Waiting for the current plan decision', next: 'Review plan P1'});
+      assert.equal(compare('paused plan').approval.state, 'unverified');
+      saveCheckpoint(f, 'T1', {stage: 'plan', status: 'pending', workflow: workflowPath});
+      for (const path of scope) f.write(path, 'export {};\n');
+      const candidate = f.run('candidate', workflowPath);
+      saveChecks(f, candidate);
+      f.write(checksPath, f.read('checks.json'));
+      saveCheckpoint(f, 'T1', {workflow: workflowPath, candidate: candidate.digest, checks: checksPath});
+      assert.equal(compare('candidate review').candidate.state, 'current');
+      const changed = scope.at(-2);
+      f.write(changed, 'export const drift = true;\n');
+      assert.equal(compare('changed candidate').candidate.state, 'stale');
+      f.write(changed, 'export {};\n');
+      assert.equal(f.run('quality', workflowPath, checksPath).ready, true);
+      f.write(handoffPath, {workflow: workflowPath, checks: checksPath, candidate: candidate.digest});
+      assert.equal(f.run('handoff', handoffPath).completed, true);
+      saveCheckpoint(f, 'T1', {schemaVersion: 2, stage: 'done', status: 'done',
+        workflow: workflowPath, candidate: candidate.digest, handoff: handoffPath, checks: checksPath});
+      assert.equal(compare('verified handoff').handoff.state, 'verified');
+
+      const total = key => measurements.reduce((sum, item) => sum + item[key], 0);
+      assert.ok(total('compactBytes') < total('fullWithTermsBytes'));
+      t.diagnostic(JSON.stringify({fixture: name, checkpoints: measurements,
+        totals: {fullCheckpointBytes: total('fullCheckpointBytes'),
+          fullWithTermsBytes: total('fullWithTermsBytes'), compactBytes: total('compactBytes')}}));
+    });
+  }
+});
+
+test('compact checkpoint identifies omitted terms and queue entries without treating a partial list as scope', t => {
+  const f = fixture(t);
+  const workflowPath = '.overdrive/evidence/workflow/T1.json';
+  const scope = Array.from({length: 30}, (_, i) => 'src/exports/date-range-component-' + i + '.js');
+  const acceptance = ['The export satisfies its full retained behavior. '.repeat(24)];
+  f.write(workflowPath, accepted(f, false, [{...roadmapTask('T1'), acceptance}], scope));
+  saveCheckpoint(f, 'T1', {workflow: workflowPath});
+  saveCheckpoint(f, 'T2');
+  const selected = f.run('checkpoint', 'T1', '--compact');
+  assert.equal(selected.approval.state, 'verified');
+  assert.deepEqual(selected.terms.omitted, ['acceptance', 'scope']);
+  assert.equal(selected.terms.acceptanceCount, 1);
+  assert.equal(selected.terms.scopeCount, 30);
+  assert.equal(selected.terms.scope, undefined);
+  const queue = f.run('checkpoint', '--compact');
+  assert.equal(queue.task, null);
+  assert.deepEqual(queue.unfinished, ['T1']);
+  assert.equal(queue.unfinishedCount, 2);
+  assert.ok(queue.more.includes('unfinished'));
 });
 
 test('surfaces ambiguous, legacy and malformed checkpoints without selecting from unrelated history', t => {

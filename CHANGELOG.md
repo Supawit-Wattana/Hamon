@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an opt-in compact checkpoint view and a repeatable comparison for evaluating context savings while preserving workflow decisions.
+
 - After reporting readiness, `$overdrive init` reads existing workdir documents and summarizes project context with source links.
 - Context-only exploration and document-reading requests stop at a read-only summary, including when invoked through `$overdrive groom`.
 - Live delivery and covered edit hooks require an eligible roadmap task and follow the current checkpoint's workflow receipt. Saved handoffs still verify against their recorded receipt.

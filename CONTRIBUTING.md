@@ -31,6 +31,8 @@ For viewer changes, open a generated page and check the affected interaction at 
 
 To evaluate recurrence reporting in an agent, start in a disposable workspace with one saved task finding and its original evidence. In a fresh session, resume a second task paused on the same symptom after a distinct attempt. Check that the agent links both occurrences, names the next action and owner, and records the acknowledgment. In another fresh session, resume from the same evidence and check that the prior alert is reused. [Recurrence procedure](skills/overdrive/references/investigation.md#recurring-issues-and-rework) · [Executable recurrence scenarios](skills/overdrive/tests/recurrence.test.mjs)
 
+Use the [compact checkpoint comparison](skills/overdrive/references/small-context.md#evaluate-an-improvement) to measure tool output and verify decision parity across the CSV and cross-component fixtures.
+
 ## Exercise context routing in an agent
 
 Create a disposable Git workspace with a README, a project requirements document, and an existing `.overdrive/roadmap.md` and task entry. Give each document a distinct fact so you can check that the summary used it. Install the checkout's skill with `python3 -B install.py --local --project "$fixture"`. Make three copies of the fixture and a baseline copy of its `.overdrive` directory before starting. Invoke the installed skill for each request in a fresh session.

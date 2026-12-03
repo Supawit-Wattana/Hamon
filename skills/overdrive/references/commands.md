@@ -35,6 +35,8 @@ node "$workflow" checkpoint TASK_ID
 
 Use the summary first. If the checkpoint is missing or legacy, read the task record and its governing roadmap section. Ask which task to resume when several qualify. Report pending recurrence alerts from the summary. [Acknowledge them during writable delivery](investigation.md#recurring-issues-and-rework).
 
+For a small context window or an explicit request for compact context, use [the compact checkpoint](small-context.md#start-with-the-checkpoint). Expand any reported omissions before making a decision that needs the missing evidence.
+
 **Status.** Report stage, verified milestones, blocker, next action, and owner. Surface `needsReconciliation` for invalid checkpoints or unverified completion. Report `unfinished` and `ready` separately. `awaitingRoadmapDecision` lists proposed tasks that need a delivery decision. `carryForward` lists earlier verified prerequisites awaiting reuse. `unmetPrerequisites` lists missing handoffs. Use counts for truncated lists. For environment readiness, run `node "$workflow" status TRUST` with observed `trusted`, `untrusted`, `unavailable`, or `unknown` trust.
 
 For the selected task, report `syncIssues` with the affected paths and owners, and `reviewSync` if the saved page needs refresh. A verified handoff ahead of the checkpoint is a reconciliation action. Confirm the exact receipt in a writable session before recording completion. If a linked proof is missing or stale, recover or rerun that evidence at the applicable stage. A viewer-only issue calls for refresh and reload. [Checkpoint consistency](workspace-review.md#checkpoint-consistency)

@@ -243,6 +243,8 @@ For model routing, Wizard previews the worker, current and proposed models, and 
 
 Local workers use scoped repository references. The cloud sender uses a workspace-approved route and an exact preview of the assignment and selected excerpts. [Worker context and CSV example](skills/overdrive/references/worker-context.md)
 
+For a small context window, start with the opt-in compact checkpoint and expand evidence as needed. [Small-context workflow](skills/overdrive/references/small-context.md)
+
 ## Inspirations
 
 The Hamon Overdrive name draws on Hirohiko Araki’s *JoJo’s Bizarre Adventure: Phantom Blood*. [Official episode guide](https://jojo-portal.com/en/anime/pb-bt/story/pb/)
