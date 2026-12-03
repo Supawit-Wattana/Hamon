@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capture, proof, termsDigest } from '../scripts/evidence.mjs';
+import { capture, proof, reviewedTermsDigest, termsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
@@ -123,19 +123,21 @@ test('new plan terms require explicit path classifications and approved verifier
   ]) {
     f.record.quality = quality;
     f.save();
-    blocked(f.cli('terms', 'task.json'), /verifier|paths/i);
+    assert.throws(() => reviewedTermsDigest(f.cwd, f.record), /verifier|paths/i);
   }
   Object.assign(f.record.quality, {testPaths: ['tests'], productionPaths: []});
   f.save();
-  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  blocked(f.cli('terms', 'task.json'), /schemaVersion 5/i);
+  f.record.plan.approval.termsSha256 = reviewedTermsDigest(f.cwd, f.record);
   f.save();
+  assert.equal(f.run('terms', 'task.json').sha256, f.record.plan.approval.termsSha256);
   f.write('src/main.js', 'export const value = 2;\n');
   f.checks(f.candidate());
   blocked(f.quality(), /unclassified.*src\/main\.js/i);
   f.write('src/main.js', 'export const value = 1;\n');
   f.record.quality.nonCodePaths = ['src/usage.md'];
   f.save();
-  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.record.plan.approval.termsSha256 = reviewedTermsDigest(f.cwd, f.record);
   f.save();
   f.write('src/usage.md', 'Documentation for the task\n');
   f.checks(f.candidate());
@@ -157,7 +159,7 @@ test('Git-normalized candidates preserve exact test witnesses across worktree, i
   f.record.quality = {checks: ['tests'], verifiers: {tests: {command: 'node --test'}},
     testPaths: ['tests'], productionPaths: ['src']};
   f.save();
-  f.record.plan.approval.termsSha256 = f.run('terms', 'task.json').sha256;
+  f.record.plan.approval.termsSha256 = reviewedTermsDigest(f.cwd, f.record);
   f.write('tests/new.js', '// expected behavior\r\n');
   f.write('witness.json', ['tests/new.js']);
   const witness = f.run('capture', 'witness.json').files[0];

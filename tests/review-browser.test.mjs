@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capture, GIT_INVENTORY_FORMAT, proof } from '../skills/overdrive/scripts/evidence.mjs';
+import { capture, GIT_INVENTORY_FORMAT, proof, reviewedTermsDigest } from '../skills/overdrive/scripts/evidence.mjs';
 
 const packageRoot = new URL('../skills/overdrive/', import.meta.url);
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
@@ -462,8 +462,7 @@ test('code cards trace to exact design components, roadmap criteria, and approve
     quality: {checks: ['csv-checks'], verifiers: {'csv-checks': {command: 'node --test'}},
       testTargets: {'csv-checks': {cases: {ids: ['CSV-RANGE'], minimumPassed: 1}}},
       testPaths: [], productionPaths: [], nonCodePaths: scope}};
-  write(workflow, record);
-  record.plan.approval.termsSha256 = JSON.parse(run('scripts/workflow.mjs', 'terms', workflow)).sha256;
+  record.plan.approval.termsSha256 = reviewedTermsDigest(cwd, record);
   write(workflow, record);
   const map = {task: 'EXPORT', plan: 'P1', workflow, title: 'CSV Blueprint', summary: 'Follow the CSV entry point',
     nodes: [{id: 'exporter', kind: 'component', title: 'Export module', summary: 'Filters CSV rows'},

@@ -33,13 +33,24 @@ Give the agent the desired behavior and constraints.
 $overdrive groom Add CSV export to the report. Export only filtered rows, include a header, emit only the header for an empty result, and quote fields that contain commas. Require all planned export scenarios to pass before candidate review. Require my Quality decision before a local commit.
 ~~~
 
-Open **Roadmap** in Hamon Overdrive Review. Check the acceptance criteria and the Approve and Quality rules for version `R1`. If it matches your intent, send a decision like this.
+Overdrive freezes a coarse paper-only snapshot for refinement. Respond to any focused questions that affect card readiness.
 
 ~~~text
-I accept roadmap R1 and its Approve and Quality rules as presented in the linked roadmap review.
+$overdrive grind --save
 ~~~
 
-Use the task ID from that roadmap to request the plan.
+Suppose Grind finds that date-boundary precision affects export readiness. It records the affected card and returns to Groom for your decision. After your answer, Grind prepares the next paper-only round. The saved checkpoint remains at `grind`. [Grind and promotion](../skills/overdrive/references/grind.md#refine-a-paper-only-roadmap)
+
+```mermaid
+flowchart LR
+    G[Groom coarse paper-only roadmap] --> R[Grind all cards]
+    R --> D{Readiness decision open?}
+    D -->|Yes| G
+    D -->|No| P[Review and accept exact delivery roadmap]
+    P --> T[Plan selected task]
+```
+
+Review the exact delivery roadmap when Overdrive presents it for acceptance. Check the card mapping, criteria, estimates, dependencies, and gate rules. Use a task ID from the accepted delivery revision to request the plan.
 
 ~~~text
 $overdrive plan REPORT-CSV
@@ -74,7 +85,9 @@ Give the Quality decision for the exact candidate shown in the review. For examp
 I approve Quality for REPORT-CSV at candidate <candidate-digest>. Proceed with the local commit authorized in plan P1.
 ~~~
 
-If you request changes, identify the criterion or finding to address. The agent returns to the appropriate stage and presents refreshed checks for the next candidate. A completed handoff includes the verified result, Git reference, and next action. [Quality and handoff](../skills/overdrive/references/workflow-evidence.md#candidate-and-quality)
+If you request changes, identify the criterion or finding to address. The agent holds the current stage and asks about any unresolved recovery decision. After the fix, it presents refreshed checks for the next candidate. A completed handoff includes the verified result, Git reference, and next action. [Stage transitions](../skills/overdrive/references/task-state.md#stage-transitions)
+
+For example, if the inclusive UTC end-date test fails at Quality, the agent records `quality / blocked`, links the test result, and asks whether to fix the behavior under the approved plan or review an amendment. Once the agreed recovery passes on the new candidate, the agent can proceed to the authorized handoff.
 
 ## Review a design or infrastructure change
 
@@ -87,7 +100,7 @@ Suppose the accepted roadmap requires CSV export to include only rows in the act
 3. Open the linked Design revision. Use **Flows** to follow validation, row selection, and the CSV writer. Expand **Data contract** to inspect the filters, and use **Test suite** to check inclusive boundaries, omitted dates, and invalid ranges. [Design review](../skills/overdrive/references/workspace-review.md#prepare-the-system-design-review)
 4. In **Codebase & infrastructure**, open the mapped export file to inspect its Design link and approved paths. Open a Terraform revision if the plan includes one. The trace shows when its candidate matches a saved code candidate. [Architecture traceability](../skills/overdrive/references/workspace-review.md#trace-code-to-requirements)
 
-If the date-range requirement or exclusions change, return to Roadmap Review. An accepted amendment needs a matching approved plan before edits resume. [Revision and amendment rules](../skills/overdrive/references/task-state.md#draft-and-approved-versions)
+If the date-range requirement or exclusions change, the agent holds the saved stage and presents the amendment in Roadmap Review. An accepted amendment needs a matching approved plan before edits resume. [Revision and amendment rules](../skills/overdrive/references/task-state.md#draft-and-approved-versions)
 
 ### Review infrastructure changes
 
@@ -123,7 +136,7 @@ Open the worktree associated with the task. Read the checkpoint and any missing 
 $overdrive status REPORT-CSV
 ~~~
 
-The status summary shows the stage, blocker, owner, next action, and any pending recurrence alerts. To continue delivery, send the resume command. It rechecks the saved approvals and candidate evidence. A changed plan goes back to the Approve gate when its prior approval no longer applies.
+The status summary shows the stage, blocker, owner, next action, and any pending recurrence alerts. To continue delivery, send the resume command. It rechecks the saved approvals and candidate evidence. If a changed plan needs approval, the agent keeps the saved stage while you review the amended plan at the Approve gate.
 
 ~~~text
 $overdrive resume REPORT-CSV

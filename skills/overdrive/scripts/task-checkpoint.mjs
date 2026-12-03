@@ -1,13 +1,14 @@
-import { readFile } from 'node:fs/promises';
+import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
-import { proof, readRepoFile, repoJson, sha256, verifyProof } from './evidence.mjs';
+import { embeddedSnapshot, proof, readRepoFile, repoJson, sha256, verifyProof } from './evidence.mjs';
 
 export const workflowFolder = '.overdrive/evidence/workflow';
 const taskFolder = '.overdrive/tasks';
 const taskId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const stages = ['groom', 'plan', 'implementation', 'review', 'quality', 'handoff', 'done'];
+const stages = ['groom', 'grind', 'plan', 'implementation', 'review', 'quality', 'handoff', 'done'];
 const statuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
+const checkpointBlock = /^```overdrive-checkpoint[ \t]*\r?\n([^]*?)^```[ \t]*(?=\r?$)/m;
 const text = value => typeof value === 'string' && value.trim();
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const commitId = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
@@ -15,6 +16,13 @@ const wholeFileProof = proof => text(proof?.path) && digest(proof.sha256) &&
   proof.begin === undefined && proof.end === undefined;
 const contextProof = proof => wholeFileProof(proof) &&
   /^\.overdrive\/evidence\/context\/[a-z0-9][a-z0-9._-]*\.json$/i.test(proof.path);
+
+export const isHeld = checkpoint => ['blocked', 'paused'].includes(checkpoint?.status);
+
+export function checkpointHold(checkpoint) {
+  if (checkpoint?.closure) return 'Task is ' + checkpoint.closure.kind;
+  if (isHeld(checkpoint)) return checkpoint.blocker ?? checkpoint.next ?? 'Resolve the saved hold';
+}
 
 function isWorkflowPath(value) {
   return typeof value === 'string' && value.startsWith(workflowFolder + '/') &&
@@ -24,39 +32,128 @@ function isWorkflowPath(value) {
 function parseCheckpoint(body, id, path) {
   const starts = [...body.matchAll(/^```overdrive-checkpoint[ \t]*\r?$/gm)];
   if (!starts.length) return {id, path};
-  const block = body.match(/^```overdrive-checkpoint[ \t]*\r?\n([^]*?)^```[ \t]*\r?$/m);
+  const block = body.match(checkpointBlock);
   if (starts.length !== 1 || !block) throw new Error('Expected one complete checkpoint block');
   const saved = JSON.parse(block[1]);
-  if (![1, 2].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
+  if (![1, 2, 3].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
       !['owner', 'next', 'blocker'].every(key => saved[key] === undefined || text(saved[key])) ||
       !['workflow', 'checks', 'handoff'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
       (saved.candidate !== undefined && !digest(saved.candidate)) ||
       (saved.commit !== undefined && !commitId(saved.commit)) ||
       (saved.roadmap !== undefined && !wholeFileProof(saved.roadmap)) ||
+      (saved.roadmapDraft !== undefined && (!wholeFileProof(saved.roadmapDraft) || saved.roadmap ||
+        !['groom', 'grind'].includes(saved.stage))) ||
       (saved.contextDispatch !== undefined && !contextProof(saved.contextDispatch)) ||
       !['qualityDecision', 'findings'].every(key => saved[key] === undefined ||
         (wholeFileProof(saved[key]) && saved.workflow && saved.candidate))) {
-    throw new Error('Invalid or unsupported checkpoint');
+    throw new Error(saved?.roadmapDraft ? 'Invalid working roadmap checkpoint. Bind an accepted delivery roadmap before Plan' :
+      'Invalid or unsupported checkpoint');
   }
   if ((saved.stage === 'done') !== (saved.status === 'done')) {
     throw new Error('Checkpoint stage and status must both be done to claim completion');
   }
-  if (saved.schemaVersion === 2) {
-    if (['blocked', 'paused'].includes(saved.status) && (!saved.owner || !saved.next)) {
+  if (saved.schemaVersion >= 2) {
+    if (isHeld(saved) && (!saved.owner || !saved.next)) {
       throw new Error('A blocked or paused checkpoint needs an owner and next action');
     }
     if (saved.stage === 'done' && (!saved.workflow || !saved.candidate || !saved.handoff)) {
       throw new Error('A completed checkpoint needs a workflow, candidate and handoff receipt');
     }
   }
+  const {recovery, closure, resolution} = saved;
+  if (saved.schemaVersion === 3 && isHeld(saved) && !closure &&
+      (!saved.blocker || !stages.includes(recovery?.stage) || !text(recovery.rule) || !text(recovery.condition))) {
+    throw new Error('A held checkpoint needs a blocker and recovery stage, rule, and condition');
+  }
+  if (closure !== undefined && (!['closed', 'superseded'].includes(closure?.kind) ||
+      !text(closure.by) || !text(closure.reference) || (closure.kind === 'superseded' &&
+        (!text(closure.replacement) || !taskId.test(closure.replacement) || closure.replacement === id)))) {
+    throw new Error('Invalid task closure or replacement');
+  }
+  if (resolution !== undefined && (!wholeFileProof(resolution) || !resolution.path.startsWith('.overdrive/evidence/'))) {
+    throw new Error('A recovery resolution needs a durable whole-file proof');
+  }
   return {...saved, id, path};
+}
+
+export async function saveTaskCheckpoint(root, id, request, verify) {
+  if (!taskId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
+  if (request?.expected !== null && !digest(request?.expected)) throw new Error('Supply the current task file SHA-256 or null');
+  const proposed = request?.checkpoint;
+  if (proposed?.schemaVersion !== 3) throw new Error('New checkpoint writes require schemaVersion 3');
+  await directories(root, taskFolder, true);
+  const scratch = await directories(root, '.overdrive/scratch', true);
+  const lock = join(scratch, '.' + id.toLowerCase() + '.checkpoint-lock');
+  try { await mkdir(lock); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error('Another checkpoint update is in progress for ' + id);
+  }
+  try {
+    const path = `${taskFolder}/${id}.md`;
+    const filename = join(root, path);
+    const read = async () => await directFile(filename) ? readRepoFile(root, path) : null;
+    const original = await read();
+    const expected = original ? sha256(original) : null;
+    if (expected !== request.expected) throw new Error('Task record changed. Reload the checkpoint before saving');
+    const body = original ? new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(original) : '';
+    const previous = parseCheckpoint(body, id, path);
+    const fields = {...proposed};
+    delete fields.id;
+    delete fields.path;
+    const from = stages.indexOf(previous.stage);
+    const to = stages.indexOf(fields.stage);
+    if (from >= 0 && to < from) throw new Error('A checkpoint cannot move backward');
+    // An already accepted direct delivery roadmap can still enter planning without a paper-only cycle.
+    const directPlanning = previous.stage === 'groom' && fields.stage === 'plan';
+    if (from >= 0 && to > from + 1 && !directPlanning) throw new Error('A checkpoint cannot skip a stage');
+    if (previous.closure) throw new Error('A closed or superseded checkpoint is historical');
+    if (fields.closure && (from < 0 || from !== to)) throw new Error('Close the task at its saved stage');
+    if (from >= 0 && to > from && (isHeld(previous) || isHeld(fields))) {
+      throw new Error('Resolve the checkpoint hold at its saved stage before advancing');
+    }
+    const changedBinding = previous.stage && (previous.workflow !== fields.workflow ||
+      previous.roadmap?.sha256 !== fields.roadmap?.sha256 || previous.roadmapDraft?.sha256 !== fields.roadmapDraft?.sha256);
+    if (changedBinding) {
+      if (from !== to) throw new Error('Bind the amended roadmap or plan at the saved stage before advancing');
+      for (const key of ['checks', 'candidate', 'commit', 'findings', 'qualityDecision', 'handoff', 'contextDispatch']) {
+        delete fields[key];
+      }
+    }
+    if (isHeld(previous) && !isHeld(fields) && !fields.closure) {
+      if (!fields.resolution) throw new Error('Save resolution evidence before clearing the checkpoint hold');
+      const result = JSON.parse(verifyProof(root, fields.resolution));
+      if (result?.task !== id || result.checkpointSha256 !== expected || result.outcome !== 'resolved' ||
+        !text(result.by) || !text(result.reference) ||
+        (previous.status === 'paused' && previous.owner && result.by !== previous.owner)) {
+        throw new Error('Recovery resolution does not match the held checkpoint or decision owner');
+      }
+    }
+    const newline = body.includes('\r\n') ? '\r\n' : '\n';
+    const block = ['```overdrive-checkpoint', JSON.stringify(fields, null, 2), '```'].join('\n').replaceAll('\n', newline);
+    const updated = checkpointBlock.test(body) ? body.replace(checkpointBlock, () => block) :
+      (body || '# ' + id) + (body.endsWith(newline) ? newline : newline + newline) + block + newline;
+    const next = parseCheckpoint(updated, id, path);
+    await verify(previous, next, stages.slice(from + 1, to + 1), Buffer.from(updated));
+    const mode = original ? (await directFile(filename)).mode & 0o777 : 0o644;
+    const staged = join(lock, 'checkpoint.md');
+    await writeFile(staged, updated, {flag: 'wx', mode});
+    if (original) await chmod(staged, mode);
+    const latest = await read();
+    if ((latest ? sha256(latest) : null) !== expected) throw new Error('Task record changed during checkpoint verification');
+    if (original) await rename(staged, filename);
+    else await link(staged, filename);
+    return {...next, checkpointSha256: sha256(updated)};
+  } finally {
+    await rm(lock, {recursive: true});
+  }
 }
 
 async function readCheckpoint(root, id) {
   const path = `${taskFolder}/${id}.md`;
   const filename = join(root, path);
   if (!await directFile(filename)) return null;
-  return parseCheckpoint(await readFile(filename, 'utf8'), id, path);
+  return parseCheckpoint(readRepoFile(root, path).toString('utf8'), id, path);
 }
 
 export function currentTaskCheckpoint(root, id) {
@@ -80,8 +177,8 @@ async function load(root, id, warnings) {
   const path = `${taskFolder}/${id}.md`;
   try {
     const saved = await readCheckpoint(root, id);
-    if (saved?.schemaVersion === 1 && ['blocked', 'paused'].includes(saved.status) && (!saved.owner || !saved.next)) {
-      warnings.push(`Legacy checkpoint needs an owner and next action: ${path}`);
+    if (saved?.schemaVersion < 3 && isHeld(saved) && !saved.closure) {
+      warnings.push(`Legacy hold needs structured recovery on its next update: ${path}`);
     }
     return saved;
   } catch (error) {
@@ -104,7 +201,7 @@ export async function taskCheckpoints(root, warnings) {
 }
 
 export const isUnfinished = (checkpoint, handoff) =>
-  Boolean(checkpoint.stage) && (checkpoint.stage !== 'done' || handoff?.state !== 'verified');
+  Boolean(checkpoint.stage) && !checkpoint.closure && (checkpoint.stage !== 'done' || handoff?.state !== 'verified');
 
 export function readContextDispatch(root, task) {
   const receipt = JSON.parse(verifyProof(root, task.contextDispatch));
@@ -155,12 +252,20 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
   }
 
   const record = json(task.workflow, 'Workflow receipt', true);
+  if (linked(task.roadmapDraft, 'Working roadmap snapshot')) {
+    try {
+      const draft = embeddedSnapshot(verifyProof(root, task.roadmapDraft), 'roadmap-data');
+      if (!draft.sourceProof?.path) throw new Error('Missing roadmap source');
+      linked(draft.sourceProof, 'Working roadmap source');
+    } catch { evidenceIssue(task.roadmapDraft.path, 'Working roadmap source proof could not be read.'); }
+  }
   const handoffPath = task.handoff ?? task.workflow?.replace(/\.json$/, '-handoff.json');
   const handoff = json(handoffPath, 'Handoff receipt', task.handoff !== undefined || task.stage === 'done');
   const taskChecks = task.checks ?? task.workflow?.replace(/\.json$/, '-checks.json');
-  const checkPaths = new Set([taskChecks, handoff?.checks]);
+  const checkPaths = new Set([taskChecks, handoff?.checks, handoff?.integration?.checks?.path]);
   for (const path of checkPaths) {
-    const checks = json(path, 'Checks receipt', Boolean(path && (path === task.checks || path === handoff?.checks)));
+    const checks = json(path, 'Checks receipt', Boolean(path && (path === task.checks || path === handoff?.checks ||
+      path === handoff?.integration?.checks?.path)));
     if (checks === undefined) continue;
     if (!Array.isArray(checks)) {
       evidenceIssue(path, 'Checks receipt must contain a list of check results.');
@@ -178,9 +283,11 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
     [record?.plan?.design?.decision, 'Design decision'],
     [record?.architecture?.implementation, 'Blueprint'], [record?.architecture?.candidate, 'Architecture review'],
     [record?.red?.source, 'RED result'], [record?.quality?.policy, 'Guardrail policy'],
-    [task.findings, 'Candidate findings'], [task.qualityDecision, 'Quality decision'],
+    [task.findings, 'Candidate findings'], [task.qualityDecision, 'Quality decision'], [task.resolution, 'Hold resolution'],
     [handoff?.endpoint, 'Hosted endpoint observation'], [handoff?.findings, 'Handoff findings'],
     [handoff?.qualityDecision, 'Handoff Quality decision'],
+    [handoff?.integration?.checks, 'Integrated Quality checks'],
+    [handoff?.integration?.qualityDecision, 'Integrated Quality decision'],
   ]) linked(reference, label);
   if (linked(task.contextDispatch, 'Context dispatch receipt')) {
     try { readContextDispatch(root, task); }

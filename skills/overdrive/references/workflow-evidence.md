@@ -6,11 +6,13 @@ Run the Node.js helper from the project or Git worktree root. Replace `<installe
 workflow="<installed-overdrive>/scripts/workflow.mjs"
 ~~~
 
-Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the draft in place and leave `plan.approval` unset until the human approves. Preserve earlier receipts and digests. Use `schemaVersion: 5` for new and revised terms. Schema 5 adds the [Review UI guardrails](workspace-review.md#review-ui-guardrails) to the findings requirement from schema 4. [Draft and approved versions](task-state.md#draft-and-approved-versions)
+Keep one workflow record per plan version under `.overdrive/evidence/workflow/`. Update the draft in place and leave `plan.approval` unset until the human approves. Preserve earlier receipts and digests. `terms` requires `schemaVersion: 5` for new and revised terms and can reverify the existing digest of an already approved older receipt. Use `approval <workflow> --historical` to inspect an earlier receipt. Schema 5 adds the [Review UI guardrails](workspace-review.md#review-ui-guardrails) to the findings requirement from schema 4. [Draft and approved versions](task-state.md#draft-and-approved-versions)
 
 ## Roadmap review and Approve
 
 ### Roadmap acceptance
+
+Request acceptance only for an exact roadmap ready for its next stage. For delivery, use the exact promotion ready for Plan. Keep coarse or decision-blocked snapshots in `roadmapDraft` and use focused questions to resolve their blockers. [Roadmap Review](grooming.md#roadmap-review)
 
 1. Run the following command for the exact roadmap section under review. Use two unique markers around its content. Omit both markers to bind an immutable whole file. Keep approval and progress notes outside the hashed section. Refresh the proof after draft edits and preserve the approved section once accepted.
 
@@ -24,7 +26,7 @@ Keep one workflow record per plan version under `.overdrive/evidence/workflow/`.
    node "$workflow" roadmap-accept .overdrive/evidence/roadmap-review/reports/R1-draft-2/index.html .overdrive/scratch/R1-decision.json
    ~~~
 
-   The helper validates both digests and compares the frozen model with the canonical block. It freezes one acceptance per roadmap version and stream and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to the checkpoint of each adopting task. For an amendment, retain the prior workflow and pause affected tasks at `plan` when they need new approval. Earlier accepted roadmaps remain verifiable in their saved form.
+   The helper validates both digests and compares the frozen model with the canonical block. It freezes one acceptance per roadmap version and stream and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to the checkpoint of each adopting task. For an amendment, retain the prior workflow and hold each affected task at its saved stage while it waits for new approval. Earlier accepted roadmaps remain verifiable in their saved form. [Stage transitions](task-state.md#stage-transitions)
 
 ### Plan approval
 
@@ -84,7 +86,7 @@ Verify dependencies from the same accepted roadmap revision. To reuse an earlier
 
 After verifying the [pre-edit map](../subskills/overdrive-review/references/architecture.md#build-the-implementation-map), run `proof` on its frozen HTML and save it as `architecture.implementation` in the workflow receipt. For schema 3 and later, `approval` reports `implementationMap: true` when it matches the approved starting inventory. Required hooks check this before covered edits. Keep the map for the life of the approved plan.
 
-After implementation exit, build and verify the [candidate review](../subskills/overdrive-review/references/architecture.md#prepare-the-architecture-review). Save the whole-file proof as `architecture.candidate` before final Quality. Update it if the candidate changes.
+After implementation exit, build and verify the [candidate review](../subskills/overdrive-review/references/architecture.md#prepare-the-architecture-review). Save the whole-file proof as `architecture.candidate` and refresh the shared page before advancing to Review. Update both if the candidate changes.
 
 When the plan binds Design evidence, architecture cards can reference the saved System Design node IDs. The map builder checks those IDs against the bound Design and records its artifact proof with the Blueprint or candidate. The viewer uses that proof to [trace code to requirements](workspace-review.md#trace-code-to-requirements).
 
@@ -146,12 +148,14 @@ Save a JSON handoff receipt after checking the endpoint. Include `workflow` and 
 
 For a hosted endpoint, add endpoint as a proof of a saved JSON observation from the hosting service. Include kind, target, commit, candidate, reference, and state. Match target to the approved endpoint and reference to an HTTPS result in that repository. Record `published` for a push, `open` or `merged` for a pull request, or `merged` with a full mergeCommit ID for a merge. Capture the status from the authorized hosting interface. The helper validates the saved observation against the approved target and candidate.
 
+For a merge, make the integration commit available in the local Git object database. When its tree matches the reviewed commit, the handoff reuses the candidate's checks. For a changed tree, `node "$workflow" merge-candidate <workflow> <reviewed-commit> <merge-commit>` reports the exact integration digest and base. When the approved task paths match, rerun the approved Quality checks on that merge revision. Record their results against the integration digest and add `integration.checks` as the whole-file proof of the check receipts. Add `integration.qualityDecision` for the integration digest when the approved plan requires that decision. Changes to approved task paths require an amendment and a newly reviewed candidate with the delivered tree. Keep the task at handoff and report any missing merge object or verification evidence.
+
 ~~~shell
 node "$workflow" handoff .overdrive/evidence/workflow/T1-handoff.json
 node "$workflow" proof .overdrive/evidence/workflow/T1-handoff.json
 ~~~
 
-Use the full commit ID from the saved candidate in the handoff receipt. Handoff verification uses the recorded receipt even after a newer plan becomes current. Share the last command's proof as an approved prerequisite for dependent work. An uncommitted handoff can be checked only while the original candidate is available in its worktree. For dependencies across worktrees, share the durable receipt and its evidence and use the recorded commit where the agreed endpoint permits it.
+Use the full commit ID from the saved candidate in the handoff receipt. `handoff` can inspect history after a newer plan becomes current. Live completion and current prerequisites check the saved roadmap, plan, candidate, and hold. A prior-roadmap handoff needs the approved carry-forward route. An uncommitted handoff can be checked only while the original candidate is available in its worktree. For dependencies across worktrees, share the durable receipt and its evidence and use the recorded commit where the agreed endpoint permits it.
 
 ## Required guardrail mode
 

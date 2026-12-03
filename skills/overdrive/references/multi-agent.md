@@ -13,6 +13,7 @@ Use [Wizard multi-agent inspection](../subskills/overdrive-wizard/references/mul
 | Stage | Specialist work and output |
 |---|---|
 | Research and grooming | Explorers, analysts, or researchers return sources, requirements, and remaining gaps. The coordinator uses Grillme for decisions that still need an owner. |
+| Grind | Researchers and planners review independent coarse cards, map their refined outcomes and dependencies, and report readiness decisions to the coordinator. |
 | Roadmap, Design, and plan | A planner drafts scope, dependencies, design, test coverage, and gate evidence for the coordinator to present at the applicable review. |
 | Implementation | A coder follows the approved Blueprint and RED–GREEN sequence and returns changed paths, test evidence, and the candidate. A debugger isolates failures. Documentation changes follow the same approved scope. |
 | Review and Quality | A verifier returns observed check results. A reviewer or security reviewer returns findings for the exact candidate. A guardian can check evidence and boundaries. The coordinator applies the declared Quality rules and records human decisions. |

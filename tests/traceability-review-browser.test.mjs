@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capture, GIT_INVENTORY_FORMAT, proof } from '../skills/overdrive/scripts/evidence.mjs';
+import { capture, GIT_INVENTORY_FORMAT, proof, reviewedTermsDigest } from '../skills/overdrive/scripts/evidence.mjs';
 
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
 const packageRoot = new URL('../skills/overdrive/', import.meta.url);
@@ -75,7 +75,7 @@ test('the delivery trace keeps requirements and delivery evidence on the selecte
       testTargets: {[quality.id]: {cases: {ids: ['CSV-DATE-RANGE'], minimumPassed: 1}}},
       testPaths: [], productionPaths: [], nonCodePaths: scope}};
   write(workflow, record);
-  record.plan.approval.termsSha256 = JSON.parse(run('scripts/workflow.mjs', 'terms', workflow)).sha256;
+  record.plan.approval.termsSha256 = reviewedTermsDigest(cwd, record);
   write(workflow, record);
   const draft = '.overdrive/evidence/workflow/CSV-P2.json';
   write(draft, {...record, plan: {id: 'P2', source: planSource, scope, endpoint: 'local worktree'}});

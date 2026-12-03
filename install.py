@@ -333,6 +333,9 @@ def fetched_package(repository, ref):
     git = shutil.which('git')
     if git is None:
         raise RuntimeError('Git is required when installing from a repository')
+    local_repository = Path(repository).expanduser()
+    if local_repository.exists():
+        repository = local_repository.resolve().as_uri()
     fetch_error = f'Could not fetch Hamon at {ref!r}. Check that the ref exists and Git has access.'
     with tempfile.TemporaryDirectory(prefix='hamon-source-') as temporary:
         checkout = Path(temporary) / 'checkout'

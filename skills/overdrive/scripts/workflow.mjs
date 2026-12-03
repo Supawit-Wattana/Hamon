@@ -3,17 +3,17 @@ import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  assertText, candidate, capture, checkApprovals, gitBase, GIT_INVENTORY_FORMAT, proof,
-  repoJson, reviewedTermsDigest, roadmapTaskBlocker, verifyProof, worktree,
+  assertText, candidate, capture, checkApprovals, git, gitBase, GIT_INVENTORY_FORMAT, proof,
+  repoJson, reviewedTermsDigest, roadmapTaskBlocker, sha256, sourceDigest, verifyProof, worktree,
 } from './evidence.mjs';
 import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './delivery-evidence.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
 import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
-import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, sameRoadmap, saveRoadmapAcceptance,
-  verifyRoadmapAcceptance } from './roadmap-state.mjs';
-import { checkpointInputs, currentTaskCheckpoint, isUnfinished, readContextDispatch,
-  taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
+import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapGroup, sameRoadmap,
+  saveRoadmapAcceptance, verifyRoadmapAcceptance, verifyRoadmapProgression } from './roadmap-state.mjs';
+import { checkpointHold, checkpointInputs, currentTaskCheckpoint, isUnfinished, readContextDispatch,
+  saveTaskCheckpoint, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 import { inspectCodexRegistration } from './wizard-hooks.mjs';
 
 const policyPath = '.overdrive/guardrail-policy.json';
@@ -41,22 +41,38 @@ function validatePolicy(policy) {
 
 const readPolicy = (root, path) => validatePolicy(repoJson(root, path));
 
-export function checkedApproval(root, record, {lineage = new Set(), workflow} = {}) {
+function requireCheckpointBinding(root, record, workflow, checkpoint) {
+  if (checkpoint?.roadmap) {
+    const {roadmap} = verifyRoadmapAcceptance(root, checkpoint.roadmap);
+    if (!sameRoadmap(roadmap, record.roadmap)) {
+      throw new Error('The current checkpoint requires an approved plan for roadmap ' + roadmap.id);
+    }
+  }
+  if (checkpoint?.workflow && workflow !== checkpoint.workflow) {
+    throw new Error('Use the workflow receipt in the current checkpoint: ' + checkpoint.workflow);
+  }
+}
+
+function requireDelivery(checkpoint, operation) {
+  const hold = checkpointHold(checkpoint);
+  if (hold) throw new Error((operation === 'quality' && checkpoint.stage === 'quality' ?
+    'Blocking Quality checkpoint' : 'Delivery is paused at ' + checkpoint.stage) + ': ' + hold);
+  if (checkpoint?.stage === 'done') throw new Error('The delivered task is already done. Use its historical receipt');
+  if (checkpoint?.stage === 'grind') throw new Error('Finish Grind and enter Plan before live delivery');
+}
+
+export function checkedApproval(root, record, {lineage = new Set(), workflow, checkpoint, inspectHold = false} = {}) {
   const approved = checkApprovals(root, record, {live: workflow !== undefined});
   if (workflow !== undefined) {
-    const checkpoint = currentTaskCheckpoint(root, approved.task);
-    if (checkpoint?.roadmap) {
-      const {roadmap} = verifyRoadmapAcceptance(root, checkpoint.roadmap);
-      if (!sameRoadmap(roadmap, record.roadmap)) {
-        throw new Error('The current checkpoint requires an approved plan for roadmap ' + roadmap.id);
-      }
+    checkpoint ??= currentTaskCheckpoint(root, approved.task);
+    requireCheckpointBinding(root, record, workflow, checkpoint);
+    if (!checkpoint?.roadmap) verifyRoadmapProgression(root, {model: approved.roadmapModel, roadmap: record.roadmap});
+    if (approved.roadmapModel.promotes && (!checkpoint?.stage || ['groom', 'grind'].includes(checkpoint.stage))) {
+      throw new Error('Finish Grind and bind the promoted roadmap in Plan before live delivery');
     }
-    if (checkpoint?.workflow && workflow !== checkpoint.workflow) {
-      throw new Error('Use the workflow receipt in the current checkpoint: ' + checkpoint.workflow);
-    }
-    if (['groom', 'plan'].includes(checkpoint?.stage) && ['blocked', 'paused'].includes(checkpoint.status)) {
-      throw new Error('Delivery is paused at ' + checkpoint.stage + (checkpoint.blocker ? ': ' + checkpoint.blocker : ''));
-    }
+    if (!inspectHold) requireDelivery(checkpoint);
+  } else {
+    verifyRoadmapProgression(root, {model: approved.roadmapModel, roadmap: record.roadmap});
   }
   const key = JSON.stringify([approved.roadmapSha256, approved.task]);
   if (lineage.has(key)) throw new Error('Circular prerequisite handoff for ' + approved.task);
@@ -66,9 +82,10 @@ export function checkedApproval(root, record, {lineage = new Set(), workflow} = 
     if (!Object.hasOwn(references, id)) throw new Error('Missing prerequisite handoff for ' + id);
     const receipt = JSON.parse(verifyProof(root, references[id]));
     const handoff = checkHandoff(root, receipt, next, id);
-    const sameRoadmap = handoff.roadmapSha256 === approved.roadmapSha256 &&
+    const currentRoadmap = handoff.roadmapSha256 === approved.roadmapSha256 &&
       handoff.roadmapArtifactSha256 === record.roadmap.artifact.sha256;
-    if (!sameRoadmap && !record.plan.carryForwardPrerequisites?.includes(id)) {
+    if (currentRoadmap) requireCurrentHandoff(root, receipt, currentTaskCheckpoint(root, id));
+    else if (!record.plan.carryForwardPrerequisites?.includes(id)) {
       throw new Error('Prerequisite ' + id + ' belongs to an earlier roadmap and needs approved carry-forward');
     }
   }
@@ -96,19 +113,31 @@ function requirePlanReview(root, record, approved, workflow) {
   requireReviewItems(root, ...items);
 }
 
+function requireCandidateReview(root, record, workflow, digest) {
+  return requireReviewItems(root, frozenReviewItem('architecture', 'candidate Architecture revision',
+    record.architecture.candidate, {workflow, qualityCandidate: digest}));
+}
+
+function activeGuardrailMatches(active, approved, workflow) {
+  return active?.task === approved.task && active.baseline === approved.base && active.approval?.record === workflow &&
+    active.approval.planSha256 === approved.planSha256 && active.approval.termsSha256 === approved.termsSha256;
+}
+
 export function quality(root, record, receipts, view = 'worktree', revision, options = {}) {
   const {workflow, qualityDecision, findings, lineage, handoff, preCommit, reviewChecksPath} = options;
-  if ((record.plan?.endpointKind ?? 'worktree') !== 'worktree' && view === 'worktree') {
+  const endpoint = record.plan?.endpointKind ?? 'worktree';
+  if (endpoint !== 'worktree' && view === 'worktree') {
     throw new Error('The approved Git endpoint requires an index or commit Quality check');
   }
-  const approved = checkedApproval(root, record, {lineage, workflow: handoff ? undefined : workflow});
+  const approved = checkedApproval(root, record, {lineage, workflow: handoff ? undefined : workflow, inspectHold: true});
   if (approved.paperOnly) throw new Error('Paper-only work has no delivery handoff');
   const current = candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
   if (view === 'index' && current.digest !== candidate(root, record.inventory, 'worktree',
     {adoptPreexisting: record.plan.adoptPreexisting}).digest) {
     throw new Error('Staged index differs from the worktree candidate');
   }
-  const pendingFinalChecks = preCommit ? record.quality.checks.filter(id => record.quality.verifiers?.[id]?.job) : [];
+  const pendingFinalChecks = preCommit && endpoint !== 'worktree' ?
+    record.quality.checks.filter(id => record.quality.verifiers?.[id]?.job) : [];
   const checks = pendingFinalChecks.length ? record.quality.checks.filter(id => !pendingFinalChecks.includes(id)) : undefined;
   const result = verifyCandidateQuality(root, record, current, receipts, {view, revision, checks, metrics: approved.metrics});
   if (record.schemaVersion >= 3) {
@@ -125,9 +154,7 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
   let findingProof = findings;
   const matchingCheckpoint = checkpoint?.workflow && checkpoint.workflow === workflow &&
     (!handoff || checkpoint.candidate === current.digest || (view === 'worktree' && checkpoint.candidate === undefined));
-  if ((!handoff || matchingCheckpoint) && checkpoint?.stage === 'quality' && ['blocked', 'paused'].includes(checkpoint.status)) {
-    throw new Error('Blocking Quality checkpoint: ' + (checkpoint.blocker || 'resolve the blocker and update the checkpoint'));
-  }
+  if (!handoff) requireDelivery(checkpoint, 'quality');
   if (matchingCheckpoint) {
     if (checkpoint.findings) {
       if (handoff && (findings?.path !== checkpoint.findings.path || findings.sha256 !== checkpoint.findings.sha256)) {
@@ -142,8 +169,7 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
     throw new Error('Missing approved Quality decision for the current candidate');
   }
   if (reviewChecksPath !== undefined && record.schemaVersion >= 5) {
-    const page = requireReviewItems(root, frozenReviewItem('architecture', 'candidate Architecture revision',
-      record.architecture.candidate, {workflow, qualityCandidate: current.digest}));
+    const page = requireCandidateReview(root, record, workflow, current.digest);
     const checkpointChecks = checkpoint?.checks ?? workflow.replace(/\.json$/, '-checks.json');
     if (checkpoint?.candidate !== current.digest ||
         checkpointChecks !== reviewChecksPath ||
@@ -214,6 +240,26 @@ function verifyCandidateQuality(root, record, current, receipts, {view, revision
     ...(historicalRed === undefined ? {} : {historicalRed})};
 }
 
+function mergeCandidate(root, record, approved, merged) {
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(merged ?? '')) throw new Error('Supply the full merge commit ID');
+  let integration;
+  try { integration = git(root, 'rev-parse', '--verify', merged + '^{commit}').toString().trim(); }
+  catch (error) { throw new Error('The reported merge commit is unavailable for verification', {cause: error}); }
+  if (integration !== merged) throw new Error('The recorded merge result is not a Git commit');
+  const tree = revision => git(root, 'rev-parse', '--verify', revision + '^{tree}').toString().trim();
+  const integratedTree = tree(integration);
+  const sameTree = integratedTree === tree(approved.commit);
+  if (!sameTree) {
+    try { git(root, '--literal-pathspecs', 'diff', '--quiet', approved.commit, integration, '--', ...record.plan.scope); }
+    catch (error) {
+      if (error.status !== 1) throw error;
+      throw new Error('The merge changed approved task paths. Review and verify the changed scope under an amended plan');
+    }
+  }
+  const [, base = null] = git(root, 'rev-list', '--parents', '-n', '1', integration).toString().trim().split(' ');
+  return {sameTree, base, commit: integration, digest: sha256(JSON.stringify([approved.candidate, integration, integratedTree]))};
+}
+
 export function checkHandoff(root, receipt, lineage, expectedTask) {
   const record = repoJson(root, receipt?.workflow);
   if (expectedTask !== undefined && record.task !== expectedTask) {
@@ -247,6 +293,20 @@ export function checkHandoff(root, receipt, lineage, expectedTask) {
         !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(endpoint.mergeCommit ?? ''))) {
       throw new Error('The agreed pull request merge is still unverified');
     }
+    if (kind === 'merge') {
+      const current = mergeCandidate(root, record, result, endpoint.mergeCommit);
+      if (!current.sameTree) {
+        if (!receipt.integration?.checks) throw new Error('The merged tree needs fresh Quality evidence for the exact merge result');
+        const checks = JSON.parse(verifyProof(root, receipt.integration.checks));
+        verifyQualityEvidence(root, record, current, checks, record.quality.checks, checkApprovals(root, record).metrics);
+        if (record.quality.decisionBy || receipt.integration.qualityDecision) {
+          const context = {record, workflow: receipt.workflow, candidate: current.digest};
+          if (verifyQualityDecision(root, receipt.integration.qualityDecision, context).outcome !== 'approved') {
+            throw new Error('The merge result needs an approved Quality decision');
+          }
+        }
+      }
+    }
     if (kind === 'pull-request' && !['open', 'merged'].includes(endpoint.state)) {
       throw new Error('The agreed pull request is still unverified');
     }
@@ -256,7 +316,17 @@ export function checkHandoff(root, receipt, lineage, expectedTask) {
   }
   return {task: record.task, kind, target: record.plan.endpoint, completed: true, ...result,
     roadmapSha256: record.roadmap.source.sha256, roadmapArtifactSha256: record.roadmap.artifact.sha256,
-    ...(endpoint ? {reference: endpoint.reference, state: endpoint.state} : {})};
+    ...(endpoint ? {reference: endpoint.reference, state: endpoint.state} : {}),
+    ...(kind === 'merge' ? {mergeCommit: endpoint.mergeCommit} : {})};
+}
+
+function requireCurrentHandoff(root, receipt, checkpoint) {
+  requireCheckpointBinding(root, repoJson(root, receipt.workflow), receipt.workflow, checkpoint);
+  if (checkpoint?.stage && checkpoint.stage !== 'done') requireDelivery(checkpoint);
+  if ((checkpoint?.candidate && receipt.candidate !== checkpoint.candidate) ||
+      (checkpoint?.commit && receipt.commit !== checkpoint.commit)) {
+    throw new Error('Handoff evidence does not match the current candidate or commit');
+  }
 }
 
 export function checkpointHandoff(root, checkpoint, {inspectEarly = false} = {}) {
@@ -276,10 +346,141 @@ export function checkpointHandoff(root, checkpoint, {inspectEarly = false} = {})
         (checkpoint.commit && receipt.commit !== checkpoint.commit)) {
       throw new Error('Handoff receipt is missing or does not match the checkpoint');
     }
-    const {kind, target, candidate, commit, reference} = checkHandoff(root, receipt, undefined, checkpoint.id);
-    return {state: 'verified', path, kind, target, candidate, commit, reference};
+    requireCurrentHandoff(root, receipt, checkpoint);
+    if (checkpoint.stage !== 'done') {
+      checkedApproval(root, repoJson(root, receipt.workflow), {workflow: receipt.workflow, checkpoint});
+    }
+    const {kind, target, candidate, commit, reference, mergeCommit} = checkHandoff(root, receipt, undefined, checkpoint.id);
+    return {state: 'verified', path, kind, target, candidate, commit, reference, mergeCommit};
   } catch (error) {
     return {state: 'unverified', path, reason: excerpt(error.message)};
+  }
+}
+
+function preserveCheckpointSources(root, previous, next, updated, draftSource) {
+  const sources = [draftSource];
+  for (const path of new Set([previous.workflow, next.workflow].filter(Boolean))) {
+    let record;
+    try { record = repoJson(root, path); } catch { continue; }
+    for (const item of [record?.roadmap, record?.plan]) {
+      if (item?.source?.sha256 === item?.approval?.sha256 && item?.approval?.by) sources.push(item.source);
+    }
+  }
+  for (const reference of [previous.roadmap, next.roadmap].filter(Boolean)) {
+    try { sources.push(JSON.parse(verifyProof(root, reference)).source); }
+    catch { /* Report an invalid governing proof through the corresponding gate. */ }
+  }
+  for (const source of sources.filter(item => item?.path === next.path)) {
+    try { verifyProof(root, source); } catch { continue; }
+    if (sourceDigest(updated, source.begin, source.end) !== source.sha256) {
+      if (source === draftSource) throw new Error('Checkpoint write would change the frozen working roadmap source. Use section markers around the roadmap');
+      throw new Error('Checkpoint write would change an approved source in ' + next.path + '. Preserve that source and use a separate task record');
+    }
+  }
+}
+
+function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
+  const draft = !next.closure && next.roadmapDraft ? readRoadmapDraft(root, next.roadmapDraft) : undefined;
+  preserveCheckpointSources(root, previous, next, updated, draft?.roadmap.source);
+  if (next.closure) return;
+  const accepted = next.roadmap && verifyRoadmapAcceptance(root, next.roadmap);
+  if (draft) verifyRoadmapProgression(root, draft);
+  const boundRoadmap = accepted || draft;
+  if (boundRoadmap && !boundRoadmap.nodes.some(task => task.id === next.id)) {
+    throw new Error('The bound roadmap does not contain this task');
+  }
+  const advances = promotions.includes(next.stage);
+  if (next.stage === 'grind' && (advances || next.roadmap?.sha256 !== previous.roadmap?.sha256 ||
+    next.roadmapDraft?.sha256 !== previous.roadmapDraft?.sha256)) {
+    if (!boundRoadmap || (advances ? boundRoadmap.model.paperOnly !== true :
+      boundRoadmap.model.paperOnly !== true && boundRoadmap.model.promotes === undefined)) {
+      throw new Error('Grind requires a frozen paper-only roadmap or its verified promotion before entering Plan');
+    }
+    if (previous.roadmap || previous.roadmapDraft) {
+      const prior = previous.roadmap && verifyRoadmapAcceptance(root, previous.roadmap);
+      const group = prior ? prior.group : roadmapGroup(previous.roadmapDraft.path);
+      if (group !== boundRoadmap.group) throw new Error('Keep Grind in the current roadmap stream');
+      const promotes = boundRoadmap.model.promotes;
+      if (promotes) {
+        const refined = promotes.path.endsWith('/index.html') ? readRoadmapDraft(root, promotes) : verifyRoadmapAcceptance(root, promotes);
+        const bound = prior?.roadmap.artifact ?? previous.roadmapDraft;
+        if (bound.path !== refined.roadmap.artifact.path || bound.sha256 !== refined.roadmap.artifact.sha256) {
+          throw new Error('Bind the exact refined paper-only revision at Grind before binding its delivery promotion');
+        }
+      }
+    }
+    if (boundRoadmap.model.refinement && boundRoadmap.model.decisions.some(decision => decision.tasks.length) &&
+        (next.status !== 'paused' || next.recovery?.stage !== 'groom')) {
+      throw new Error('Pause Grind with Groom as recovery for card-readiness decisions');
+    }
+  }
+  if (next.stage === 'groom' && accepted && !accepted.model.paperOnly && (previous.roadmapDraft ||
+      previous.roadmap && verifyRoadmapAcceptance(root, previous.roadmap).model.paperOnly)) {
+    throw new Error('Enter Grind before binding a delivery revision for a paper-only roadmap');
+  }
+  if (advances && next.stage === 'plan') {
+    if (!accepted) throw new Error('Bind an accepted roadmap before entering planning');
+    if (previous.stage === 'grind' && accepted.model.promotes === undefined) {
+      throw new Error('Promote the accepted exact refined paper-only roadmap before entering Plan');
+    }
+    if (previous.stage !== 'grind' && accepted.model.promotes !== undefined) {
+      throw new Error('Enter Grind before planning the promoted roadmap');
+    }
+    const task = accepted.nodes.find(task => task.id === next.id);
+    const blocker = roadmapTaskBlocker(accepted.model, task);
+    if (blocker) throw new Error(blocker);
+  }
+  const bindsWorkflow = next.workflow && (next.workflow !== previous.workflow ||
+    next.roadmap?.sha256 !== previous.roadmap?.sha256 || (checkpointHold(previous) && !checkpointHold(next)));
+  if (next.stage === 'done') {
+    if (previous.stage === 'handoff' && (next.candidate !== previous.candidate || next.commit !== previous.commit)) {
+      throw new Error('Save the verified candidate and commit at Handoff before entering Done');
+    }
+    const handoff = checkpointHandoff(root, {...next, stage: 'handoff'});
+    if (handoff?.state !== 'verified' || handoff.candidate !== next.candidate) {
+      throw new Error('Verified current handoff required: ' + (handoff?.reason ?? 'missing or mismatched receipt'));
+    }
+    return;
+  }
+  if ((!advances || ['groom', 'grind', 'plan'].includes(next.stage)) && !bindsWorkflow) return;
+  if (!next.workflow) throw new Error('Bind the approved workflow receipt before advancing');
+  if (!advances && checkpointHold(next)) return;
+  const record = repoJson(root, next.workflow);
+  if (record.task !== next.id) throw new Error('Workflow receipt belongs to a different task');
+  const approved = checkedApproval(root, record, {workflow: next.workflow, checkpoint: next, inspectHold: true});
+  requirePlanReview(root, record, approved, next.workflow);
+  if (!advances) return;
+  if (next.stage === 'implementation') {
+    if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
+    if (previous.stage === 'plan' && optional(root, policyPath, readPolicy)?.required &&
+        !activeGuardrailMatches(optional(root, statePath, repoJson), approved, next.workflow)) {
+      throw new Error('Activate the required guardrail with the exact approved plan before entering Implementation');
+    }
+    return;
+  }
+  const path = next.checks ?? next.workflow.replace(/\.json$/, '-checks.json');
+  const worktreeEndpoint = (record.plan.endpointKind ?? 'worktree') === 'worktree';
+  if (next.stage === 'handoff' && worktreeEndpoint && next.commit) {
+    throw new Error('Save the verified worktree candidate for the approved worktree handoff');
+  }
+  const current = next.stage === 'handoff' ?
+    quality(root, record, repoJson(root, path),
+      next.commit ? 'commit' : worktreeEndpoint ? 'worktree' : 'index', next.commit,
+      {workflow: next.workflow, preCommit: !worktreeEndpoint, reviewChecksPath: path}) :
+    implementationExit(root, record, next.workflow, path);
+  if (next.candidate !== current.candidate) throw new Error('Save the exact verified candidate before advancing');
+  if (['review', 'quality'].includes(next.stage)) {
+    if (record.schemaVersion >= 3) verifyArchitecture(root, record, next.workflow, 'candidate', {digest: current.candidate});
+    if (record.schemaVersion >= 5) requireCandidateReview(root, record, next.workflow, current.candidate);
+  }
+  if (next.stage === 'quality') {
+    const context = {record, workflow: next.workflow, candidate: next.candidate};
+    if ([previous, next].some(checkpoint => checkpointDecision(root, context, checkpoint)?.outcome === 'changes-requested')) {
+      throw new Error('Quality changes requested for the current candidate');
+    }
+    if (record.schemaVersion >= 4 || next.findings) {
+      verifyFindings(root, next.findings, context);
+    }
   }
 }
 
@@ -424,12 +625,15 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
     if (!current && !prerequisiteIds.has(approved.task)) continue;
     const outcomes = current ? completed : earlier;
     if (outcomes.has(approved.task)) continue;
-    try { outcomes.add(checkHandoff(root, receipt).task); }
+    try {
+      if (current) requireCurrentHandoff(root, receipt, checkpoints.get(approved.task));
+      outcomes.add(checkHandoff(root, receipt).task);
+    }
     catch { /* Only verified handoffs satisfy prerequisites. */ }
   }
   for (const task of governing.nodes) {
     const saved = checkpoints.get(task.id);
-    if ((saved && !['groom', 'plan'].includes(saved.stage)) || completed.has(task.id)) continue;
+    if (saved?.closure || (saved && !['groom', 'grind', 'plan'].includes(saved.stage)) || completed.has(task.id)) continue;
     if (task.status === 'proposed' || (governing.model.paperOnly && ['ready', 'in-progress'].includes(task.status))) {
       queue.awaitingRoadmapDecision.push(task.id);
     }
@@ -490,8 +694,7 @@ function checkpointProgress(root, saved, record, approved, active) {
   try {
     const policy = optional(root, policyPath, readPolicy);
     if (active || policy?.required) {
-      const bound = active?.task === saved.id && active.approval?.record === saved.workflow &&
-        active.approval?.termsSha256 === approved.termsSha256 && active.baseline === approved.base;
+      const bound = activeGuardrailMatches(active, approved, saved.workflow);
       progress.guardrail = {state: active ? (bound ? 'active' : 'different-or-stale') : 'required-idle',
         task: active?.task, workflow: active?.approval?.record};
     }
@@ -552,7 +755,8 @@ async function checkpointSummary(id, compact = false) {
     const tasks = [...checkpoints.values()];
     const unfinished = tasks.filter(task => isUnfinished(task, checkpointHandoff(root, task)));
     const actionable = unfinished.filter(task => task.stage !== 'done');
-    const selected = active?.task || (actionable.length === 1 ? actionable[0].id : undefined);
+    const activeTask = checkpoints.get(active?.task)?.closure ? undefined : active?.task;
+    const selected = activeTask || (actionable.length === 1 ? actionable[0].id : undefined);
     if (active?.task && !checkpoints.get(active.task)?.stage) warnings.push('Active guardrail has no readable task checkpoint.');
     saved = checkpoints.get(selected);
     summary.unfinished = unfinished.map(task => task.id).sort().slice(0, 20);
@@ -562,7 +766,7 @@ async function checkpointSummary(id, compact = false) {
       summary.needsReconciliation = needsReconciliation.map(task => task.id).sort().slice(0, 20);
       summary.needsReconciliationCount = needsReconciliation.length;
     }
-    const queue = await readyTasks(root, checkpoints, selected, saved, active?.approval?.record, warnings);
+    const queue = await readyTasks(root, checkpoints, selected, saved, activeTask ? active?.approval?.record : undefined, warnings);
     for (const [key, list] of Object.entries(queue)) {
       summary[key] = list.slice(0, 20);
       summary[key + 'Count'] = list.length;
@@ -573,7 +777,10 @@ async function checkpointSummary(id, compact = false) {
   summary.task = saved ? {
     id: saved.id, path: saved.path, stage: saved.stage, status: saved.status,
     owner: excerpt(saved.owner), next: excerpt(saved.next), blocker: excerpt(saved.blocker),
-    workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap, findings: saved.findings,
+    recovery: saved.recovery, resolution: saved.resolution, closure: saved.closure,
+    ...(saved.stage ? {deliveryHold: checkpointHold(saved)} : {}),
+    workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap,
+    roadmapDraft: saved.roadmapDraft, findings: saved.findings,
     handoff: saved.handoff, commit: saved.commit, issue: saved.issue,
   } : null;
   if (saved?.contextDispatch) {
@@ -603,7 +810,10 @@ async function checkpointSummary(id, compact = false) {
   try {
     record = repoJson(root, saved.workflow);
     if (record?.task !== saved.id) throw new Error('Workflow receipt belongs to a different task');
-    const approved = checkedApproval(root, record, {workflow: saved.stage === 'done' ? undefined : saved.workflow});
+    const approved = checkedApproval(root, record, {
+      workflow: saved.stage === 'done' ? undefined : saved.workflow,
+      inspectHold: !['groom', 'grind', 'plan'].includes(saved.stage),
+    });
     summary.approval = {state: 'verified', roadmap: approved.roadmap, plan: approved.plan, base: approved.base};
     const progress = checkpointProgress(root, saved, record, approved, active);
     if (Object.keys(progress).length) summary.progress = progress;
@@ -647,6 +857,11 @@ async function main([command, ...args]) {
     const summary = await checkpointSummary(task[0], compact);
     return compact ? compactCheckpoint(summary) : summary;
   }
+  if (command === 'save-checkpoint' && args.length === 2) {
+    const root = worktree();
+    return saveTaskCheckpoint(root, args[0], repoJson(root, args[1]),
+      (previous, next, promotions, updated) => verifyCheckpointUpdate(root, previous, next, promotions, updated));
+  }
   if (command === 'proof' && [1, 3].includes(args.length)) return proof(process.cwd(), ...args);
   if (command === 'roadmap-accept' && args.length === 2) {
     const {root} = workspaceGit();
@@ -674,10 +889,13 @@ async function main([command, ...args]) {
   const record = repoJson(root, path);
   if (command === 'terms' && args.length === 1) {
     const digest = reviewedTermsDigest(root, record);
-    if (!(record.schemaVersion >= 2) && record.plan.approval?.termsSha256 !== digest) {
+    if (record.schemaVersion !== 5 && record.plan.approval?.termsSha256 !== digest) {
       throw new Error('Use workflow schemaVersion 5 for new or revised plan terms');
     }
     return {sha256: digest};
+  }
+  if (command === 'approval' && args.length === 2 && evidence === '--historical') {
+    return checkedApproval(root, record);
   }
   if (command === 'approval' && args.length === 1) {
     const approved = checkedApproval(root, record, {workflow: path});
@@ -693,6 +911,11 @@ async function main([command, ...args]) {
   if (command === 'candidate' && [1, 2, 3].includes(args.length)) {
     return checkedCandidate(root, record, evidence, view, {workflow: path});
   }
+  if (command === 'merge-candidate' && args.length === 3) {
+    if (record.plan?.endpointKind !== 'merge') throw new Error('The approved endpoint is not a merge');
+    const {commit, digest: candidate} = checkedCandidate(root, record, 'commit', evidence, {workflow: path, inspectHold: true});
+    return mergeCandidate(root, record, {commit, candidate}, view);
+  }
   if (command === 'implementation-exit' && [1, 2].includes(args.length)) return implementationExit(root, record, path, evidence);
   if (command === 'pre-commit' && args.length === 2) {
     return quality(root, record, repoJson(root, evidence), 'index', undefined,
@@ -702,7 +925,7 @@ async function main([command, ...args]) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path, reviewChecksPath: evidence});
   }
   if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
-  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|activate|release');
+  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|merge-candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|save-checkpoint|activate|release');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&

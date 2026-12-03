@@ -50,25 +50,28 @@ The Plan tab loads existing workflow records and their proved plan source. With 
 
 ## Task checkpoints
 
-At a saved stage change, update one fenced `overdrive-checkpoint` block in `.overdrive/tasks/<task-id>.md`. Keep the block outside the approved roadmap and plan sections. The task Markdown remains the user-facing record.
+Use the [checkpoint writer](task-state.md#record-a-checkpoint) to maintain one fenced `overdrive-checkpoint` block in `.overdrive/tasks/<task-id>.md`. Keep the block outside the approved roadmap and plan sections. The task Markdown remains the user-facing record.
 
 ```overdrive-checkpoint
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "stage": "quality",
   "status": "blocked",
   "owner": "Delivery owner",
   "next": "Rerun the required export check",
   "blocker": "The export check failed",
+  "recovery": {"stage": "implementation", "rule": "CSV-RANGE", "condition": "Owner confirms scoped recovery"},
   "workflow": ".overdrive/evidence/workflow/T1.json"
 }
 ```
 
-Use `groom`, `plan`, `implementation`, `review`, `quality`, `handoff`, or `done` for `stage` and `pending`, `in-progress`, `blocked`, `paused`, or `done` for `status`. Add the exact candidate digest in `candidate` when available. Set `checks` to the saved check receipt if its path differs from the standard location next to the workflow receipt.
+Use `groom`, `grind`, `plan`, `implementation`, `review`, `quality`, `handoff`, or `done` for `stage` and `pending`, `in-progress`, `blocked`, `paused`, or `done` for `status`. A readiness decision can hold `grind` with `groom` as the recovery stage. Add the exact candidate digest in `candidate` when available. Set `checks` to the saved check receipt if its path differs from the standard location next to the workflow receipt.
 
-Use `done` in both fields after verifying the delivery receipt. Record `workflow`, `candidate`, and the worktree-relative `handoff` receipt path in that checkpoint. Save `commit` as soon as the Git candidate exists so a fresh session can inspect it while hosted checks are pending. Give every blocked or paused checkpoint an `owner`, `next`, and an explanation of the blocker. Older checkpoints remain readable and unverified completion claims appear for reconciliation.
+In Groom and Grind, `roadmapDraft` holds the whole-file proof of the frozen working snapshot. Use `roadmap` for the accepted revision. Overview's **Needs review** shows delivery roadmap drafts that pass the readiness check. Paper-only snapshots remain available in Roadmap history and keep their open decisions visible.
 
-Use the whole-file acceptance proof returned by `roadmap-accept` in `roadmap` when the task adopts that roadmap. An approved receipt for an earlier roadmap stays associated with its historical evidence. Live approval requires a receipt matching the bound roadmap and stops at a blocked or paused planning checkpoint. Save the whole-file `findings` proof with the reviewed candidate. [Candidate findings evidence](workflow-evidence.md#record-candidate-findings)
+Use `done` in both fields after verifying the delivery receipt. Record `workflow`, `candidate`, and the worktree-relative `handoff` receipt path in that checkpoint. Save `commit` as soon as the Git candidate exists and use `handoff / pending` while hosted checks are running. Give every hold an `owner`, `next`, `blocker`, and structured `recovery`. Older checkpoints remain readable and their unverified completion claims appear for reconciliation.
+
+Use the whole-file acceptance proof returned by `roadmap-accept` in `roadmap` when the task adopts that roadmap. An approved receipt for an earlier roadmap stays associated with its historical evidence. Live authorization requires a receipt matching the bound roadmap and respects holds at every stage. Save the whole-file `findings` proof with the reviewed candidate. [Candidate findings evidence](workflow-evidence.md#record-candidate-findings)
 
 Link the human Quality decision as a whole-file `qualityDecision` proof. The proved JSON contains `task`, `workflow`, `candidate`, `planSha256`, `termsSha256`, `outcome` (`approved` or `changes-requested`), `by`, and `reference`. The viewer reports check verification, the human decision, and Git handoff. The verifier blocks Quality and handoff on a current request for changes. [Quality verification](workflow-evidence.md#candidate-and-quality)
 

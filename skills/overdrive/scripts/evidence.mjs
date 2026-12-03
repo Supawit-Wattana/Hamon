@@ -60,8 +60,10 @@ function sectionBytes(bytes, begin, end) {
 
 export function proof(root, path, begin, end) {
   return {path, ...(begin === undefined ? {} : {begin, end}),
-    sha256: sha256(sectionBytes(readRepoFile(root, path), begin, end))};
+    sha256: sourceDigest(readRepoFile(root, path), begin, end)};
 }
+
+export const sourceDigest = (bytes, begin, end) => sha256(sectionBytes(bytes, begin, end));
 
 export function verifyProof(root, reference) {
   if (!digestPattern.test(reference?.sha256 ?? '')) throw new Error('Missing source revision digest');
@@ -565,7 +567,7 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
     ...(current ? {schemaVersion: record.schemaVersion} : {})}));
 }
 
-function reviewedRoadmap(root, roadmap) {
+export function reviewedRoadmap(root, roadmap) {
   const canonical = roadmapSourceModel(root, roadmap.source);
   const reviewed = embeddedSnapshot(verifyProof(root, roadmap.artifact), 'roadmap-data');
   if (roadmap.artifact.begin !== undefined || roadmap.artifact.end !== undefined ||
@@ -696,5 +698,6 @@ export function checkApprovals(root, record, {live = false} = {}) {
   if (metrics?.size) Object.defineProperty(approved, 'metrics', {value: metrics});
   if (designApproval) Object.defineProperty(approved, 'designArtifact', {value: designApproval.artifact});
   Object.defineProperty(approved, 'acceptance', {value: task.acceptance});
+  Object.defineProperty(approved, 'roadmapModel', {value: reviewed});
   return approved;
 }

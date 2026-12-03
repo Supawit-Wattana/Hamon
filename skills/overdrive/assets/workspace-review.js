@@ -484,7 +484,7 @@
       if (!checkpoint) return element('p', 'ov-home-empty', 'No current workspace task recorded.');
       const task = roadmap?.nodes.find(node => node.id === checkpoint.id);
       const statuses = {pending: 'Pending', 'in-progress': 'In progress', blocked: 'Blocked', paused: 'Paused', done: 'Done (recorded)'};
-      const stages = {groom: 'Groom', plan: 'Plan', implementation: 'Implementation', review: 'Review',
+      const stages = {groom: 'Groom', grind: 'Grind', plan: 'Plan', implementation: 'Implementation', review: 'Review',
         quality: 'Quality', handoff: 'Handoff', done: 'Done'};
       const status = statuses[checkpoint.status] || (task ? task.state + ' in ' + roadmap.version : 'Status not recorded');
       const action = checkpoint.stage === 'plan' && plan ? {tab: 'plan', revision: plan.id,
@@ -494,8 +494,10 @@
         task ? {tab: 'roadmap', revision: roadmap.id, node: task.id, action: 'Open task'} : {};
       const details = [
         ['Stage', stages[checkpoint.stage]], ['Owner', checkpoint.owner || task?.owner], ['Blocker', checkpoint.blocker],
+        ['Recovery stage', stages[checkpoint.recovery?.stage]], ['Recovery rule', checkpoint.recovery?.rule],
+        ['Unblock condition', checkpoint.recovery?.condition],
         ['Next action', checkpoint.next], ['Quality', architecture?.qualityStatus],
-        ['Git handoff', architecture?.handoff || architecture?.handoffStatus],
+        ['Git handoff', checkpoint.handoff || (!checkpoint.path && (architecture?.handoff || architecture?.handoffStatus))],
         ['Architecture', checkpoint.candidate && !architecture ? 'No saved brief matches this checkpoint candidate.' : undefined],
       ].filter(([, value]) => value);
       return overviewRow({type: checkpoint.path ? 'Task checkpoint' : checkpoint.guarded ? 'Active task' : 'Roadmap',
@@ -727,10 +729,12 @@
       return Array.from(Map.groupBy(snapshots, item => item[key]).values(), ([first]) => first);
     }
     function mapReviewQueue() {
+      const closed = new Set(evidence.closedTasks);
       const roadmap = latestBy(states.roadmap.snapshots.filter(item => item.status === 'Draft'), 'group');
-      const plan = latestBy(states.plan.snapshots, 'task').filter(item => item.status === 'Draft');
+      const plan = latestBy(states.plan.snapshots, 'task').filter(item => item.status === 'Draft' && !closed.has(item.task));
       const design = latestBy(states.design.snapshots, 'group')
-        .filter(item => ['In review', 'Changes requested', 'Reviewer mismatch', 'Source unverified', 'Trace unverified'].includes(item.status));
+        .filter(item => !closed.has(item.task) &&
+          ['In review', 'Changes requested', 'Reviewer mismatch', 'Source unverified', 'Trace unverified'].includes(item.status));
       const latestPlans = latestBy(states.infrastructure.snapshots.filter(item => item.scope && item.sources.plan), 'scope');
       const infrastructure = latestPlans.filter(item => item.planReadiness ||
         (item.hasChanges && item.qualityStatus !== 'Approved' && !item.handoff));
@@ -745,20 +749,22 @@
       const current = roadmap.snapshots.find(item => item.id === evidence.governingRoadmap);
       const checkpoint = evidence.currentTask;
       const currentPlan = states.plan.snapshots.find(item => item.id === checkpoint?.plan);
+      const taskRoadmap = roadmap.snapshots.find(item => item.id === checkpoint?.revision) ?? current;
       const {roadmap: drafts, plan: draftPlans, design: designs, infrastructure, activeCandidate, latestPlans} = mapReviewQueue();
-      const architecture = activeCandidate || states.architecture.snapshots.find(item => item.phase !== 'implementation' && !item.handoff);
+      const architecture = activeCandidate || states.architecture.snapshots.find(item => item.phase !== 'implementation' &&
+        !item.handoff && !evidence.closedTasks?.includes(item.task));
       const local = states.infrastructure.snapshots.some(item => item.scope);
 
       part('title').textContent = 'Review overview';
       part('context').textContent = local ? 'Saved workspace evidence and local IaC snapshots' : 'Saved workspace evidence';
       const currentSection = element('section', 'ov-home-section ov-home-feature');
       const currentPanel = element('div', 'ov-panel');
-      currentPanel.append(currentTaskRow(checkpoint, current, activeCandidate, currentPlan));
+      currentPanel.append(currentTaskRow(checkpoint, taskRoadmap, activeCandidate, currentPlan));
       currentSection.append(element('h2', '', 'Current task'), currentPanel);
 
       const pending = element('section', 'ov-home-section');
       const pendingPanel = element('div', 'ov-panel ov-review-queue');
-      for (const draft of drafts) pendingPanel.append(overviewRow({
+      for (const draft of drafts.filter(item => !item.paperOnly && item.reviewReady !== false)) pendingPanel.append(overviewRow({
         type: 'Roadmap', title: draft.label, context: snapshotLabel(draft), evidence: draft.note,
         status: draft.status, kind: draft.kind, tab: 'roadmap', revision: draft.id, action: 'Review roadmap',
       }));
@@ -1131,7 +1137,8 @@
     }
     function showRoadmapTask(pane, snapshot, task, historical) {
       pane.append(element('code', '', task.id), element('h3', '', task.name), element('p', '', task.summary));
-      pane.append(facts([['Status at review', task.state], ['Owner', task.owner], ['Priority', task.priority]]));
+      pane.append(facts([['Status at review', task.state], ['Owner', task.owner], ['Priority', task.priority],
+        ['Coarse card', task.coarseCard], ['Estimate', task.estimateMinutes && task.estimateMinutes + ' min']]));
       if (task.blocker) {
         const blocker = element('section', 'ov-review-callout');
         blocker.append(element('h3', '', 'What is blocking it'), element('p', '', task.blocker));

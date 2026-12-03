@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
@@ -60,12 +61,13 @@ function fixture(t) {
       'csv-scenarios': {command: 'node --test'}, review: {reviewer: 'Owner'},
     }, testPaths: ['tests'], productionPaths: ['src']}};
   const save = () => write('receipt.json', record);
+  const terms = () => reviewedTermsDigest(cwd, record);
   const approve = () => {
     save();
-    record.plan.approval.termsSha256 = run('terms', 'receipt.json').sha256;
+    record.plan.approval.termsSha256 = record.schemaVersion === 5 ? run('terms', 'receipt.json').sha256 : terms();
     save();
   };
-  return {run, node, write, read: path => readFileSync(join(cwd, path), 'utf8'), record, save, approve, freeze, rules};
+  return {run, node, write, read: path => readFileSync(join(cwd, path), 'utf8'), record, save, approve, terms, freeze, rules};
 }
 
 test('binds each task’s accepted Quality timing to its plan and requires a local exit verifier', t => {
@@ -73,11 +75,11 @@ test('binds each task’s accepted Quality timing to its plan and requires a loc
   delete f.record.quality.verifiers['csv-scenarios'];
   f.record.quality.checks = ['review'];
   f.save();
-  assert.throws(() => f.run('terms', 'receipt.json'), /missing required Quality check.*csv-scenarios/i);
+  assert.throws(f.terms, /missing required Quality check.*csv-scenarios/i);
   f.record.quality.checks.unshift('csv-scenarios');
   f.record.quality.verifiers['csv-scenarios'] = {job: 'hosted job'};
   f.save();
-  assert.throws(() => f.run('terms', 'receipt.json'), /csv-scenarios.*local command/i);
+  assert.throws(f.terms, /csv-scenarios.*local command/i);
   f.record.quality.verifiers['csv-scenarios'] = {command: 'node --test'};
   f.approve();
   assert.deepEqual(f.run('approval', 'receipt.json').implementationChecks, ['csv-scenarios']);
@@ -229,6 +231,12 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.write(checks, [local, review].map(item => ({...item, source: f.run('proof', item.reference)})));
   assert.equal(f.run('implementation-exit', workflowPath, checks).ready, true);
   assert.throws(() => f.run('quality', workflowPath, checks), /candidate architecture review/i);
+  const taskFile = '.overdrive/tasks/T1.md';
+  const reviewing = {schemaVersion: 3, stage: 'review', status: 'in-progress', workflow: workflowPath, candidate, checks};
+  f.write(taskFile, '```overdrive-checkpoint\n' + JSON.stringify({...reviewing, stage: 'implementation'}) + '\n```\n');
+  f.write('transition.json', {expected: f.run('proof', taskFile).sha256, checkpoint: reviewing});
+  const enterReview = () => f.run('save-checkpoint', 'T1', 'transition.json');
+  assert.throws(enterReview, /candidate architecture review/i);
   const blueprintPage = f.read(reviewPage);
   const candidatePath = '.overdrive/evidence/architecture-review/T1/candidate/index.html';
   f.write('map.json', {...model, changes: [{path: 'tests/new.mjs', status: 'added'}],
@@ -237,6 +245,10 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.node(arch, 'map.json', candidatePath);
   f.record.architecture.candidate = f.run('proof', candidatePath);
   f.write(workflowPath, f.record);
+  f.write(reviewPage, blueprintPage);
+  assert.throws(enterReview, /Review UI.*candidate/i);
+  f.node(refresh);
+  assert.equal(enterReview().stage, 'review');
   assert.throws(() => f.run('quality', workflowPath, checks), /missing.*findings/i);
   const findingsPath = '.overdrive/evidence/workflow/T1-findings.json';
   f.write(findingsPath, {task: 'T1', workflow: workflowPath, candidate,
@@ -291,10 +303,10 @@ test('v3 approval binds the frozen named-test threshold and approved RED asserti
     assertions: {CSV1: {path: 'tests/csv.test.mjs', expected: 'rows'}}};
   f.record.quality.testTargets = {'csv-scenarios': {scenarios: {ids: ['CSV1', 'CSV2'], minimumPassed: 1}}};
   f.save();
-  assert.throws(() => f.run('terms', 'receipt.json'), /test targets do not match/i);
+  assert.throws(f.terms, /test targets do not match/i);
   f.record.quality.testTargets['csv-scenarios'].scenarios.minimumPassed = 2;
   f.save();
-  assert.throws(() => f.run('terms', 'receipt.json'), /Quality decision reviewer does not match/i);
+  assert.throws(f.terms, /Quality decision reviewer does not match/i);
   f.record.quality.decisionBy = 'Owner';
   f.approve();
   assert.deepEqual(f.run('approval', 'receipt.json').testRed, f.record.quality.red);

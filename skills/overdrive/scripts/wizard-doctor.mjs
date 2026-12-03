@@ -70,6 +70,7 @@ function summarizeCheckpoint(checkpoint) {
       id: checkpoint.task.id, path: checkpoint.task.path, stage: checkpoint.task.stage,
       status: checkpoint.task.status, owner: checkpoint.task.owner, next: checkpoint.task.next,
       blocker: checkpoint.task.blocker, issue: checkpoint.task.issue,
+      recovery: checkpoint.task.recovery, closure: checkpoint.task.closure,
     },
     unfinished: checkpoint.unfinishedCount, ready: checkpoint.readyCount,
     awaitingRoadmapDecision: checkpoint.awaitingRoadmapDecisionCount,

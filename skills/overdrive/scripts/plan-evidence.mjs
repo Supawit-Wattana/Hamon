@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkApprovals, checkRoadmapApproval, gitBase, qualitySchedule, reviewedPlanTerms, verifyProof } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
+import { checkpointHold } from './task-checkpoint.mjs';
 import { checkedApproval } from './workflow.mjs';
 
 const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -136,11 +137,13 @@ function planReadiness(root, record, snapshot, checkpoint, active, currentBase) 
   if (snapshot.status !== 'Approved') {
     return {readiness: snapshot.status === 'Draft' ? 'Awaiting approval' : 'Unverified', readinessReason: snapshot.issue};
   }
-  if (!active || checkpoint?.stage === 'done') return {readiness: 'Historical'};
-  if (checkpoint?.status === 'paused' || checkpoint?.status === 'blocked') {
+  if (!active || checkpoint?.stage === 'done' || checkpoint?.closure) return {readiness: 'Historical'};
+  const hold = checkpointHold(checkpoint);
+  if (hold) {
     return {readiness: checkpoint.status === 'paused' ? 'Paused' : 'Blocked',
-      readinessReason: checkpoint.blocker || checkpoint.next};
+      readinessReason: hold};
   }
+  if (checkpoint?.stage === 'grind') return {readiness: 'Refining roadmap'};
   if (checkpoint?.stage === 'handoff') return {readiness: 'Handoff'};
   try {
     const approved = checkedApproval(root, record, {workflow: snapshot.id});

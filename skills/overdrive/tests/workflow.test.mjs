@@ -115,6 +115,31 @@ function saveCheckpoint(f, id, fields = {}) {
       stage: 'review', status: 'in-progress', owner: 'Human', next: 'Review the map', ...fields}) + '\n```\n');
 }
 
+test('checkpoint writer preserves the stage, checks concurrency and removes superseded work from the queue', t => {
+  const f = fixture(t);
+  saveCheckpoint(f, 'T1', {stage: 'quality'});
+  const file = '.overdrive/tasks/T1.md';
+  const update = (checkpoint, expected = f.run('proof', file).sha256) => {
+    f.write('checkpoint.json', {expected, checkpoint});
+    return f.run('save-checkpoint', 'T1', 'checkpoint.json');
+  };
+  const hold = {schemaVersion: 3, stage: 'quality', status: 'paused', owner: 'Mina', next: 'Approve revised plan',
+    blocker: 'CSV contract changed', recovery: {stage: 'plan', rule: 'CSV-RANGE', condition: 'Approved revised plan'}};
+  assert.throws(() => update({...hold, stage: 'plan'}), /backward/i);
+  assert.throws(() => update({...hold, recovery: undefined}), /recovery/i);
+  const previous = f.run('proof', file).sha256;
+  assert.equal(update(hold).stage, 'quality');
+  assert.throws(() => update(hold, previous), /changed/i);
+  assert.deepEqual(f.run('checkpoint', 'T1').task.recovery, hold.recovery);
+  assert.match(readFileSync(join(f.cwd, file), 'utf8'), /Archived detail/);
+  assert.throws(() => update({...hold, status: 'pending', recovery: undefined}), /resolution/i);
+  assert.throws(() => update({...hold, stage: 'handoff'}), /hold|paused/i);
+  const closure = {kind: 'superseded', by: 'Mina', reference: 'Owner decision', replacement: 'T2'};
+  assert.deepEqual(update({...hold, closure}).closure, closure);
+  assert.deepEqual(f.run('checkpoint').unfinished, []);
+  assert.equal(f.run('checkpoint').task, null);
+});
+
 test('summarizes one checkpoint with verified approval and candidate without emitting historical detail', t => {
   const f = fixture(t);
   const path = '.overdrive/evidence/workflow/T1.json';
@@ -169,7 +194,8 @@ test('compact checkpoint comparison preserves CSV and cross-component workflow d
         }
         let separateTermsBytes = 0;
         if (full.approval.state === 'verified') {
-          const approvalText = f.invoke(workflow, 'approval', workflowPath);
+          const approvalText = f.invoke(workflow, 'approval', workflowPath,
+            ...(full.task.stage === 'done' ? ['--historical'] : []));
           const approved = JSON.parse(approvalText);
           assert.deepEqual(compact.terms, {roadmap: record.roadmap.source, plan: record.plan.source,
             termsSha256: approved.termsSha256, acceptance, scope: approved.scope, endpoint: record.plan.endpoint});
@@ -344,6 +370,22 @@ test('requires the approved hosted endpoint before unblocking a dependent task',
   endpoint.state = 'merged';
   endpoint.mergeCommit = 'a'.repeat(40);
   saveHandoff();
+  assert.throws(() => f.run('handoff', 'handoff.json'), /merge.*(commit|result)/i);
+  f.write('integrated.txt', 'Changed during integration');
+  f.git('add', 'integrated.txt');
+  f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'integration');
+  endpoint.mergeCommit = f.git('rev-parse', 'HEAD').toString().trim();
+  saveHandoff();
+  assert.throws(() => f.run('handoff', 'handoff.json'), /merge.*(tree|content|result)/i);
+  const merged = f.run('merge-candidate', 'task.json', delivered.commit, endpoint.mergeCommit);
+  assert.equal(merged.sameTree, false);
+  const check = {id: 'tests', outcome: 'passed', candidate: merged.digest, reference: 'integration result'};
+  f.write('integration-result.json', {...check, command: 'fixture tests', exitCode: 0, result: 'Integrated tests passed'});
+  f.write('integration-checks.json', [{...check, source: f.run('proof', 'integration-result.json')}]);
+  f.write('handoff.json', {...f.read('handoff.json'), integration: {checks: f.run('proof', 'integration-checks.json')}});
+  assert.equal(f.run('handoff', 'handoff.json').mergeCommit, endpoint.mergeCommit);
+  endpoint.mergeCommit = delivered.commit;
+  saveHandoff();
   assert.equal(f.run('handoff', 'handoff.json').reference, endpoint.reference);
 
   f.write('plan-two.md', 'Plan for the dependent task');
@@ -405,7 +447,7 @@ test('pre-commit verifies the staged candidate before PR-only CI exists', t => {
   assert.throws(() => f.run('quality', workflowPath, 'checks.json', 'index'), /missing.*pr-ci/i);
   f.git('-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'candidate');
   const commit = f.git('rev-parse', 'HEAD').toString().trim();
-  saveCheckpoint(f, 'T1', {schemaVersion: 2, stage: 'handoff', status: 'blocked', workflow: workflowPath,
+  saveCheckpoint(f, 'T1', {schemaVersion: 2, stage: 'handoff', status: 'pending', workflow: workflowPath,
     candidate: current.digest, commit, next: 'Wait for required CI'});
   const resumed = f.run('checkpoint', 'T1');
   assert.deepEqual(resumed.candidate, {state: 'current', view: 'commit', commit});

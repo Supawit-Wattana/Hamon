@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = new URL('../scripts/workflow.mjs', import.meta.url);
 const buildRoadmap = new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url);
@@ -21,6 +22,7 @@ function fixture(t, {git = true} = {}) {
   const node = (script, ...args) => execFileSync(process.execPath, [fileURLToPath(script), ...args],
     {cwd, encoding: 'utf8', stdio: 'pipe'});
   const run = (...args) => JSON.parse(node(workflow, ...args));
+  const terms = record => reviewedTermsDigest(cwd, record);
   function write(path, data) {
     mkdirSync(dirname(join(cwd, path)), {recursive: true});
     writeFileSync(join(cwd, path), typeof data === 'string' ? data : JSON.stringify(data));
@@ -31,11 +33,12 @@ function fixture(t, {git = true} = {}) {
   write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['docs/*-test.md'], production_patterns: ['src/**']});
   const task = (id, overrides = {}) => ({id, title: id, summary: 'Report fixture', owner: 'Owner', priority: 'normal',
     status: 'ready', dependencies: [], acceptance: ['Verify report'], ...overrides});
-  function draft(version, round, tasks = [task('T1')], group = 'reports', {legacy = false, projected = tasks, paperOnly} = {}) {
+  function draft(version, round, tasks = [task('T1')], group = 'reports',
+    {legacy = false, projected = tasks, paperOnly, decisions = [], refinement, promotes} = {}) {
     const sourcePath = group + '-' + version + '.md';
     const model = {title: 'Reports', summary: 'Draft ' + round, version,
       state: 'proposed', git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['Reports'], out: []},
-      tasks, decisions: [], gates: {approve: [rule], quality: [rule]}, paperOnly};
+      tasks, decisions, gates: {approve: [rule], quality: [rule]}, paperOnly, refinement, promotes};
     write(sourcePath, '# Report draft ' + round + '\n' + (legacy ? '' :
       '\n```overdrive-roadmap\n' + JSON.stringify(model) + '\n```\n'));
     const source = run('proof', sourcePath);
@@ -58,7 +61,7 @@ function fixture(t, {git = true} = {}) {
       quality: {checks: ['review'], verifiers: {review: {reviewer: 'Owner'}},
         testPaths: [], productionPaths: [], nonCodePaths: ['docs']}};
     write(file, record);
-    record.plan.approval.termsSha256 = run('terms', file).sha256;
+    record.plan.approval.termsSha256 = terms(record);
     write(file, record);
     return record;
   }
@@ -76,7 +79,7 @@ function fixture(t, {git = true} = {}) {
       tool_input: {command: '*** Begin Patch\n*** Add File: docs/example-test.md\n+# Test\n*** End Patch'}});
     return JSON.parse(execFileSync('python3', ['-B', guardrail], {cwd, input, stdio: 'pipe', encoding: 'utf8'}));
   }
-  return {run, write, task, draft, accept, approve, checkpoint, view, attemptEdit};
+  return {run, terms, write, task, draft, accept, approve, checkpoint, view, attemptEdit};
 }
 
 test('a planning pause stops old approval, activation, and candidate verification', t => {
@@ -92,10 +95,220 @@ test('a planning pause stops old approval, activation, and candidate verificatio
   assert.equal(plan.readinessReason, 'Awaiting the amended plan');
 });
 
+test('paper-only CSV cards refine through Grind and reopen Groom while the saved stage stays forward-only', t => {
+  const f = fixture(t);
+  const taskFile = '.overdrive/tasks/T1.md';
+  const coarseDraft = f.draft('R1', 1, [f.task('T1', {status: 'proposed', acceptance: []}),
+    f.task('T2', {status: 'proposed', acceptance: []})], 'reports', {paperOnly: true});
+  const coarse = coarseDraft.artifact;
+  assert.throws(() => f.accept(coarseDraft), /refine.*coarse/i);
+  assert.equal(f.view().roadmap.find(item => item.version === 'R1').reviewReady, false);
+  const fine = [f.task('T1', {status: 'proposed', acceptance: ['Include both UTC boundaries'], estimateMinutes: 30}),
+    f.task('T3', {status: 'proposed', acceptance: ['Preserve the region filter'], estimateMinutes: 20}),
+    f.task('T2', {status: 'proposed', acceptance: ['Preserve the CSV header'], estimateMinutes: 15})];
+  const cards = [{from: 'T1', tasks: ['T1', 'T3']}, {from: 'T2', tasks: ['T2']}];
+  const refinement = {from: coarse, cards};
+  const save = (stage, binding, fields = {}) => {
+    let expected = null;
+    try { expected = f.run('proof', taskFile).sha256; } catch { /* A new task has no record. */ }
+    f.write('checkpoint.json', {expected, checkpoint: {schemaVersion: 3, status: 'in-progress', stage, ...binding, ...fields}});
+    return f.run('save-checkpoint', 'T1', 'checkpoint.json');
+  };
+  save('groom', {roadmapDraft: coarse});
+  assert.equal(save('grind', {roadmapDraft: coarse}).stage, 'grind');
+  assert.throws(() => save('plan', {roadmapDraft: coarse}), /paper-only|refined|working roadmap/i);
+  assert.throws(() => f.accept(f.draft('R2', 1, fine, 'reports', {paperOnly: true,
+    refinement: {from: coarse, cards: [cards[0]]}})), /every coarse card/i);
+  const decisions = [{title: 'Date precision', question: 'Which precision applies?', owner: 'Owner', tasks: ['T3']}];
+  const blockedDraft = f.draft('R2', 2, fine, 'reports', {paperOnly: true, refinement, decisions});
+  assert.throws(() => f.accept(blockedDraft), /open.*decision/i);
+  const blocked = blockedDraft.artifact;
+  const ready = fine.map(task => ({...task, status: 'ready'}));
+  assert.throws(() => f.accept(f.draft('R3', 1, ready, 'reports', {promotes: blocked})), /open.*decision/i);
+  const hold = {status: 'paused', owner: 'Owner', next: 'Confirm date precision', blocker: 'Precision affects T3',
+    recovery: {stage: 'groom', rule: 'Date precision', condition: 'Owner confirms UTC precision'}};
+  assert.equal(save('grind', {roadmapDraft: blocked}, hold).stage, 'grind');
+  assert.throws(() => save('groom', {roadmapDraft: blocked}, hold), /backward/i);
+  const {task} = f.run('checkpoint', 'T1');
+  assert.equal(task.recovery.stage, 'groom');
+  const review = f.view();
+  assert.equal(review.currentTask.stage, 'grind');
+  assert.equal(review.roadmap.find(item => item.version === 'R2' && item.id === blocked.path).reviewReady, false);
+  const region = review.roadmap.find(item => item.version === 'R2').nodes.find(node => node.id === 'T3');
+  assert.equal(region.coarseCard, 'T1');
+  assert.equal(region.estimateMinutes, 20);
+  const refined = f.draft('R2', 3, fine, 'reports', {paperOnly: true, refinement}).artifact;
+  assert.throws(() => f.accept(f.draft('R4', 1, ready.map(task => task.id === 'T3' ?
+    {...task, acceptance: ['Change region behavior']} : task), 'reports', {promotes: refined})), /exact.*refined/i);
+  const deliveryDraft = f.draft('R4', 2, ready, 'reports', {promotes: refined});
+  assert.equal(f.view().roadmap.find(item => item.id === deliveryDraft.artifact.path).reviewReady, true);
+  const delivery = f.accept(deliveryDraft);
+  assert.throws(() => save('grind', {roadmap: delivery}, hold), /bind the exact refined/i);
+  save('grind', {roadmapDraft: refined}, hold);
+  const resolutionFile = '.overdrive/evidence/recovery/CSV.json';
+  f.write(resolutionFile, {task: 'T1', checkpointSha256: f.run('proof', taskFile).sha256, outcome: 'resolved',
+    by: 'Owner', reference: 'Accepted UTC precision'});
+  save('grind', {roadmap: delivery}, {resolution: f.run('proof', resolutionFile)});
+  assert.equal(save('plan', {roadmap: delivery}).stage, 'plan');
+});
+
+test('a delivery-stage hold blocks authorization while Review retains the saved approval', t => {
+  const f = fixture(t);
+  f.approve(f.draft('R1', 1));
+  f.run('activate', path);
+  for (const stage of ['implementation', 'review', 'quality', 'handoff']) {
+    f.checkpoint({workflow: path, stage, status: 'paused', owner: 'Owner', next: 'Review the recovery',
+      blocker: 'Decision pending'});
+    const [plan] = f.view().plan;
+    assert.equal(plan.status, 'Approved');
+    assert.equal(plan.readiness, 'Paused');
+    assert.throws(() => f.run('approval', path), /delivery.*paused/i);
+    assert.throws(() => f.run('activate', path), /delivery.*paused/i);
+    assert.match(JSON.stringify(f.attemptEdit()), /delivery.*paused/i);
+  }
+});
+
+test('an amended live checkpoint keeps an earlier handoff historical', t => {
+  const f = fixture(t);
+  const accepted = f.draft('R1', 1);
+  f.accept(accepted);
+  f.approve(accepted);
+  const {digest: candidate} = f.run('candidate', path);
+  const check = {id: 'review', candidate, outcome: 'passed', reference: 'result.json'};
+  f.write(check.reference, {...check, reviewer: 'Owner', result: 'Review checklist passed'});
+  f.write('checks.json', [{...check, source: f.run('proof', check.reference)}]);
+  const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
+  f.write(handoff, {workflow: path, candidate, checks: 'checks.json'});
+  const amendment = f.accept(f.draft('R2', 1));
+  f.checkpoint({schemaVersion: 2, workflow: path, candidate, stage: 'handoff', status: 'paused', roadmap: amendment,
+    owner: 'Owner', next: 'Approve a plan for R2', blocker: 'R2 changes delivery terms'});
+  assert.equal(f.run('handoff', handoff).completed, true);
+  const status = f.run('checkpoint', 'T1');
+  assert.equal(status.handoff.state, 'unverified');
+  assert.match(status.handoff.reason, /roadmap/i);
+  assert.ok(!status.syncIssues.some(issue => issue.message.includes('verified handoff is ahead')));
+});
+
+test('CSV delivery holds at Quality, records the owner decision, and completes on current evidence', t => {
+  const f = fixture(t);
+  const road = f.draft('R1', 1);
+  const roadmap = f.accept(road);
+  f.approve(road);
+  const taskFile = '.overdrive/tasks/T1.md';
+  const checks = '.overdrive/evidence/workflow/T1-checks.json';
+  const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
+  let expected = null;
+  let fields = {schemaVersion: 3, status: 'in-progress', roadmap};
+  function save(stage, updates = {}) {
+    const checkpoint = {...fields, ...updates, stage};
+    f.write('checkpoint.json', {expected, checkpoint});
+    const saved = f.run('save-checkpoint', 'T1', 'checkpoint.json');
+    expected = saved.checkpointSha256;
+    fields = checkpoint;
+    return saved;
+  }
+  save('groom');
+  assert.throws(() => save('implementation', {workflow: path}), /skip a stage/i);
+  save('plan');
+  save('plan', {workflow: path});
+  assert.throws(() => save('implementation'), /activate.*required guardrail/i);
+  f.run('activate', path);
+  save('implementation');
+  f.write('docs/export.md', 'Include both UTC date boundaries.');
+  const {digest: candidate} = f.run('candidate', path);
+  save('review', {candidate, checks});
+  save('quality');
+  f.write(checks, []);
+  assert.throws(() => save('handoff'), /missing.*review/i);
+  save('quality', {status: 'paused', owner: 'Owner', blocker: 'End-date check failed', next: 'Confirm recovery',
+    recovery: {stage: 'implementation', rule: 'CSV-RANGE', condition: 'Owner authorizes the agreed fix'}});
+  assert.equal(f.run('checkpoint', 'T1').task.stage, 'quality');
+  const resolutionPath = '.overdrive/evidence/recovery/T1.json';
+  f.write(resolutionPath, {task: 'T1', checkpointSha256: f.run('proof', taskFile).sha256, outcome: 'resolved',
+    by: 'Other', reference: 'Decision on CSV end-date behavior'});
+  const clear = () => save('quality', {status: 'in-progress', recovery: undefined, blocker: undefined,
+    resolution: f.run('proof', resolutionPath)});
+  assert.throws(clear, /decision owner/i);
+  f.write(resolutionPath, {task: 'T1', checkpointSha256: expected, outcome: 'resolved', by: 'Owner', reference: 'Approved recovery'});
+  clear();
+  const result = {id: 'review', candidate, outcome: 'passed', reference: 'result.json'};
+  f.write(result.reference, {...result, reviewer: 'Owner', result: 'Both UTC date boundaries pass'});
+  f.write(checks, [{...result, source: f.run('proof', result.reference)}]);
+  save('handoff', {status: 'pending'});
+  assert.throws(() => save('done', {status: 'done', handoff}), /verified current handoff/i);
+  f.write('docs/export.md', 'Refreshed candidate for both UTC date boundaries.');
+  const replacement = f.run('candidate', path).digest;
+  const replacementResult = {...result, candidate: replacement, reference: 'replacement-review.json'};
+  f.write(replacementResult.reference, {...replacementResult, reviewer: 'Owner', result: 'Refreshed export passed'});
+  const replacementChecks = '.overdrive/evidence/workflow/T1-replacement-checks.json';
+  f.write(replacementChecks, [{...replacementResult, source: f.run('proof', replacementResult.reference)}]);
+  f.write(handoff, {workflow: path, candidate: replacement, checks: replacementChecks});
+  assert.throws(() => save('done', {status: 'done', handoff, candidate: replacement, checks: replacementChecks}),
+    /save.*candidate.*handoff/i);
+  f.write('docs/export.md', 'Include both UTC date boundaries.');
+  f.write(handoff, {workflow: path, candidate, checks});
+  save('done', {status: 'done', handoff});
+  assert.equal(f.run('checkpoint', 'T1').handoff.state, 'verified');
+});
+
+test('Review holds the current candidate when its reviewer requests changes', t => {
+  const f = fixture(t);
+  const record = f.approve(f.draft('R1', 1));
+  const {digest: candidate} = f.run('candidate', path);
+  const decisionPath = '.overdrive/evidence/workflow/T1-decision.json';
+  f.write(decisionPath, {task: 'T1', workflow: path, candidate, planSha256: record.plan.source.sha256,
+    termsSha256: record.plan.approval.termsSha256, outcome: 'changes-requested', by: 'Owner', reference: 'Revise export'});
+  f.checkpoint({stage: 'review', workflow: path, candidate, qualityDecision: f.run('proof', decisionPath)});
+  f.write('checkpoint.json', {expected: f.run('proof', '.overdrive/tasks/T1.md').sha256,
+    checkpoint: {schemaVersion: 3, stage: 'quality', status: 'in-progress', workflow: path, candidate}});
+  assert.throws(() => f.run('save-checkpoint', 'T1', 'checkpoint.json'), /changes requested/i);
+  assert.equal(f.run('checkpoint', 'T1').task.stage, 'review');
+});
+
+test('a worktree handoff requires every Quality check before promotion', t => {
+  const f = fixture(t);
+  const record = f.approve(f.draft('R1', 1));
+  record.quality.checks.push('hosted');
+  record.quality.verifiers.hosted = {job: 'Hosted export check'};
+  record.plan.approval.termsSha256 = f.terms(record);
+  f.write(path, record);
+  const {digest: candidate} = f.run('candidate', path);
+  const check = {id: 'review', candidate, outcome: 'passed', reference: 'review.json'};
+  f.write(check.reference, {...check, reviewer: 'Owner', result: 'Reviewed the exact export'});
+  const checks = '.overdrive/evidence/workflow/T1-checks.json';
+  f.write(checks, [{...check, source: f.run('proof', check.reference)}]);
+  f.checkpoint({stage: 'quality', workflow: path, candidate, checks});
+  f.write('checkpoint.json', {expected: f.run('proof', '.overdrive/tasks/T1.md').sha256,
+    checkpoint: {schemaVersion: 3, stage: 'handoff', status: 'pending', workflow: path, candidate, checks}});
+  assert.throws(() => f.run('save-checkpoint', 'T1', 'checkpoint.json'), /missing.*hosted/i);
+  assert.equal(f.run('checkpoint', 'T1').task.stage, 'quality');
+});
+
+test('checkpoint writes preserve a proved plan section and reject edits to a whole-file approval', t => {
+  const f = fixture(t);
+  const record = f.approve(f.draft('R1', 1));
+  const file = '.overdrive/tasks/T1.md';
+  f.write(file, '<!-- plan:start -->\nApproved export plan\n<!-- plan:end -->\n');
+  function bind(source) {
+    record.plan.source = source;
+    record.plan.approval.sha256 = source.sha256;
+    record.plan.approval.termsSha256 = f.terms(record);
+    f.write(path, record);
+  }
+  f.write('checkpoint.json', {expected: f.run('proof', file).sha256,
+    checkpoint: {schemaVersion: 3, stage: 'implementation', status: 'in-progress', workflow: path}});
+  bind(f.run('proof', file));
+  assert.throws(() => f.run('save-checkpoint', 'T1', 'checkpoint.json'), /change an approved source/i);
+  const source = f.run('proof', file, '<!-- plan:start -->', '<!-- plan:end -->');
+  bind(source);
+  assert.equal(f.run('save-checkpoint', 'T1', 'checkpoint.json').stage, 'implementation');
+  assert.deepEqual(f.run('proof', file, source.begin, source.end), source);
+});
+
 test('paper-only roadmap and plan terms prevent delivery until exact promotion', t => {
   const f = fixture(t);
   const paper = f.draft('R1', 1, [f.task('T1', {status: 'proposed'})], 'reports', {paperOnly: true});
-  f.accept(paper);
+  assert.throws(() => f.accept(paper), /refine.*coarse/i);
   f.approve(paper);
   assert.equal(f.view().roadmap[0].paperOnly, true);
   assert.throws(() => f.run('approval', path), /paper-only roadmap/i);
@@ -104,7 +317,7 @@ test('paper-only roadmap and plan terms prevent delivery until exact promotion',
   const record = f.approve(delivery, revisedPath);
   record.plan.paperOnly = true;
   f.write(revisedPath, record);
-  const paperTerms = f.run('terms', revisedPath).sha256;
+  const paperTerms = f.terms(record);
   assert.notEqual(paperTerms, record.plan.approval.termsSha256);
   record.plan.approval.termsSha256 = paperTerms;
   f.write(revisedPath, record);
@@ -114,7 +327,7 @@ test('paper-only roadmap and plan terms prevent delivery until exact promotion',
   delete record.plan.paperOnly;
   f.write(revisedPath, record);
   assert.throws(() => f.run('approval', revisedPath), /stale approval/i);
-  record.plan.approval.termsSha256 = f.run('terms', revisedPath).sha256;
+  record.plan.approval.termsSha256 = f.terms(record);
   f.write(revisedPath, record);
   assert.equal(f.run('approval', revisedPath).plan, 'P2');
   assert.equal(f.view().plan.find(plan => plan.id === revisedPath).readiness, 'Ready to implement');

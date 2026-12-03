@@ -46,6 +46,14 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
       owner: 'Other reviewer', tasks: [tasks[0].id]}]});
   run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'other-roadmap.json',
     '.overdrive/evidence/roadmap-review/other-reports/R1/index.html');
+  const ready = {title: 'Ready reports', summary: 'Export daily reports', version: 'R1', state: 'proposed',
+    scope: {in: ['Daily report export'], out: []}, git: {endpoint: 'Local commit', state: 'proposed'},
+    gates: {approve: [rule], quality: [rule]}, decisions: [], tasks: [{...tasks[0], id: 'DAILY-REPORT',
+      title: 'Daily report', status: 'ready', acceptance: ['Export daily reports']}]};
+  write('ready.md', '# Daily export\n\n```overdrive-roadmap\n' + JSON.stringify(ready) + '\n```\n');
+  write('ready.json', {sourceProof: proof(cwd, 'ready.md')});
+  run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'ready.json',
+    '.overdrive/evidence/roadmap-review/ready-reports/R1/index.html');
   write('plan.json', {format_version: '1.2', applyable: false, complete: false, resource_changes: []});
   for (const stack of ['reports-east', 'reports-west', 'reports-staging']) {
     run('scripts/infrastructure-evidence.mjs', '--stack', stack, '--revision', 'I1', '--plan', 'plan.json');
@@ -67,7 +75,10 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
   await page.reload();
   assert.equal(await overview.getAttribute('aria-pressed'), 'true');
   const queue = page.getByRole('region', {name: 'Needs review', exact: true});
-  assert.equal(await queue.locator('article').count(), 5);
+  assert.equal(await queue.locator('article').count(), 4);
+  assert.equal(await queue.getByRole('button', {name: /Review roadmap/}).count(), 1);
+  assert.match(await queue.innerText(), /Ready reports/);
+  assert.doesNotMatch(await queue.innerText(), /Other reports|Blocked report/);
   assert.equal(await queue.evaluate(node => getComputedStyle(node).overflowX), 'auto');
   assert.ok(await queue.evaluate(node => node.scrollWidth > node.clientWidth));
   assert.ok(await queue.evaluate(node => node.scrollHeight === node.clientHeight));

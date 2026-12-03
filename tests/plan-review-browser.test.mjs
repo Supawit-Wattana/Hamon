@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { reviewedTermsDigest } from '../skills/overdrive/scripts/evidence.mjs';
 
 const skill = new URL('../skills/overdrive/', import.meta.url);
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
@@ -56,7 +57,7 @@ function workspace(t) {
     write(path, record);
     if (id === 'P1') {
       record.plan.approval = {by: 'Owner', reference: 'plan/P1', sha256: planSource.sha256,
-        roadmapSha256: roadmap.source.sha256, termsSha256: workflow('terms', path).sha256};
+        roadmapSha256: roadmap.source.sha256, termsSha256: reviewedTermsDigest(cwd, record)};
       write(path, record);
     }
   }

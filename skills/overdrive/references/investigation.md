@@ -19,7 +19,7 @@ Choose a procedure by the result needed. Use Investigation for a question about 
 
 1. Identify the observed versus expected behavior and the affected revision or environment. Reproduce it with a local test or trace when possible. Use existing logs or profiling evidence when a reproduction is impractical.
 2. Trace the first divergence along the affected path. State one falsifiable hypothesis at a time and collect the smallest observation that can support or rule it out. Keep confirmed causes separate from hypotheses.
-3. Record the reproduction or trace, the cause or remaining uncertainty, and the next action. Preserve missing prerequisites with a resume condition if blocked. A fix within scope returns to test-first implementation. Changed approved behavior returns to the Approve gate. Changed roadmap scope returns to grooming.
+3. Record the reproduction or trace, the cause or remaining uncertainty, and the next action. At a blocked boundary, keep the saved stage and ask the owner how to proceed. Use test-first delivery for a fix within scope, Approve for changed plan behavior, and Roadmap Review for changed roadmap scope. [Stage transitions](task-state.md#stage-transitions)
 
 For a live observation, record the revision, environment, trigger, time window, and expected signal. Capture the minimum useful local trace, profile, or log. For an existing capture, first match it to the reported incident and revision. Follow the operation across the relevant timestamps and boundaries. State where gaps in the capture affect the conclusion. Keep sensitive payloads out of the task record.
 

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readDesignEvidence } from '../scripts/design-evidence.mjs';
+import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
@@ -59,7 +60,7 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule], quality 
   }
   function approvePlan(path = current, receipt = record) {
     save(path, receipt);
-    receipt.plan.approval.termsSha256 = run('terms', path).sha256;
+    receipt.plan.approval.termsSha256 = reviewedTermsDigest(cwd, receipt);
     save(path, receipt);
   }
   const checkpoint = path => write('.overdrive/tasks/T1.md',
@@ -167,10 +168,10 @@ const designRule = {...rule, id: 'design-approval', tasks: ['T1'], designApprova
 test('required Design review blocks missing, rejected, mismatched, and replaced proofs', t => {
   const f = fixture(t, {approve: [designRule]});
   f.save();
-  assert.throws(() => f.run('terms', current), /required Design approval/i);
+  assert.throws(() => reviewedTermsDigest(f.cwd, f.record), /required Design approval/i);
   const verify = () => {
     f.save();
-    return f.run('terms', current);
+    return reviewedTermsDigest(f.cwd, f.record);
   };
   f.record.plan.design = f.saveDesign({outcome: 'changes-requested'});
   assert.throws(verify, /Design.*changes requested/i);
@@ -266,9 +267,9 @@ test('Design traces tie exact roadmap criteria and checks to the planned case ID
   assert.equal(f.run('approval', current).plan, 'P2');
   f.record.quality.testTargets['csv-checks'].cases.ids = ['OTHER'];
   f.save();
-  assert.throws(() => f.run('terms', current), /trace.*CSV-HEADER/i);
+  assert.throws(() => reviewedTermsDigest(f.cwd, f.record), /trace.*CSV-HEADER/i);
   f.record.quality.testTargets['csv-checks'].cases.ids = ['CSV-HEADER'];
   f.record.quality.testTargets['csv-checks'].scenarios.ids = ['OTHER'];
   f.save();
-  assert.throws(() => f.run('terms', current), /trace.*CSV-RANGE/i);
+  assert.throws(() => reviewedTermsDigest(f.cwd, f.record), /trace.*CSV-RANGE/i);
 });

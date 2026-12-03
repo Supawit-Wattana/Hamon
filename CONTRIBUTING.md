@@ -1,5 +1,7 @@
 # Contributing to Hamon Overdrive
 
+When improving the skill in this checkout, read the workspace owner's agreed directions and pending proposals in [learned.md](learned.md).
+
 ## Repository layout
 
 | Path | Purpose |

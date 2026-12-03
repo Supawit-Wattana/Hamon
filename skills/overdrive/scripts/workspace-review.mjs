@@ -15,7 +15,8 @@ import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { planReviews } from './plan-evidence.mjs';
 import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
-import { governingRoadmap, readAcceptedRoadmaps, readWorkflowRecords, roadmapOrder } from './roadmap-state.mjs';
+import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapOrder,
+  roadmapReviewBlocker, verifyRoadmapProgression } from './roadmap-state.mjs';
 import { workspaceReviewPath } from './review-page.mjs';
 import { checkedCandidate, checkHandoff, checkpointConsistency, quality } from './workflow.mjs';
 import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
@@ -185,15 +186,27 @@ function decision(value, digest) {
     ? value.by + ' · ' + value.reference : undefined;
 }
 
-function roadmapView(snapshot, accepted) {
+function roadmapView(root, snapshot, accepted) {
   const {model, path, scope, time, sha256: digest} = snapshot;
   const source = model.sourceProof;
   const reviewed = accepted.get(path)?.roadmap;
   const approval = reviewed?.artifact.sha256 === digest ? reviewed : undefined;
+  let reviewBlocker;
+  if (!approval) {
+    reviewBlocker = roadmapReviewBlocker(model);
+    if (!reviewBlocker) {
+      try { verifyRoadmapProgression(root, readRoadmapDraft(root, {path, sha256: digest})); }
+      catch (error) { reviewBlocker = error.message; }
+    }
+  }
   const tasks = new Map(model.tasks.map(task => [task.id, task]));
+  const cards = Array.isArray(model.refinement?.cards) ? model.refinement.cards : [];
+  const origins = new Map(cards.flatMap(card => Array.isArray(card?.tasks) ? card.tasks.map(id => [id, text(card.from)]) : []));
   const order = model.layers?.flat() ?? [...tasks.keys()];
   const nodes = order.map(id => tasks.get(id)).map(task => ({id: task.id, name: task.title, summary: task.summary,
     owner: task.owner, priority: task.priority, state: task.status.replace(/^./, char => char.toUpperCase()),
+    ...(origins.has(task.id) ? {coarseCard: origins.get(task.id)} : {}),
+    ...(Number.isSafeInteger(task.estimateMinutes) ? {estimateMinutes: task.estimateMinutes} : {}),
     checks: task.acceptance, dependencies: task.dependencies, blocker: task.status === 'blocked' ?
       text(task.blocker) || 'Blocked in this roadmap revision.' : undefined}));
   const decisions = model.decisions.map(item => ({...item, impact: text(item.impact), recommendation: text(item.recommendation)}));
@@ -206,7 +219,8 @@ function roadmapView(snapshot, accepted) {
   return {id: path, version: model.version, group: scope, time: model.revisionDate || time,
     ...(round && /^\d+$/.test(round) ? {round} : {}),
     ...(model.paperOnly === true ? {paperOnly: true} : {}),
-    revisionDate: model.revisionDate, label: model.title, nodes, gates: {approve, quality},
+    revisionDate: model.revisionDate, label: model.title, nodes, gates: {approve, quality}, reviewReady: !approval && !reviewBlocker,
+    ...(reviewBlocker ? {reviewBlocker} : {}),
     status: approval ? 'Accepted' : model.state === 'proposed' ? 'Draft' : 'Approval unverified',
     kind: approval ? 'positive' : 'attention', note: model.summary, decision: outcome,
     source: source ? source.path + ' · ' + source.sha256 : model.source,
@@ -468,7 +482,7 @@ async function workspaceData(root, changes) {
     readInfrastructureEvidence(root, warnings), taskCheckpoints(root, warnings),
   ]);
   const accepted = await readAcceptedRoadmaps(root, records, warnings);
-  const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(item, accepted)));
+  const roadmap = orderedRoadmapHistory(projectedSnapshots(roads, 'roadmap', warnings, item => roadmapView(root, item, accepted)));
   const plan = planReviews(root, records, warnings, checkpoints);
   const design = await readDesignEvidence(root, roadmap, warnings);
   const designById = new Map(design.map(item => [item.id, item]));
@@ -478,14 +492,16 @@ async function workspaceData(root, changes) {
   let guardrail;
   try { guardrail = repoJson(root, '.overdrive/guardrail.json'); }
   catch { /* A workspace may not have an active guardrail session. */ }
-  const guarded = text(guardrail?.task);
+  const guarded = checkpoints.get(guardrail?.task)?.closure ? undefined : text(guardrail?.task);
   const inputs = [];
   const inFlight = [];
+  const handoffs = new Map();
   const proofDigests = new Map();
   for (const checkpoint of checkpoints.values()) {
     if (!checkpoint.stage) continue;
     const sync = checkpointConsistency(root, checkpoint, {records, proofDigests});
     inputs.push([checkpoint.id, sync.digest]);
+    if (sync.handoff) handoffs.set(checkpoint.id, sync.handoff);
     for (const {path, evidence, owner, message} of sync.issues) {
       warnings.push(`${checkpoint.id} · ${message} ${path}${evidence ? ' · ' + evidence : ''} · Owner ${owner}`);
     }
@@ -499,26 +515,32 @@ async function workspaceData(root, changes) {
   const boundWorkflow = checkpoint?.workflow || (guarded ? text(guardrail.approval?.record) : undefined);
   const activeMap = activeTask && architecture.find(item => item.task === activeTask &&
     (!boundWorkflow || item.workflow === boundWorkflow) &&
-    (checkpoint?.candidate ? item.qualityCandidate === checkpoint.candidate :
-      item.phase !== 'implementation' || checkpoint?.stage === 'implementation'));
+    (!checkpoint || (checkpoint.candidate ? item.qualityCandidate === checkpoint.candidate :
+      checkpoint.stage === 'implementation' && item.phase === 'implementation' ||
+      checkpoint.schemaVersion < 3 && item.phase !== 'implementation')));
   const selected = governingRoadmap(root, accepted, records, {
     task: activeTask, acceptance: checkpoint?.roadmap, workflow: boundWorkflow,
   }, warnings);
   const governing = roadmap.find(item => item.id === selected?.id && item.status === 'Accepted');
-  const currentId = activeTask || (!ambiguous && governing?.nodes.find(node => node.state === 'In-progress')?.id);
+  const currentId = activeTask || (!ambiguous && governing?.nodes.find(node =>
+    node.state === 'In-progress' && !checkpoints.get(node.id)?.closure)?.id);
   const task = governing?.nodes.find(node => node.id === currentId);
   const currentMap = activeMap || (!activeTask && currentId &&
     architecture.find(item => item.task === currentId && item.phase !== 'implementation'));
   const currentPlan = checkpoint?.stage === 'plan' ?
     plan.find(item => item.task === currentId && (!governing || item.governingRoadmap === governing.id)) :
     plan.find(item => item.id === boundWorkflow);
-  const currentTask = currentId ? {id: currentId, revision: task ? governing.id : undefined,
+  const handoff = handoffs.get(currentId);
+  const currentTask = currentId ? {id: currentId, revision: checkpoint?.roadmapDraft?.path ?? (task ? governing.id : undefined),
     plan: currentPlan?.id, architecture: currentMap?.id,
     path: checkpoint?.path, stage: checkpoint?.stage, status: checkpoint?.status,
     owner: checkpoint?.owner, next: checkpoint?.next, blocker: checkpoint?.blocker || task?.blocker,
+    ...(checkpoint?.recovery ? {recovery: checkpoint.recovery} : {}),
+    ...(handoff ? {handoff: handoff.state === 'verified' ? handoff.reference || handoff.commit || handoff.target : handoff.state} : {}),
     candidate: checkpoint?.candidate, guarded: currentId === guarded} : null;
   return {roadmap, plan, design, architecture, infrastructure, changes, governingRoadmap: governing?.id,
-    currentTask, checkpointInputs: Object.fromEntries(inputs), warnings: [...new Set(warnings)].sort()};
+    currentTask, closedTasks: [...checkpoints.values()].filter(task => task.closure).map(task => task.id),
+    checkpointInputs: Object.fromEntries(inputs), warnings: [...new Set(warnings)].sort()};
 }
 
 export async function refreshWorkspaceReview(root, {onWarnings} = {}) {

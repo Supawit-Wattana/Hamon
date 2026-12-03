@@ -1,6 +1,6 @@
 # Deliver one task
 
-Run the approved plan through Overdrive. Verify each changed behavior and update the task record before handing off or pausing.
+Run the approved plan through Overdrive. Verify each changed behavior and apply the [stage transition guardrail](task-state.md#stage-transitions) before advancing or starting recovery work.
 
 ## Task workspace
 
@@ -23,15 +23,15 @@ If remaining work exceeds 60 active minutes, preserve the checkpoint and propose
 2. [Check readiness and capture the starting inventory](workflow-evidence.md#plan-approval). Surface missing prerequisites before review. If grooming identifies a system design review or the roadmap requires a Design decision, [prepare and present the design](workspace-review.md#prepare-the-system-design-review). Bind its structured traces to planned test IDs under the cited Quality rules. Carry in-scope rollout, rollback, and monitoring into the plan. [Attach the artifact proof and any required Design decision](workflow-evidence.md#plan-approval) before computing terms. A request for changes starts a new Design revision.
 3. Apply the declared Approve rules and present the exact draft in [Plan Review](workspace-review.md#plan-review) with its plan and terms digests. After human approval, [bind the receipt to the checkpoint](workflow-evidence.md#plan-approval), verify the accepted roadmap and prerequisite handoffs, and refresh the review page.
 
-Return here for changed plan behavior, scope, checks, review, or Git endpoint. Return to [Roadmap Review](grooming.md#roadmap-review) for changed roadmap outcomes, scope, or gate rules, including Quality thresholds, measurement, and timing.
+Hold the saved stage while seeking approval for changed plan behavior, scope, checks, review, or Git endpoint. Use [Roadmap Review](grooming.md#roadmap-review) for changed roadmap outcomes, scope, or gate rules, including Quality thresholds, measurement, and timing.
 
-When a [guardrail hook](guardrail-hook.md) is enabled, bind the same roadmap, plan, and approval in its state. Classify tests and production paths from the approved scope. In [required mode](workflow-evidence.md#required-guardrail-mode), activate the verified receipt and release it at handoff or task switch.
+When a [guardrail hook](guardrail-hook.md) is enabled, bind the same roadmap, plan, and approval in its state. Classify tests and production paths from the approved scope. In [required mode](workflow-evidence.md#required-guardrail-mode), activate the verified receipt before advancing into Implementation. Release it at handoff or task switch.
 
 ### Paper-only plans
 
-Set `plan.paperOnly: true` in the draft workflow receipt. Keep the checkpoint at `plan/paused` with the blocker, next action, and owner. Present the exact draft for review and leave its execution approval open.
+Set `plan.paperOnly: true` in the draft workflow receipt. For an initial plan use `plan/paused`. For an amendment pause the saved stage. Record the blocker, next action, and owner, then present the exact draft for review and leave its execution approval open.
 
-When the owner authorizes delivery, verify roadmap acceptance, prerequisite handoffs, and applicable Approve requirements. Remove the flag from the delivery draft, follow the [version rules](task-state.md#draft-and-approved-versions), and recompute the terms. Record approval of the exact delivery version, then bind its receipt and clear the hold to `plan/pending`. Verify with `workflow.mjs approval` before activation or the Blueprint. If verification fails, record the reason and keep the checkpoint paused or blocked. Begin authorized execution with the Blueprint.
+When the owner authorizes delivery, verify roadmap acceptance, prerequisite handoffs, and applicable Approve requirements. Remove the flag from the delivery draft, follow the [version rules](task-state.md#draft-and-approved-versions), and recompute the terms. Record approval of the exact delivery version, then bind its receipt and set the saved stage to `pending`. Verify with `workflow.mjs approval` before activation or the Blueprint. If verification fails, record the reason and keep the checkpoint paused or blocked. Begin authorized execution with the Blueprint.
 
 ## Implementation map
 
@@ -49,7 +49,7 @@ Preserve prior Floorplan artifacts as historical evidence. If an already accepte
 
 If the hook is enabled, record the failing run and the test file hashes before the production edit. Submit test and production changes as separate tool calls. Refresh the failing-test evidence if the proof tests change.
 
-**Existing test files are protected.** Edit, delete, or rename one only to correct a documented conflict with an approved requirement. Cite the requirement and identify the incorrect assertion or setup. Make the smallest correction and preserve the remaining coverage. A test that expresses the approved requirement sends the fix back to production code. If the requirement is ambiguous, return to the plan or grooming for clarification.
+**Existing test files are protected.** Edit, delete, or rename one only to correct a documented conflict with an approved requirement. Cite the requirement and identify the incorrect assertion or setup. Make the smallest correction and preserve the remaining coverage. Fix production code when the test expresses the approved requirement. If the requirement is ambiguous, hold the saved stage and ask for clarification through Plan Review or Roadmap Review.
 
 Use the bundled [bounded experiment playbook](experiments.md) for approved metric work. Run the resulting candidate through Bug Finding and Quality.
 
@@ -66,11 +66,11 @@ Judge simplicity by how much code and behavior the project has to maintain. Pres
 
 ## Implementation exit
 
-After GREEN, save scheduled local results for the candidate, including [named outcomes and counts](test-design.md#record-named-test-results) where required. Run [implementation exit](workflow-evidence.md#verify-implementation-exit) even with zero scheduled checks. Advance on a verified result. Follow the roadmap’s failure route for missing, stale, or failed evidence. Keep the task at implementation until resolved or reapproved, with the result, next action, and owner recorded. Recheck after candidate changes or when resuming live review or Quality.
+After GREEN, save scheduled local results for the candidate, including [named outcomes and counts](test-design.md#record-named-test-results) where required. Run [implementation exit](workflow-evidence.md#verify-implementation-exit) even with zero scheduled checks. Apply the [stage transition guardrail](task-state.md#stage-transitions) to the result and the roadmap’s failure route. Recheck after candidate changes or when resuming live review or Quality.
 
 ## Prepare the architecture review
 
-Use [Overdrive Review](../subskills/overdrive-review/SKILL.md) in delivery mode. Save the [architecture proof](workflow-evidence.md#save-architecture-evidence) for the exact candidate. Refresh the review and proof after candidate changes.
+After implementation exit and before entering Review, use [Overdrive Review](../subskills/overdrive-review/SKILL.md) in delivery mode. Save the required [architecture proof](workflow-evidence.md#save-architecture-evidence) for the exact candidate and ensure the shared Review page has that revision. Refresh the review and proof after candidate changes.
 
 ## Investigation and findings
 
@@ -79,6 +79,6 @@ Use the findings from the candidate review. Send plausible blocking findings or 
 ## Quality gate and Git handoff
 
 1. In live delivery, call `review <task>` on the exact candidate. Verify current approval, resolved blocking findings, applicable RED, and documented corrections to protected tests. Compare with the starting inventory and send disputed findings to the approved reviewer. Save the candidate and checks in the checkpoint, then refresh and share its [Architecture revision](workspace-review.md#review-ui-guardrails). Refresh after saving a new decision or changing the checkpoint evidence before running pre-commit or Quality.
-2. Save the verifier, tested revision and relevant base, observed result, and any required human decision. Record the measured value and unit or denominator for quantitative checks. For a worktree endpoint, run final Quality on that candidate. For a Git commit or hosted endpoint, run pre-commit on the staged candidate, create the authorized commit, and record its full ID. If hosted checks need a branch or PR, prepare it within the approved endpoint authorization. Keep the checkpoint at handoff while waiting and record the check link and next owner. [Candidate and Quality](workflow-evidence.md#candidate-and-quality)
+2. Save the verifier, tested revision and relevant base, observed result, and any required human decision. Record the measured value and unit or denominator for quantitative checks. For a worktree endpoint, run final Quality on that candidate. For a Git commit or hosted endpoint, run pre-commit on the staged candidate. Save the promotion to handoff with the verified candidate, create the authorized commit, and record its full ID. If hosted checks need a branch or PR, prepare it within the approved endpoint authorization. Use `handoff / pending` while checks are running and record the check link and next owner. [Candidate and Quality](workflow-evidence.md#candidate-and-quality)
 3. Run final Quality on the exact commit once required hosted checks and decisions are available. Reverify evidence after candidate, base, or integration changes. Apply the declared failure or missing-evidence route. Save and verify the agreed endpoint receipt before recording `done/done`. [Handoff verification](workflow-evidence.md#verify-a-recorded-handoff)
 4. Refresh the [workspace review](workspace-review.md). Report the change, verification, Git reference, and next action and owner before selecting another task. Continue an authorized agent-owned next action after the report. If nothing remains, say so.

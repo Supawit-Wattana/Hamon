@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Request Roadmap Review only for an exact revision ready for the next stage. Groom and Grind use frozen working snapshots before the owner approves delivery.
+- Add a coarse-to-fine Grind stage for paper-only roadmaps. Map every coarse card to exact delivery cards, reopen Groom for readiness decisions, and verify promotion before Plan.
+- Enforce forward-only checkpoint writes and delivery holds across stages. Preserve recovery decisions, keep superseded tasks out of the active queue, and verify the current handoff and integrated merge result before completion.
+- Add a read-only `wrap-up` preview and an explicit save to `.overdrive/learnings.md`, with scoped lookup and evidence verification for future tasks.
 - Add an opt-in compact checkpoint view and a repeatable comparison for evaluating context savings while preserving workflow decisions.
 
 - After reporting readiness, `$overdrive init` reads existing workdir documents and summarizes project context with source links.

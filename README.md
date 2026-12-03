@@ -189,10 +189,11 @@ The command removes a managed package whose files match its installation receipt
 Open an agent session at the root of your Git project after installing Overdrive. The package includes the workflow playbooks and map builder. [Installation](#install)
 
 1. Send `$overdrive init` to prepare the `.overdrive/` workspace, report readiness, and gather context from existing project documents.
-2. Send `$overdrive groom Add CSV export to the report`. Review the interactive roadmap and its Mermaid diagram. Accept the exact scope, task criteria, and Approve and Quality rules before planning.
-3. Send `$overdrive plan REPORT-CSV`, using the task ID from the roadmap. When the roadmap requires Design approval, review the exact Design revision first. Then approve the plan, including its named tests, required checks, and Git endpoint.
-4. Send `$overdrive run REPORT-CSV` after approval. Overdrive builds the implementation map before edits, verifies RED before changing production code, and checks the exact candidate and Architecture review before handoff. When Quality requires a human decision, review that candidate and record your decision.
-5. Send `$overdrive review` to see what finished, what is blocked, and who owns the next action. [Hamon Overdrive Review](skills/overdrive/subskills/overdrive-review/SKILL.md)
+2. Send `$overdrive groom Add CSV export to the report`. Overdrive prepares a coarse paper-only roadmap and Mermaid diagram for refinement.
+3. Send `$overdrive grind --save` to refine every card. Resolve any readiness decisions in Groom and continue Grind. Review and accept the exact delivery roadmap when it is ready for Plan. [Grind](skills/overdrive/references/grind.md#refine-a-paper-only-roadmap)
+4. Send `$overdrive plan REPORT-CSV`, using the task ID from the promoted roadmap. Review any required Design revision. Then approve the exact plan, named tests, checks, and Git endpoint.
+5. Send `$overdrive run REPORT-CSV` after approval. Overdrive builds the implementation map before edits, verifies RED before changing production code, and checks the exact candidate and Architecture review before handoff. When Quality requires a human decision, review that candidate and record your decision.
+6. Send `$overdrive review` to see what finished, what is blocked, and who owns the next action. [Hamon Overdrive Review](skills/overdrive/subskills/overdrive-review/SKILL.md)
 
 The plan defaults to a local commit. A push, pull request, or merge needs authorization for that endpoint. [Delivery workflow](skills/overdrive/references/delivery.md#plan-and-approve-gate)
 
@@ -225,7 +226,8 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive wizard walkthrough [stage] [--task <id>]` | Guides you through what to send, what to inspect, and when to decide. Ask for one step at a time when learning the workflow. |
 | `$overdrive wizard setup --agent <name>` | Sets up the selected adapter and appends or creates the project’s `AGENTS.md` block. Offers playbook opt-in and worker model changes separately. The positional form remains an alias. |
 | `$overdrive groom <request>` | Researches and grooms the request, then presents the roadmap at Roadmap Review. |
-| `$overdrive grind [task or topic] [--save]` | Researches gaps before asking through Grillme. Add `--save` to carry the findings into a later session. |
+| `$overdrive grind [task or topic] [--save]` | Refines every paper-only roadmap card or researches a standalone gap. Add `--save` to save a refinement draft or research findings for review. |
+| `$overdrive wrap-up [task] [--save]` | Previews reusable lessons with evidence. Add `--save` to record them in `.overdrive/learnings.md`. |
 | `$overdrive plan <task>` | Presents a versioned task plan and stops at the Approve gate. |
 | `$overdrive run <task>` | Runs one approved task through test-first implementation, Quality, and the agreed Git handoff. |
 | `$overdrive resume [task]` | Rechecks approvals and evidence, then continues from a saved checkpoint. |
@@ -235,7 +237,7 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive status [task]` | Reports one task's checkpoint, or summarizes the current roadmap and queue when no task is given. |
 | `$overdrive review [task]` | Audits the named candidate or walks through overall roadmap progress when no task is given. |
 
-`status`, `review`, `grind` without `--save`, and Wizard doctor and walkthrough are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use an exact task ID for Wizard’s `--task` option. Other task commands also accept an unambiguous task name. [Full command reference](skills/overdrive/references/commands.md)
+`status`, `review`, `grind` and `wrap-up` without `--save`, and Wizard doctor and walkthrough are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use an exact task ID for Wizard’s `--task` option. Other task commands also accept an unambiguous task name. [Full command reference](skills/overdrive/references/commands.md)
 
 For example, `$overdrive multi-agent resume REPORT-CSV` delegates the next eligible work from the saved task. Workers receive the scope and evidence they need. The coordinator keeps the task at any outstanding approval. Wizard reports configured workers, active-session availability, and worktree verification separately. Enabling the playbook saves a local preference under `.overdrive/multi-agent/`. Each delegation still requires an explicit user request. [Multi-agent workflow](skills/overdrive/references/multi-agent.md) · [Wizard setup](skills/overdrive/subskills/overdrive-wizard/references/multi-agent-setup.md)
 

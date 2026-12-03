@@ -8,15 +8,19 @@ For a request to correct the Roadmap view, compare the display with the saved ev
 
 ### Paper-only roadmaps
 
-Set `paperOnly: true` in the canonical roadmap. Keep its delivery tasks `proposed`, present the exact snapshot, and stop at Roadmap Review. A recorded acceptance preserves that version as reviewed paper-only work.
+Start new work with a coarse paper-only roadmap. Set `paperOnly: true` in the canonical roadmap and keep its cards `proposed`. Capture each outcome, rough boundary, known dependency, and open decision. Put the cards and proposed gates in the Mermaid diagram, freeze the working snapshot, and pass it to [Grind](grind.md#refine-a-paper-only-roadmap). If open questions prevent defining any cards, ask only those questions and stay in Groom until there are cards to refine.
 
-When the owner authorizes delivery, remove `paperOnly` from the delivery draft. Apply the [version rules](task-state.md#draft-and-approved-versions) and accept the exact delivery revision at [Roadmap Review](#roadmap-review). Freeze resolved scope, acceptance criteria, and gate rules. Mark tasks in the agreed delivery sequence `ready` once their own criteria and decisions are settled. Keep their dependencies in the roadmap. The live queue and Approve verify prerequisite handoffs before those tasks advance. A task left `proposed` still needs a roadmap decision.
+If Grind finds an unresolved decision that affects card readiness, reopen Groom for that decision. Use the findings from Grind to focus research and Grillme on the affected requirement, scope, dependency, or gate rule. Preserve the saved `grind` stage and the working snapshots. After the decision, pass the clarified inputs back to Grind for a new paper-only round. Keep the same version ID across feedback rounds on an unaccepted draft. A new accepted version receives a new ID. [Version rules](task-state.md#draft-and-approved-versions)
+
+For explicitly requested paper-only work, present the exact refined roadmap when the review-only deliverable is complete. For delivery, use the [promotion procedure](grind.md#promote-the-refined-roadmap) before requesting review. Existing accepted delivery roadmaps can continue at Plan under their established approvals.
 
 ## Explore the workdir
 
 Before interviewing or drafting, resolve the [workdir](task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.overdrive/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
 
 Read only relevant sections and trace them to code or configuration when needed. Capture confirmed facts, existing decisions, and unresolved questions in the roadmap or task record. Carry the task-specific links and material conflicts into the task record when it is created. [Context sources](task-state.md#context-sources)
+
+When prior workspace experience can resolve a question, [look up its learning scope](wrap-up.md#reuse-a-lesson) and verify the fit against current evidence.
 
 Route research through [Investigation](investigation.md#read-only-investigation) and reproducible unexplained symptoms through [Code Diagnosis](investigation.md#code-diagnosis).
 
@@ -42,13 +46,13 @@ Route other grooming decisions through the relevant roadmap or plan review. For 
 
 ## Draft the roadmap
 
-[Size the delivery tasks](#split-tasks-that-exceed-one-hour), then assign each a [stable ID](task-state.md#naming) before presenting the roadmap. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
+Assign each coarse card a [stable ID](task-state.md#naming) before presenting the roadmap. Group the work by meaningful outcomes so Grind can trace each decomposition back to a card. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
 
-Record outcome, scope, priority, dependencies, verifiable acceptance criteria, and proposed gates. Use the task record for one task or the shared roadmap for coordinated work, with task links. Every presentation includes an inline `mermaid` flowchart for task order, dependencies, both gates, declared failure routes, and the proposed or agreed Git endpoint. Update the existing diagram as the roadmap changes. Cite source facts where they support a decision.
+Record outcome, rough scope, priority, known dependencies, draft criteria, and proposed gates. Use the task record for one task or the shared roadmap for coordinated work, with task links. Every presentation includes an inline `mermaid` flowchart for task order, dependencies, both gates, declared failure routes, and the proposed or agreed Git endpoint. Update it when Grind refines the cards. Cite source facts where they support a decision.
 
 ### Split tasks that exceed one hour
 
-Estimate active work from planning through the agreed handoff, including implementation, test design and execution, verification, and review preparation. Exclude time spent waiting for reviewers or unattended checks. **Split any task estimated at more than 60 minutes into subtasks.** Keep a cohesive task that fits within 60 minutes together.
+During Grind or when an approved plan needs a split, estimate active work from planning through the agreed handoff, including implementation, test design and execution, verification, and review preparation. Exclude time spent waiting for reviewers or unattended checks. **Split any task estimated at more than 60 minutes into subtasks.** Keep a cohesive task that fits within 60 minutes together.
 
 1. Use an Autoresearch-inspired loop. Propose a split by verifiable outcome or necessary prerequisite. Check the proposed subtasks against repo evidence, the same 60-minute budget, and the original acceptance criteria. Use a bounded read-only investigation if an unknown dominates the estimate. Revise the split until each subtask fits and the set still covers the requirement.
 2. Use [Grillme](#grillme) for unresolved human decisions about the split, such as what can ship separately or which tradeoff is acceptable. Ask prerequisite questions first. If no viable split is established, keep the affected work blocked and bring the options to Roadmap Review.
@@ -76,9 +80,11 @@ During delivery, evaluate each applicable target at its enforcement point. Recor
 
 ## Roadmap Review
 
-For every presented draft, including a single task, use [Overdrive Review](../subskills/overdrive-review/SKILL.md) in grooming mode. Invoke it through the harness or read its procedure. Present the exact interactive snapshot alongside the roadmap, Mermaid diagram, and both gates. If the snapshot cannot be built, report the blocker and keep review open.
+Ask the owner to review the roadmap only when the exact frozen revision is ready for its next stage. For delivery, present the promotion that is ready to enter Plan once accepted. Verify the cards, scope, dependencies, gate rules, and endpoint, and resolve every open decision that affects card readiness. Use focused Grillme questions while working through open decisions. For explicitly requested paper-only work, offer review once the exact refined deliverable is complete.
 
-For each rule, declare when it applies, what passes, what evidence is required, who decides, and where work goes when it fails or evidence is unavailable. Reference versioned shared repo rules where they supply the details.
+Use [Overdrive Review](../subskills/overdrive-review/SKILL.md) for the exact revision, including a single-task roadmap. Present the interactive snapshot alongside the roadmap, Mermaid diagram, and both gates. If the snapshot or proof fails, report the blocker and continue refinement before asking for review.
+
+For each rule, declare when it applies, what passes, what evidence is required, who decides, and how to recover when it fails or evidence is unavailable. Recovery routes follow the [stage transition guardrail](task-state.md#stage-transitions). Reference versioned shared repo rules where they supply the details.
 
 Use the structured fields for checks the helpers can verify. Use a named reviewer and a saved candidate-bound check for a required manual or independent review. Specify how that reviewer is chosen, what they inspect, and who decides if they are unavailable. The agent follows the declared failure and missing-evidence routes and records the decision owner. [Gate rules and verification](workflow-evidence.md#gate-rule-ownership)
 
