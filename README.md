@@ -137,6 +137,8 @@ For a custom installation, add `--dest DIR` with the original skills directory. 
 
 After updating the skill, open a project session with the updated Overdrive package and send `$overdrive migrate`. Run it once in each worktree with an existing `.overdrive/` workspace. The command updates the storage layout and Git ignore rules, then rebuilds the shared review page with the installed assets. Saved tasks, approvals, and frozen evidence stay at their existing paths. [Workspace migration](skills/overdrive/subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace)
 
+Workspace Setup compares the layout recorded in `.overdrive/workspace.json` with the layout supported by the loaded skill. A newer layout requires a compatible installation before setup can write. Existing workspaces without a marker are recognized as legacy and get a marker after successful setup or migration. A standalone context pass reports the version without writing it. [Workspace version check](skills/overdrive/subskills/overdrive-workspace-setup/SKILL.md#check-the-workspace-version)
+
 ### Older installs and rollback
 
 If your installation predates upgrade support and you know the original Hamon commit, use its full commit ID to adopt your unchanged copy before upgrading it to `main`.
@@ -210,13 +212,19 @@ Open `.overdrive/review/index.html` for **Hamon Overdrive Review**. History grou
 | **Architecture** | The pre-edit **Blueprint**, saved candidates, and changed-file trees. Select a code card and open **Traceability** to follow its exact Design and roadmap links and inspect the approved paths. |
 | **Infrastructure** | Saved or locally imported Terraform state, plan, and parsed IaC. Inspect proposed actions, readiness, and linked checks. |
 | **Traceability** | Follow requirements and scope through the selected roadmap, plan, and Design to saved code and Terraform evidence. |
-| **Changes** | Staged, unstaged, untracked, and conflicted paths in a folder tree. The [local preview](skills/overdrive/references/workspace-review.md#follow-git-changes-live) follows Git as changes happen. |
+| **Changes** | Staged, unstaged, untracked, and conflicted paths in a folder tree. Expand a file in the [local preview](skills/overdrive/references/workspace-review.md#follow-git-changes-live) to see its diff. |
 
 Use **Compare** on a map to highlight added, edited, and deleted items and connections. Select a deleted card to inspect its baseline evidence. [CSV reviewer walkthrough](docs/usage-examples.md#trace-a-csv-date-range-change)
 
 Overdrive keeps task records and durable evidence in `.overdrive/tasks/` and `.overdrive/evidence/`. Temporary work goes in `.overdrive/scratch/`. The generated viewer, scratch files, and active guardrail state are local to the worktree. A fresh session reads the active command and checkpoint first, then opens the evidence it needs. [Storage and handoff](skills/overdrive/references/task-state.md)
 
+Agents publish Roadmap and Plan revisions and update checkpoints through the JSON CLI. At Quality → Handoff, Overdrive exports `.overdrive/review/handoff/<TASK-ID>.md` for local use. [Review write commands](skills/overdrive/references/workspace-review.md#update-review-records)
+
 Send `$overdrive <command>` as a message to your agent. In a harness without skill mentions, say `Use Overdrive <command>` and point the agent to the installed `SKILL.md` if needed. Angle brackets mark required arguments. Square brackets mark optional arguments.
+
+For a context-only start, send `overdrive start with current workspace's context files`. Overdrive checks the workspace layout version, reads the existing project documents, and stops at a read-only summary. [Workspace Setup](skills/overdrive/subskills/overdrive-workspace-setup/SKILL.md#gather-project-context)
+
+`$overdrive` is the entrypoint. It loads the bundled Groom, Grind, Plan, or Implement subskill when that action is eligible. `resume` reads the checkpoint first, so it can load Groom to resolve a decision while the saved stage stays at Grind. Harnesses can load the linked `SKILL.md` directly when native invocation is unavailable. [Command and checkpoint routing](skills/overdrive/references/commands.md#load-the-owning-subskill)
 
 | Command | What it does |
 | --- | --- |
@@ -225,7 +233,7 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive wizard doctor [agent] [--task <id>]` | Diagnoses the loaded skill, tools, instructions, guardrails, delegation, and task readiness. `$overdrive wizard [agent]` is an alias. |
 | `$overdrive wizard walkthrough [stage] [--task <id>]` | Guides you through what to send, what to inspect, and when to decide. Ask for one step at a time when learning the workflow. |
 | `$overdrive wizard setup --agent <name>` | Sets up the selected adapter and appends or creates the project’s `AGENTS.md` block. Offers playbook opt-in and worker model changes separately. The positional form remains an alias. |
-| `$overdrive groom <request>` | Researches and grooms the request, then presents the roadmap at Roadmap Review. |
+| `$overdrive groom <request>` | Researches the request and freezes a coarse paper-only roadmap for Grind. Context-only work ends with a summary. |
 | `$overdrive grind [task or topic] [--save]` | Refines every paper-only roadmap card or researches a standalone gap. Add `--save` to save a refinement draft or research findings for review. |
 | `$overdrive wrap-up [task] [--save]` | Previews reusable lessons with evidence. Add `--save` to record them in `.overdrive/learnings.md`. |
 | `$overdrive plan <task>` | Presents a versioned task plan and stops at the Approve gate. |
@@ -235,6 +243,7 @@ Send `$overdrive <command>` as a message to your agent. In a harness without ski
 | `$overdrive migrate` | Brings an existing `.overdrive/` up to the installed version and refreshes its review page. |
 | `$overdrive migrate <task>` | Adopts existing work and identifies its earliest unresolved checkpoint. |
 | `$overdrive status [task]` | Reports one task's checkpoint, or summarizes the current roadmap and queue when no task is given. |
+| `$overdrive review refresh` | Rebuilds the shared review UI from saved evidence and reports warnings. [Agent CLI](skills/overdrive/references/workspace-review.md#refresh-the-review-page) |
 | `$overdrive review [task]` | Audits the named candidate or walks through overall roadmap progress when no task is given. |
 
 `status`, `review`, `grind` and `wrap-up` without `--save`, and Wizard doctor and walkthrough are read-only. `$overdrive progression review` is an alias for `$overdrive review`. Use an exact task ID for Wizard’s `--task` option. Other task commands also accept an unambiguous task name. [Full command reference](skills/overdrive/references/commands.md)

@@ -1,11 +1,10 @@
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkApprovals, checkRoadmapApproval, gitBase, qualitySchedule, reviewedPlanTerms, verifyProof } from './evidence.mjs';
+import { checkApprovals, checkRoadmapApproval, gitBase, qualitySchedule, reviewedPlanDocument, reviewedPlanTerms } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
 import { checkpointHold } from './task-checkpoint.mjs';
 import { checkedApproval } from './workflow.mjs';
 
-const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 const revisionOrder = new Intl.Collator('en', {numeric: true});
 const phases = new Map([['test-first', 'Test-first'], ['implementation-exit', 'Implementation exit'],
   ['quality-gate', 'Quality gate']]);
@@ -13,14 +12,6 @@ const phaseOrder = [...phases.keys()];
 const text = value => typeof value === 'string' && value.trim() ? value : undefined;
 const list = value => Array.isArray(value) ? value.filter(text) : [];
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
-
-function reviewedPlanSource(root, task, source) {
-  const path = text(source?.path);
-  if (path?.toLowerCase().startsWith('.overdrive/tasks/') && path !== '.overdrive/tasks/' + task + '.md') {
-    throw new Error('The plan source belongs to another task.');
-  }
-  return decoder.decode(verifyProof(root, source));
-}
 
 function targetDetails(target) {
   return ['cases', 'scenarios'].flatMap(kind => {
@@ -73,7 +64,7 @@ function planView(root, path, record, ambiguous, warnings) {
     catch { issue ??= message; }
   };
   const body = ambiguous ? undefined : verified('The plan source is missing, stale, or unreadable.',
-    () => reviewedPlanSource(root, task, plan.source));
+    () => reviewedPlanDocument(root, task, plan));
   const reviewed = verified('The governing roadmap evidence could not be verified.', () => {
     const model = checkRoadmapApproval(root, roadmap);
     const tasks = Array.isArray(model.tasks) ? model.tasks.filter(item => item?.id === task) : [];

@@ -3,6 +3,7 @@
     const part = name => root.querySelector('[data-part="' + name + '"]');
     const evidence = JSON.parse(document.getElementById('review-data').textContent);
     const gitEndpoint = document.querySelector('meta[name="overdrive-live-changes"]')?.content;
+    const diffEndpoint = document.querySelector('meta[name="overdrive-live-file-diff"]')?.content;
     let gitStatus = gitEndpoint ? 'Connecting to Git…' : 'Git worktree · Captured when this review was generated';
     let fetchingGit = false;
     let shownChanges;
@@ -129,7 +130,7 @@
       if (snapshot) {
         const selection = selections[mode];
         const node = snapshot.nodes.find(item => item.id === query.get('node')) || snapshot.nodes[0];
-        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null,
+        Object.assign(selection, {id: snapshot.id, view: 'snapshot', flow: 0, step: 0, flowInspector: null, flowNode: null,
           node: node?.id});
         const trace = query.get('inspector') === 'traceability';
         if (mode === 'design') {
@@ -242,6 +243,7 @@
       boxes: 'm12 2 5 3v6l-5 3-5-3V5z m-5 9-5 3v5l5 3 5-3v-5 m5-3 5 3v5l-5 3-5-3',
       'git-commit-horizontal': 'M3 12h5m8 0h5 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0z',
       'arrow-right': 'M4 12h16m-7-7 7 7-7 7',
+      'refresh-cw': 'M20 7v5h-5 M4 17v-5h5 M6 8a7 7 0 0 1 12-2l2 4 M18 16a7 7 0 0 1-12 2l-2-4',
       'corner-down-right': 'M5 4v8a3 3 0 0 0 3 3h12m-5-5 5 5-5 5',
       maximize: 'M8 3H3v5 M16 3h5v5 M21 16v5h-5 M3 16v5h5',
       'zoom-out': 'M15 15l6 6 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M6 10h8',
@@ -335,6 +337,20 @@
       if (['Pending', 'Unverified', 'Stale evidence'].includes(status)) return 'attention';
       return 'neutral';
     }
+    function approvalBadge(snapshot) {
+      const state = snapshot.approvalState;
+      if (!state) return undefined;
+      if (state === 'paper-only') return badge('Paper-only review', 'attention');
+      if (state === 'conflict') return badge('Needs reconciliation', 'attention');
+      const labels = mode === 'roadmap' ? ['Current acceptance', 'Previously accepted'] :
+        mode === 'architecture' || mode === 'infrastructure' ? ['Current Quality', 'Previously verified'] :
+          ['Current approval', 'Previously approved'];
+      return state === 'current' ? badge(labels[0], 'positive') : badge(labels[1], 'neutral');
+    }
+    function showApproval(container, pill) {
+      container.hidden = !pill;
+      container.replaceChildren(...(pill ? [pill] : []));
+    }
     function mapProgression(snapshot) {
       if (snapshot.paperOnly) return badge('Paper-only', 'attention');
       if (mode === 'plan' && snapshot.readiness) {
@@ -347,7 +363,8 @@
       if (snapshot.status === 'Passed') return badge(snapshot.status, snapshot.kind);
       if (snapshot.qualityStatus) {
         const status = snapshot.qualityStatus;
-        const label = {Pending: 'Quality pending', Approved: 'Quality approved'}[status] ?? status;
+        const label = status === 'Approved' && snapshot.finalQualityVerified === false ? 'Pre-commit verified' :
+          ({Pending: 'Quality pending', Approved: 'Quality approved'}[status] ?? status);
         return badge(label, qualityKind(status));
       }
       return badge(snapshot.status, snapshot.kind);
@@ -358,8 +375,15 @@
       const heading = element('h3', '', title);
       heading.id = 'ov-open-' + name;
       group.setAttribute('aria-labelledby', heading.id);
+      group.append(heading);
+      if (!items.length) {
+        const state = element('div', 'ov-open-empty');
+        state.append(icon('check'), element('p', '', empty));
+        group.append(state);
+        return group;
+      }
       const rows = element('div', 'ov-open-items');
-      group.append(heading, rows);
+      group.append(rows);
       const pageSize = 3;
       const lastPage = Math.max(0, Math.ceil(items.length / pageSize) - 1);
       let page = Math.min(overviewPages.get(title) ?? 0, lastPage);
@@ -405,11 +429,10 @@
       function renderPage() {
         const start = page * pageSize;
         const end = Math.min(start + pageSize, items.length);
-        rows.replaceChildren(...(items.length ? items.slice(start, end).map(openItemRow) :
-          [element('p', 'ov-home-empty', empty)]));
+        rows.replaceChildren(...items.slice(start, end).map(openItemRow));
         const first = start + 1;
         const shown = first === end ? end : first + '–' + end;
-        range.textContent = items.length ? shown + ' of ' + items.length : '0 items';
+        range.textContent = shown + ' of ' + items.length;
         previous.setAttribute('aria-disabled', String(page === 0));
         next.setAttribute('aria-disabled', String(page === lastPage));
         paintIcons(rows);
@@ -557,7 +580,10 @@
           option.dataset.revision = item.id;
           const revisionMeta = element('span', 'ov-pair ov-revision-meta');
           const statuses = element('span', 'ov-revision-status');
-          statuses.append(badge(item.status, item.kind));
+          const approval = approvalBadge(item);
+          statuses.append(approval ?? badge(item.status, item.kind));
+          if (approval && item.handoff) statuses.append(badge('Handed off', 'neutral'));
+          else if (approval && item.status === 'Passed') statuses.append(badge(item.status, item.kind));
           if (isWorking(item)) statuses.append(workInProgressBadge());
           revisionMeta.append(withIcon(activeRevision ? 'check' : 'git-commit-horizontal',
             element('strong', '', snapshotLabel(item))), statuses);
@@ -588,7 +614,7 @@
       return files.length + (files.length === 1 ? ' changed file' : ' changed files');
     }
     const pathOrder = new Intl.Collator(undefined, {numeric: true});
-    function changeTree(label, entries, collapsed = new Set()) {
+    function changeTree(label, entries, {collapsed = new Set(), fileDetails} = {}) {
       const tree = {folders: new Map(), files: []};
       for (const file of entries) {
         const parts = file.path.split('/');
@@ -623,18 +649,25 @@
           count += size;
         }
         for (const {name, path, previous, node, badges} of branch.files.sort((a, b) => pathOrder.compare(a.name, b.name))) {
-          const row = element('li', 'ov-change-file ov-pair');
+          const row = element('li');
           row.dataset.changePath = path;
           row.style.setProperty('--ov-change-depth', level);
-          const file = element('div', 'ov-change-path');
+          const file = element('span', 'ov-change-path');
           const title = node ? taskLink(node, name, 'file-code') : withIcon('file-code', element('code', '', name));
           if (node) title.setAttribute('aria-label', path);
           title.title = path;
           file.append(title);
-          if (previous) file.append(element('p', 'ov-time', 'From ' + previous));
-          const statuses = element('div', 'ov-change-status');
+          if (previous) file.append(element('span', 'ov-time ov-change-origin', 'From ' + previous));
+          const statuses = element('span', 'ov-change-status');
           statuses.append(...badges);
-          row.append(file, statuses);
+          if (fileDetails) {
+            const summary = element('summary', 'ov-change-file ov-pair ov-file-summary cursor-interaction');
+            summary.append(icon('chevron-right'), file, statuses);
+            row.append(fileDetails(path, summary));
+          } else {
+            row.className = 'ov-change-file ov-pair';
+            row.append(file, statuses);
+          }
           list.append(row);
         }
         return count;
@@ -643,6 +676,86 @@
       list.setAttribute('aria-label', label);
       appendBranch(list, tree, '', 0);
       return list;
+    }
+    function diffSection({kind, patch, notice}) {
+      const labels = {staged: ['Staged', 'HEAD → index'], unstaged: ['Unstaged', 'Index → worktree'],
+        untracked: ['Untracked', 'New file'], conflict: ['Conflict', 'Combined diff']};
+      const [title, basis] = labels[kind];
+      const section = element('section', 'ov-file-patch');
+      const header = element('div', 'ov-pair');
+      header.append(element('h3', '', title), element('span', 'ov-time', basis));
+      section.append(header);
+      if (patch) {
+        const pre = element('pre', 'ov-patch-lines');
+        pre.tabIndex = 0;
+        pre.setAttribute('aria-label', title + ' diff');
+        const code = element('code');
+        let columns = 0;
+        for (const line of patch.split('\n')) {
+          if (line.startsWith('diff --')) columns = 0;
+          const hunk = line.match(/^(@@+) /);
+          if (hunk) columns = hunk[1].length - 1;
+          const prefix = columns && !hunk && !line.startsWith('\\') ? line.slice(0, columns) : '';
+          const style = !prefix ? 'ov-patch-meta' : prefix.includes('+') ? 'ov-patch-add' :
+            prefix.includes('-') ? 'ov-patch-remove' : '';
+          code.append(element('span', style, line + '\n'));
+        }
+        pre.append(code);
+        section.append(pre);
+      }
+      if (notice) section.append(element('p', 'ov-time', notice));
+      return section;
+    }
+    function fileDiffDetails(path, summary, expanded) {
+      const details = element('details', 'ov-file-details');
+      details.open = expanded;
+      const panel = element('div', 'ov-file-diff');
+      const header = element('div', 'ov-pair');
+      const refresh = button('ov-button ov-icon-label', false);
+      refresh.removeAttribute('aria-pressed');
+      refresh.dataset.diffRefresh = '';
+      refresh.setAttribute('aria-label', 'Refresh diff for ' + path);
+      refresh.append(icon('refresh-cw'), element('span', '', 'Refresh diff'));
+      header.append(element('code', 'ov-change-path', path), refresh);
+      const status = element('p', 'ov-time');
+      status.setAttribute('role', 'status');
+      const content = element('div', 'ov-file-patches');
+      panel.append(header, status, content);
+      details.append(summary, panel);
+
+      let loading = false;
+      async function load() {
+        if (loading || !details.isConnected) return;
+        loading = true;
+        refresh.setAttribute('aria-disabled', 'true');
+        status.hidden = false;
+        status.textContent = 'Loading diff…';
+        try {
+          const url = new URL(diffEndpoint, location.href);
+          url.searchParams.set('path', path);
+          const response = await fetch(url, {mode: 'same-origin', cache: 'no-store', redirect: 'error',
+            signal: AbortSignal.timeout(15000)});
+          if (response.status === 404) {
+            content.replaceChildren();
+            status.textContent = 'This file is no longer in the current change list.';
+            return;
+          }
+          if (!response.ok) throw new Error('Diff unavailable');
+          const detail = await response.json();
+          if (detail.path !== path || !Array.isArray(detail.sections) || !detail.sections.length) throw new Error('Diff unavailable');
+          content.replaceChildren(...detail.sections.map(diffSection));
+          status.hidden = true;
+        } catch {
+          content.replaceChildren();
+          status.textContent = 'Diff unavailable. Refresh to try again.';
+        } finally {
+          loading = false;
+          refresh.removeAttribute('aria-disabled');
+        }
+      }
+      details.addEventListener('toggle', () => { if (details.open) void load(); });
+      refresh.addEventListener('click', () => void load());
+      return details;
     }
     function candidateChangeKind(status) {
       return status === 'Deleted' ? 'destructive' : 'positive';
@@ -670,14 +783,18 @@
       const changes = part('changes');
       if (changes.firstElementChild && shownChanges === snapshot) return;
       shownChanges = snapshot;
-      const collapsed = new Set(Array.from(changes.querySelectorAll('details:not([open])'),
+      const collapsed = new Set(Array.from(changes.querySelectorAll('details[data-change-directory]:not([open])'),
         folder => folder.dataset.changeDirectory));
-      const focusedFolder = changes.contains(document.activeElement) ?
-        document.activeElement.closest('details')?.dataset.changeDirectory : undefined;
+      const expandedFiles = new Set(Array.from(changes.querySelectorAll('.ov-file-details[open]'),
+        details => details.closest('[data-change-path]').dataset.changePath));
+      const focus = changes.contains(document.activeElement) ? document.activeElement : undefined;
+      const focusedFolder = focus?.closest('details[data-change-directory]')?.dataset.changeDirectory;
+      const focusedFile = focus?.closest('[data-change-path]')?.dataset.changePath;
       const panel = element('section', 'ov-panel');
       if (snapshot?.files?.length) {
         const header = element('header', 'ov-section');
         header.append(element('h2', '', changedFileCount(snapshot.files)));
+        if (!diffEndpoint) header.append(element('p', 'ov-time', 'Open the live preview to see file diffs.'));
         const files = snapshot.files.map(file => {
           const badges = [];
           if (file.conflict) badges.push(badge('Conflict', 'destructive'));
@@ -686,14 +803,20 @@
           if (file.unstaged) badges.push(badge('Unstaged · ' + file.unstaged, 'attention'));
           return {...file, badges};
         });
-        panel.append(header, changeTree('Changed files', files, collapsed));
+        panel.append(header, changeTree('Changed files', files, {collapsed,
+          fileDetails: diffEndpoint && ((path, summary) => fileDiffDetails(path, summary, expandedFiles.has(path))),
+        }));
       } else {
         const message = !snapshot ? 'No Git worktree is available for this workspace.' : snapshot.error || 'No code changes in this worktree.';
         panel.append(element('p', 'ov-home-empty', message));
       }
       changes.replaceChildren(panel);
       paintIcons(changes);
-      if (focusedFolder) {
+      if (focusedFile) {
+        const file = Array.from(changes.querySelectorAll('[data-change-path]')).find(item => item.dataset.changePath === focusedFile);
+        const control = focus.hasAttribute('data-diff-refresh') ? '[data-diff-refresh]' : 'summary';
+        file?.querySelector(control)?.focus({preventScroll: true});
+      } else if (focusedFolder) {
         const folder = Array.from(changes.querySelectorAll('details'))
           .find(item => item.dataset.changeDirectory === focusedFolder);
         folder?.querySelector('summary').focus({preventScroll: true});
@@ -1135,17 +1258,27 @@
         gateDisclosure('Quality', quality, !reviewingDesign && !reviewingPlan, snapshot.qualityStatus || 'Not recorded'),
       );
     }
+    function inspectorEntity(id, name, summary) {
+      const identity = element('div', 'ov-inspector-entity');
+      if (name && name !== id) identity.append(element('h3', '', name));
+      identity.append(element('code', '', id));
+      if (summary) identity.append(element('p', '', summary));
+      return identity;
+    }
     function showRoadmapTask(pane, snapshot, task, historical) {
-      pane.append(element('code', '', task.id), element('h3', '', task.name), element('p', '', task.summary));
-      pane.append(facts([['Status at review', task.state], ['Owner', task.owner], ['Priority', task.priority],
-        ['Coarse card', task.coarseCard], ['Estimate', task.estimateMinutes && task.estimateMinutes + ' min']]));
+      pane.append(inspectorEntity(task.id, task.name, task.summary));
+      const metadata = facts([['Status at review', task.state], ['Owner', task.owner], ['Priority', task.priority],
+        ...(task.coarseCard ? [['Coarse card', task.coarseCard]] : []),
+        ...(task.estimateMinutes ? [['Estimate', task.estimateMinutes + ' min']] : [])]);
+      metadata.classList.add('ov-task-facts');
+      pane.append(metadata);
       if (task.blocker) {
         const blocker = element('section', 'ov-review-callout');
         blocker.append(element('h3', '', 'What is blocking it'), element('p', '', task.blocker));
         pane.append(blocker);
       }
-      const criteria = element('ul');
-      criteria.append(...task.checks.map(check => element('li', '', check)));
+      const criteria = task.checks.length ? element('ul') : element('p', '', 'No acceptance criteria saved.');
+      if (task.checks.length) criteria.append(...task.checks.map(check => element('li', '', check)));
       pane.append(section('Acceptance criteria', criteria));
       if (task.dependencies.length) pane.append(section('Prerequisites', ...task.dependencies.map(id => taskLink(id))));
       const downstream = snapshot.nodes.filter(node => node.dependencies.includes(task.id));
@@ -1201,9 +1334,7 @@
       pane.append(rows);
     }
     function showDesignNode(pane, node, {showName = true} = {}) {
-      pane.append(element('code', '', node.id));
-      if (showName) pane.append(element('h3', '', node.name));
-      pane.append(element('p', '', node.summary));
+      pane.append(inspectorEntity(node.id, showName ? node.name : '', node.summary));
       if (node.preview) {
         const preview = element('figure', 'ov-screen-preview');
         const content = element('div', 'ov-pair');
@@ -1406,10 +1537,92 @@
         pane.append(group);
       }
     }
-    function showInspector(data, snapshot, selection, comparison) {
+    function changedFields(before, after) {
+      return [...new Set([...Object.keys(after), ...Object.keys(before)])]
+        .filter(key => before[key] !== after[key]).map(key => [key, before[key], after[key]]);
+    }
+    function mapCardFields(node) {
+      const lines = values => values?.length ? values.join('\n') : undefined;
+      const record = values => lines(Object.entries(values ?? {}).sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, value]) => key + ' · ' + value));
+      return {
+        Name: node.name, Summary: node.summary, Status: node.state, Owner: node.owner, Priority: node.priority,
+        'Coarse card': node.coarseCard, Estimate: node.estimateMinutes && node.estimateMinutes + ' min',
+        Blocker: node.blocker, 'Acceptance criteria': node.provenance ? undefined : lines(node.checks),
+        Dependencies: lines(node.dependencies?.slice().sort()), Path: node.path, Component: node.component,
+        'Design links': lines(node.designNodes), 'Design links inherited': node.designNodesInherited === undefined
+          ? undefined : node.designNodesInherited ? 'Yes' : 'No',
+        'Design details': record(node.details), Contract: record(node.contract), 'Screen preview': record(node.preview),
+        'Planned action': node.planned, 'Resource source': sourceLabels[node.provenance?.inventory],
+        'Dependency source': sourceLabels[node.provenance?.dependencySource], 'Path source': sourceLabels[node.provenance?.pathSource],
+      };
+    }
+    function compareFieldValues(before, after, labels, richPlanText = false) {
+      const values = element('div', 'ov-diff-value');
+      for (const [index, text] of [before, after].entries()) {
+        const cell = element('div');
+        const content = richPlanText && text ? planDocument(text, {outline: false}) : element('p', 'ov-diff-text', text ?? '—');
+        cell.append(element('span', 'ov-diff-version', labels[index]), content);
+        values.append(cell);
+      }
+      return values;
+    }
+    function showCardChanges(pane, selected, origin, comparison, change, connections) {
+      const card = element('div', 'ov-compare-card');
+      card.setAttribute('role', 'group');
+      card.setAttribute('aria-label', 'Card changes');
+      const label = element('span', 'ov-time', snapshotLabel(origin));
+      if (change) card.append(withChange(change, label));
+      else card.append(badge('Unchanged'));
+      if (change === 'added') card.append(element('p', '', 'Only in the selected revision.'));
+      if (change === 'deleted') card.append(element('p', '', 'Only in the baseline revision.'));
+      if (change === 'edited') {
+        const fields = changedFields(mapCardFields(comparison.before.get(selected.id)), mapCardFields(selected));
+        if (fields.length) {
+          const details = element('details', 'ov-card-diff');
+          const summary = element('summary', 'cursor-interaction', 'Changed fields (' + fields.length + ')');
+          const labels = ['Baseline · ' + snapshotLabel(comparison.prior), 'Selected · ' + snapshotLabel(origin)];
+          details.append(summary, ...fields.map(([key, before, after]) => {
+            const row = element('div', 'ov-card-diff-row');
+            row.append(element('h4', '', key), compareFieldValues(before, after, labels));
+            return row;
+          }));
+          card.append(details);
+        }
+        const changed = connections.filter(edge => edge.change).length;
+        if (changed) card.append(element('p', '', changed + (changed === 1 ? ' changed connection' : ' changed connections')));
+        const proofChanged = comparison.proofChanges.has(selected.id);
+        if (proofChanged) card.append(element('p', '', 'Saved file content or mode changed.'));
+        const paths = comparison.attributePaths.get(selected.id);
+        if (paths) card.append(section('Planned attribute changes', element('p', '', paths)));
+        if (!fields.length && !changed && !proofChanged && !paths) {
+          card.append(element('p', '', 'Saved card metadata changed.'));
+        }
+      }
+      pane.append(card);
+    }
+    function showPlanCompare(pane, fields) {
+      const card = element('section', 'ov-compare-card');
+      card.append(element('h3', '', 'Plan changes'));
+      if (!fields.length) card.append(element('p', '', 'No recorded plan changes.'));
+      else {
+        const links = element('div', 'ov-compare-links');
+        for (const [name] of fields) {
+          const link = button('ov-button ov-icon-label', false);
+          link.removeAttribute('aria-pressed');
+          link.dataset.planCompareField = name;
+          link.append(icon('arrow-right'), element('span', '', name));
+          links.append(link);
+        }
+        card.append(links);
+      }
+      pane.append(card);
+    }
+    function showInspector(data, snapshot, selection, comparison, planFields) {
       const pane = part('inspector');
       pane.replaceChildren();
       pane.classList.toggle('ov-trace-inspector', mode === 'architecture' && selection.inspector === 'traceability');
+      if (planFields) showPlanCompare(pane, planFields);
       if (selection.inspector === 'decisions') {
         showDesignDecisions(pane, snapshot);
         return;
@@ -1481,14 +1694,12 @@
       }
       const change = comparison?.changes.get(selected.id);
       const origin = change === 'deleted' ? comparison.prior : snapshot;
-      if (change) {
-        pane.append(withChange(change, element('span', 'ov-time', snapshotLabel(origin))));
-      }
+      const connections = comparison?.edges.filter(edge => edge.from === selected.id || edge.to === selected.id);
+      if (comparison) showCardChanges(pane, selected, origin, comparison, change, connections);
       if (mode === 'architecture' && selection.inspector === 'traceability') {
         showArchitectureTrace(pane, origin, selected);
         return;
       }
-      const connections = comparison?.edges.filter(edge => edge.from === selected.id || edge.to === selected.id);
       showMapNode(pane, origin, selected, {historical: origin !== snapshot,
         connections, nodes: comparison?.nodes});
       if (mode !== 'design' && connections?.some(edge => edge.change)) {
@@ -1500,12 +1711,7 @@
           return withChange(edge.change, label);
         })));
       }
-      const paths = comparison?.attributePaths.get(selected.id);
-      if (paths) pane.append(section('Planned attribute changes', element('p', '', paths)));
       if (change === 'edited') {
-        if (comparison.proofChanges.has(selected.id)) {
-          pane.append(element('p', '', 'Saved file content or mode changed.'));
-        }
         const details = element('details', 'ov-gate');
         const previous = element('div', 'ov-previous-details');
         showMapNode(previous, comparison.prior, comparison.before.get(selected.id), {historical: true});
@@ -1553,8 +1759,7 @@
         }
         return;
       }
-      pane.append(element('code', '', selected.id));
-      if (selected.name !== selected.id) pane.append(element('h3', '', selected.name));
+      pane.append(inspectorEntity(selected.id, selected.name, selected.provenance ? '' : selected.summary));
       if (selected.provenance) {
         const {inventory, dependencySource, pathSource} = selected.provenance;
         const observed = inventory === 'state' ? 'Recorded in state' : snapshot.sources.state ? 'No match in supplied state' : 'State file unavailable';
@@ -1568,7 +1773,6 @@
             : 'Dependency information unavailable'],
         ]));
       } else {
-        if (selected.summary) pane.append(element('p', '', selected.summary));
         if (selected.path) {
           const pathFacts = [[selected.state === 'Planned' ? 'Planned path' : 'Source path', selected.path]];
           if (mode === 'architecture' && selected.state && selected.state !== 'Planned') {
@@ -1617,26 +1821,21 @@
         .map(from => ({from, to: node.id, label, kind: 'dependency'})));
     }
 
-    function showGraph(items, activeId, {name, edges, flow = false, connections, comparison}) {
+    function showGraph(items, activeId, {edges, flow, comparison}) {
       const data = states[mode];
       const selection = selections[mode];
       const mapIcon = data.mapIcon || {roadmap: 'list-checks', architecture: 'file-code', infrastructure: 'boxes'}[mode];
-      const key = JSON.stringify([mode, selection.id, selection.view,
-        flow ? selection.flow : comparison?.prior.id]);
-      const order = flow ? items.slice(1).map((_, index) => ({from: String(index), to: String(index + 1),
-        label: connections?.[index] ?? 'Next review step', kind: 'walkthrough'})) : edges;
+      const key = JSON.stringify([mode, selection.id, comparison?.prior.id]);
       map.show({
-        key, label: name || data.mapLabel, edges: order, flow, active: activeId,
-        cards: items.map((node, index) => ({
-          id: flow ? String(index) : node.id,
+        key, label: data.mapLabel, edges, flow, active: activeId,
+        cards: items.map(node => ({
+          id: node.id,
           create() {
             const choice = button('ov-node', false);
-            if (flow) choice.dataset.step = index;
-            else choice.dataset.node = node.id;
-            const nodeIcon = node.gate ? 'shield-check' : node.inspector === 'evidence' ? 'file-check' :
-              designDetails[node.discipline]?.icon || mapIcon;
+            choice.dataset.node = node.id;
+            const nodeIcon = designDetails[node.discipline]?.icon || mapIcon;
             choice.append(withIcon(nodeIcon, element('strong', '', node.name)));
-            const source = node.path || (!node.gate && node.inspector !== 'evidence' && node.id !== node.name ? node.id : '');
+            const source = node.path || (node.id !== node.name ? node.id : '');
             if (source) choice.append(element('code', '', source));
             const summary = node.summary || node.note;
             if (summary) choice.append(element('span', 'ov-node-summary', summary));
@@ -1655,10 +1854,19 @@
         })),
       });
     }
-    function showFlow(flows, selection, infrastructure) {
+    function showFlow(flows, selection, snapshot) {
       const {name, steps, connections} = flows[selection.flow];
       const step = steps[selection.step];
       const next = steps[selection.step + 1];
+      const edges = mapEdges(snapshot);
+      const byDirection = Map.groupBy(edges.map((edge, index) => ({...edge, index})),
+        edge => JSON.stringify([edge.from, edge.to]));
+      const transitions = steps.slice(1).map((target, index) => {
+        const candidates = byDirection.get(JSON.stringify([steps[index].node, target.node])) ?? [];
+        const matches = candidates.filter(edge => connections ? edge.label === connections[index] :
+          (edge.kind === 'dependency' || edge.kind === 'relationship' || edge.kind === 'confirmed'));
+        return matches.length === 1 ? matches[0].index : undefined;
+      });
       part('flow-choice').hidden = flows.length < 2;
       part('flow-label').hidden = flows.length > 1;
       part('flow-label').textContent = name;
@@ -1674,9 +1882,8 @@
       part('flow-title').textContent = step.name;
       part('flow-note').textContent = step.note;
       part('flow-next').hidden = !next;
-      const nextAction = connections?.[selection.step];
-      const nextLabel = infrastructure || (mode === 'design' && !connections) ? 'Next in review order · ' : 'Next · ';
-      part('flow-next').textContent = next ? nextLabel + (nextAction ? nextAction + ' → ' : '') + next.name : '';
+      const nextEdge = edges[transitions[selection.step]];
+      part('flow-next').textContent = next ? (nextEdge ? 'Next · ' + nextEdge.label + ' → ' : 'Next in review order · ') + next.name : '';
       part('flow-jump').hidden = steps.length < 2;
       const jump = part('flow-step-select');
       jump.replaceChildren(...steps.map((item, index) => {
@@ -1687,7 +1894,11 @@
       }));
       root.querySelector('[data-move="-1"]').setAttribute('aria-disabled', String(selection.step === 0));
       root.querySelector('[data-move="1"]').setAttribute('aria-disabled', String(selection.step === steps.length - 1));
-      showGraph(steps, String(selection.step), {name, flow: true, connections});
+      const active = selection.flowNode ?? step.node;
+      part('flow-key').hidden = !step.node && !next?.node;
+      part('flow-key-current').hidden = !step.node;
+      part('flow-key-next').hidden = !next?.node || next.node === step.node;
+      showGraph(snapshot.nodes, active, {edges, flow: {name, index: selection.step, nodes: steps.map(item => item.node), transitions}});
       return step;
     }
     function comparePlanAttributes(snapshot, prior) {
@@ -1780,33 +1991,28 @@
       if (mode === 'infrastructure' && snapshot.artifact) {
         diff.append(element('p', 'ov-diff-note', 'Comparing saved metadata. Redacted instance numbers are assigned independently in each revision.'));
       }
-      let changed = 0;
-      for (const key of new Set([...Object.keys(snapshot.fields), ...Object.keys(prior.fields)])) {
-        const before = prior.fields[key];
-        const after = snapshot.fields[key];
-        if (before === after) continue;
+      const fields = changedFields(prior.fields, snapshot.fields);
+      const labels = [snapshotLabel(prior), snapshotLabel(snapshot)];
+      for (const [key, before, after] of fields) {
         const row = element('div', 'ov-diff-row');
-        const values = element('div', 'ov-diff-value');
-        for (const [id, text] of [[snapshotLabel(prior), before], [snapshotLabel(snapshot), after]]) {
-          const cell = element('div');
-          const content = mode === 'plan' && key === 'Plan text' && text
-            ? planDocument(text, {outline: false}) : element('p', 'ov-diff-text', text ?? '—');
-          cell.append(element('span', 'ov-diff-version', id), content);
-          values.append(cell);
+        if (mode === 'plan') {
+          row.dataset.comparisonField = key;
+          row.tabIndex = -1;
+          row.setAttribute('role', 'group');
+          row.setAttribute('aria-label', key);
         }
-        row.append(element('h3', '', key), values);
+        row.append(element('h3', '', key), compareFieldValues(before, after, labels, mode === 'plan' && key === 'Plan text'));
         diff.append(row);
-        changed += 1;
       }
       if (attributes.rows.length) {
         const row = element('div', 'ov-diff-row');
         row.append(element('h3', '', 'Planned attribute changes'), facts(attributes.rows));
         diff.append(row);
-        changed += 1;
       }
       if (attributes.redacted) diff.append(element('p', 'ov-diff-note', 'Sensitive values are redacted in this comparison.'));
+      const changed = fields.length + Number(attributes.rows.length > 0);
       if (!changed && !attributes.redacted) diff.append(element('p', 'ov-diff-row', 'No recorded changes in these fields.'));
-      return {diff, changed};
+      return {diff, changed, fields};
     }
     function render() {
       const onHome = mode === 'overview';
@@ -1903,7 +2109,10 @@
       const label = snapshotLabel(snapshot);
       part('snapshot-heading').textContent = comparing ? snapshotLabel(prior) + ' → ' + label : label;
       const status = part('map-status');
-      status.hidden = Boolean(comparing);
+      const approval = approvalBadge(snapshot);
+      const boundReadiness = mode === 'plan' && snapshot.readiness && !['Paper-only', 'Historical'].includes(snapshot.readiness);
+      status.hidden = Boolean(comparing) || Boolean(approval && !boundReadiness && !snapshot.handoff && snapshot.status !== 'Passed');
+      showApproval(part('map-approval'), comparing ? undefined : approval);
       part('map-wip').hidden = Boolean(comparing) || !working.has(snapshot.id);
       if (!status.hidden) {
         const pill = mapProgression(snapshot);
@@ -1922,6 +2131,7 @@
       const legend = part('map-comparison-legend');
       legend.hidden = !comparing || mode === 'plan';
       part('flow-controls').hidden = !playing;
+      part('flow-key').hidden = true;
       part('caption').hidden = playing;
       const select = part('compare-base');
       select.replaceChildren();
@@ -1933,6 +2143,7 @@
       }
       let inspectorSelection = selection;
       let comparison;
+      let planFields;
       if (comparing && mode !== 'plan') {
         comparison = compareMaps(snapshot, prior);
         const {nodes, edges, changes, attributes} = comparison;
@@ -1946,17 +2157,18 @@
           + (attributes.redacted ? ' Sensitive values are redacted.' : '');
       } else if (comparing) {
         map.clear();
-        const {diff, changed} = comparisonDetails(snapshot, prior);
+        const {diff, changed, fields} = comparisonDetails(snapshot, prior);
+        planFields = fields;
         part('snapshot-body').replaceChildren(diff);
         part('caption').textContent = changed + (changed === 1 ? ' recorded change' : ' recorded changes')
           + ' · ' + snapshotLabel(prior) + ' → ' + label;
       } else if (playing) {
-        const step = showFlow(flows, selection, Boolean(snapshot.scope));
+        const step = showFlow(flows, selection, snapshot);
         inspectorSelection = {
           detailGroup: selection.detailGroup,
-          node: step.node || selection.node,
-          inspector: selection.flowInspector || step.inspector,
-          gate: step.gate,
+          node: selection.flowNode ?? step.node ?? selection.node,
+          inspector: selection.flowInspector || (selection.flowNode ? 'details' : step.inspector),
+          gate: selection.flowNode ? undefined : step.gate,
         };
       } else if (mode === 'plan') {
         map.clear();
@@ -1975,11 +2187,21 @@
           ? 'Showing saved screens and service steps. This revision has no recorded system map.' : data.caption;
       }
       part('detail-button-label').textContent = data.detailLabel;
+      part('inspector-revision').hidden = Boolean(comparing);
+      part('inspector-range').hidden = !comparing;
+      if (comparing) {
+        part('inspector-baseline').textContent = snapshotLabel(prior);
+        part('inspector-selected').textContent = label;
+        showApproval(part('inspector-baseline-approval'), approvalBadge(prior));
+        showApproval(part('inspector-selected-approval'), approvalBadge(snapshot));
+      } else {
+        part('inspector-revision').textContent = label;
+      }
       root.querySelectorAll('.ov-inspector > header [data-inspector]').forEach(control => {
         control.hidden = !availableInspector(control.dataset.inspector);
         control.setAttribute('aria-pressed', String(control.dataset.inspector === inspectorSelection.inspector));
       });
-      showInspector(data, snapshot, inspectorSelection, comparison);
+      showInspector(data, snapshot, inspectorSelection, comparison, planFields);
       paintIcons(review);
       const workspaceKey = [mode, snapshot.id, selection.view].join(':');
       if (shownWorkspace !== workspaceKey) {
@@ -1989,13 +2211,14 @@
       const inspectorKey = JSON.stringify([mode, snapshot.id, comparing ? prior.id : null, inspectorSelection.detailGroup, inspectorSelection.inspector,
         inspectorSelection.node, inspectorSelection.gate]);
       if (shownInspector !== inspectorKey) {
-        part('inspector-panel').scrollTop = 0;
+        part('inspector').scrollTop = 0;
         shownInspector = inspectorKey;
       }
     }
     function showStep(selection, index) {
       selection.step = index;
       selection.flowInspector = null;
+      selection.flowNode = null;
       render();
     }
     function revealFlowStep() {
@@ -2039,7 +2262,7 @@
         if (data) {
           const target = data.snapshots.find(item => item.id === control.dataset.targetRevision);
           Object.assign(selections[mode], {id: target.id, view: 'snapshot', step: 0, flow: 0,
-            flowInspector: null, detailGroup: undefined, node: control.dataset.targetNode || target.nodes[0]?.id,
+            flowInspector: null, flowNode: null, detailGroup: undefined, node: control.dataset.targetNode || target.nodes[0]?.id,
             inspector: control.dataset.targetInspector || (['roadmap', 'design'].includes(mode) ? 'details' : 'evidence')});
           if (fromTrace) {
             const {id, node, inspector} = selections[mode];
@@ -2051,8 +2274,16 @@
         render();
         root.querySelector('[data-mode="' + mode + '"]').focus();
       } else if (control.dataset.view) {
+        if (selection.view !== control.dataset.view) selection.flowNode = null;
         selection.view = control.dataset.view;
         render();
+      } else if (control.dataset.planCompareField) {
+        const target = [...part('snapshot-body').querySelectorAll('[data-comparison-field]')]
+          .find(row => row.dataset.comparisonField === control.dataset.planCompareField);
+        if (target) {
+          target.focus({preventScroll: true});
+          target.scrollIntoView({block: 'start'});
+        }
       } else if (control.dataset.revision) {
         const data = states[mode];
         const snapshot = data.snapshots.find(item => item.id === control.dataset.revision);
@@ -2064,30 +2295,21 @@
       } else if (control.dataset.move) {
         showStep(selection, selection.step + Number(control.dataset.move));
         revealFlowStep();
-      } else if (control.dataset.step !== undefined) {
-        showStep(selection, Number(control.dataset.step));
-        part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
       } else if (control.dataset.node) {
         const id = control.dataset.node;
         if (selection.view === 'flows') {
           const data = states[mode];
           const snapshot = data.snapshots.find(item => item.id === selection.id);
-          if (snapshot.designFlows?.length) {
-            const steps = walkthroughs(data, snapshot)[selection.flow].steps;
-            const next = steps.findIndex((step, index) => step.node === id && index > selection.step);
-            const index = next === -1 ? steps.findIndex(step => step.node === id) : next;
-            if (index !== -1) {
-              showStep(selection, index);
-              part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
-              return;
-            }
-            selection.view = 'snapshot';
-          } else {
-            selection.flow = 0;
-            showStep(selection, snapshot.nodes.findIndex(node => node.id === id));
-            part('snapshot-body').querySelector('[aria-current="step"]')?.focus({preventScroll: true});
-            return;
+          const steps = walkthroughs(data, snapshot)[selection.flow].steps;
+          const later = steps.findIndex((step, index) => step.node === id && index > selection.step);
+          const index = later === -1 ? steps.findIndex(step => step.node === id) : later;
+          if (index !== -1) showStep(selection, index);
+          else {
+            selection.flowNode = id;
+            selection.flowInspector = null;
+            render();
           }
+          return;
         }
         selection.node = id;
         if (mode !== 'architecture' || selection.inspector !== 'traceability') selection.inspector = 'details';
@@ -2128,11 +2350,11 @@
       revealFlowStep();
     });
     part('snapshot-body').addEventListener('keydown', event => {
-      if (!event.target.closest('[data-step]')) return;
+      const selection = selections[mode];
+      if (selection?.view !== 'flows' || !event.target.closest('[data-node]')) return;
       const direction = {ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1}[event.key];
       if (!direction) return;
       event.preventDefault();
-      const selection = selections[mode];
       const next = selection.step + direction;
       if (next < 0 || next >= part('flow-step-select').options.length) return;
       showStep(selection, next);
@@ -2175,7 +2397,7 @@
         const snapshot = makeSnapshot(projection, {id, scope, time: new Date().toISOString()});
         states.infrastructure.snapshots.unshift(snapshot);
         Object.assign(selections.infrastructure, {id, comparison: null, view: 'snapshot', flow: 0, step: 0,
-          flowInspector: null, node: snapshot.nodes[0]?.id, inspector: 'details'});
+          flowInspector: null, flowNode: null, node: snapshot.nodes[0]?.id, inspector: 'details'});
         sourceForm.reset();
         sourceForm.elements.scope.value = scope;
         part('source-loader').open = false;

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertText, candidate, capture, checkApprovals, git, gitBase, GIT_INVENTORY_FORMAT, proof,
-  repoJson, reviewedTermsDigest, roadmapTaskBlocker, sha256, sourceDigest, verifyProof, worktree,
+  repoJson, reviewedPlanDocument, reviewedTermsDigest, roadmapTaskBlocker, sha256, sourceDigest, verifyProof, worktree,
 } from './evidence.mjs';
 import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './delivery-evidence.mjs';
+import { writeHandoffReport } from './handoff-report.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
 import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
@@ -97,11 +98,11 @@ export function checkedCandidate(root, record, view, revision, approvalOptions) 
   return candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
 }
 
-function requirePlanReview(root, record, approved, workflow) {
+export function requirePlanReview(root, record, approved, workflow) {
   if (!(record.schemaVersion >= 5)) return;
   const items = [
     {tab: 'plan', label: 'Plan revision', fields: {id: workflow, task: approved.task,
-      body: verifyProof(root, record.plan.source).toString('utf8'),
+      body: reviewedPlanDocument(root, approved.task, record.plan),
       planSha256: approved.planSha256, termsSha256: approved.termsSha256, governingRoadmap: record.roadmap.artifact.path}},
     frozenReviewItem('roadmap', 'accepted Roadmap revision', record.roadmap.artifact, {status: 'Accepted'}),
   ];
@@ -379,7 +380,7 @@ function preserveCheckpointSources(root, previous, next, updated, draftSource) {
   }
 }
 
-function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
+async function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
   const draft = !next.closure && next.roadmapDraft ? readRoadmapDraft(root, next.roadmapDraft) : undefined;
   preserveCheckpointSources(root, previous, next, updated, draft?.roadmap.source);
   if (next.closure) return;
@@ -440,6 +441,10 @@ function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
     if (handoff?.state !== 'verified' || handoff.candidate !== next.candidate) {
       throw new Error('Verified current handoff required: ' + (handoff?.reason ?? 'missing or mismatched receipt'));
     }
+    if (next.path.endsWith('.json')) {
+      const record = repoJson(root, next.workflow);
+      return {handoffReport: await writeHandoffReport(root, next, record, {approved: checkApprovals(root, record), handoff})};
+    }
     return;
   }
   if ((!advances || ['groom', 'grind', 'plan'].includes(next.stage)) && !bindsWorkflow) return;
@@ -469,6 +474,10 @@ function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
       {workflow: next.workflow, preCommit: !worktreeEndpoint, reviewChecksPath: path}) :
     implementationExit(root, record, next.workflow, path);
   if (next.candidate !== current.candidate) throw new Error('Save the exact verified candidate before advancing');
+  if (next.stage === 'handoff' && next.path.endsWith('.json')) {
+    return {handoffReport: await writeHandoffReport(root, next, record, {approved, pendingChecks: current.pendingFinalChecks,
+      finalDecisionBy: current.finalDecisionBy})};
+  }
   if (['review', 'quality'].includes(next.stage)) {
     if (record.schemaVersion >= 3) verifyArchitecture(root, record, next.workflow, 'candidate', {digest: current.candidate});
     if (record.schemaVersion >= 5) requireCandidateReview(root, record, next.workflow, current.candidate);
@@ -778,6 +787,7 @@ async function checkpointSummary(id, compact = false) {
     id: saved.id, path: saved.path, stage: saved.stage, status: saved.status,
     owner: excerpt(saved.owner), next: excerpt(saved.next), blocker: excerpt(saved.blocker),
     recovery: saved.recovery, resolution: saved.resolution, closure: saved.closure,
+    contextSources: saved.contextSources,
     ...(saved.stage ? {deliveryHold: checkpointHold(saved)} : {}),
     workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap,
     roadmapDraft: saved.roadmapDraft, findings: saved.findings,
@@ -848,6 +858,11 @@ async function checkpointSummary(id, compact = false) {
   return summary;
 }
 
+export function saveWorkflowCheckpoint(root, task, request, options) {
+  return saveTaskCheckpoint(root, task, request,
+    (previous, next, promotions, updated) => verifyCheckpointUpdate(root, previous, next, promotions, updated), options);
+}
+
 async function main([command, ...args]) {
   if (command === 'status' && args.length <= 2) return status(...args);
   if (command === 'checkpoint') {
@@ -859,8 +874,7 @@ async function main([command, ...args]) {
   }
   if (command === 'save-checkpoint' && args.length === 2) {
     const root = worktree();
-    return saveTaskCheckpoint(root, args[0], repoJson(root, args[1]),
-      (previous, next, promotions, updated) => verifyCheckpointUpdate(root, previous, next, promotions, updated));
+    return saveWorkflowCheckpoint(root, args[0], repoJson(root, args[1]));
   }
   if (command === 'proof' && [1, 3].includes(args.length)) return proof(process.cwd(), ...args);
   if (command === 'roadmap-accept' && args.length === 2) {
@@ -869,6 +883,10 @@ async function main([command, ...args]) {
     const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
     await refreshWorkspaceReview(root);
     return result;
+  }
+  if (command === 'plan-approve' && args.length === 2) {
+    const {recordPlanApproval} = await import('./review-records.mjs');
+    return recordPlanApproval(worktree(), ...args);
   }
   const root = worktree();
   if (command === 'capture' && [1, 2].includes(args.length)) {
@@ -925,7 +943,7 @@ async function main([command, ...args]) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path, reviewChecksPath: evidence});
   }
   if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
-  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|terms|approval|candidate|merge-candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|save-checkpoint|activate|release');
+  throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|plan-approve|terms|approval|candidate|merge-candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|save-checkpoint|activate|release');
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&

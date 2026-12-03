@@ -105,6 +105,12 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   assert.match(await task.innerText(), /Export filtered rows.*Edited/s);
   assert.equal(await page.getByRole('button', {name: 'Fit map'}).isEnabled(), true);
   await task.click();
+  const comparison = page.getByRole('group', {name: 'Compared revisions'});
+  assert.match(await comparison.innerText(), /Baseline.*R1.*Selected.*R2/s);
+  const changedFields = part('inspector').getByRole('group', {name: 'Card changes'});
+  await changedFields.getByText(/Changed fields/).click();
+  assert.match(await changedFields.innerText(), /Summary.*Baseline.*Export all rows.*Selected.*Export filtered rows/s);
+  await changedFields.getByText(/Changed fields/).click();
   await part('inspector').getByText('Previous details', {exact: true}).click();
   assert.match(await part('inspector').innerText(), /Export filtered rows.*Export all rows/s);
   await page.locator('[data-view="flows"]').click();
@@ -118,7 +124,11 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   await page.locator('.ov-graph.is-ready').waitFor();
   assert.match(await part('snapshot-body').innerText(), /fixture_bucket\.reports/);
   await page.locator('[data-view="compare"]').click();
-  await part('snapshot-body').locator('[data-node="fixture_policy.read"][data-change="added"]').waitFor({state: 'visible'});
+  const addedResource = part('snapshot-body').locator('[data-node="fixture_policy.read"][data-change="added"]');
+  await page.getByRole('button', {name: 'Fit map', exact: true}).click();
+  await addedResource.click();
+  assert.match(await comparison.innerText(), /Baseline.*I1.*Selected.*I2/s);
+  assert.match(await changedFields.innerText(), /Added.*Only in the selected revision/s);
   assert.equal(await part('snapshot-body').locator('[data-node="fixture_bucket.reports"][data-change="edited"]').count(), 1);
   assert.equal(await part('snapshot-body').locator('.ov-map-edge[data-change="added"]').count(), 1);
   await page.goto(url + '#infrastructure?revision=' + encodeURIComponent('.overdrive/evidence/infrastructure-review/reports/I1.json'));
@@ -153,17 +163,43 @@ test('the overview keeps an incomplete plan and unknown Terraform checks visible
   await issues.getByRole('heading', {name: 'check.report'}).waitFor();
   const decisionsPage = issues.getByRole('region', {name: 'Decisions', exact: true});
   const issuesPage = issues.getByRole('region', {name: 'Issues', exact: true});
-  assert.equal(await decisionsPage.getByRole('status').innerText(), '0 items');
+  assert.equal(await decisionsPage.getByText('No open decisions in the current snapshots.', {exact: true}).isVisible(), true);
+  assert.equal(await decisionsPage.getByRole('button', {name: /decisions page$/}).count(), 0);
   assert.equal(await issuesPage.getByRole('status').innerText(), '1–2 of 2');
-  for (const section of [decisionsPage, issuesPage]) {
-    assert.equal(await section.getByRole('button', {name: /^Previous /}).isDisabled(), true);
-    assert.equal(await section.getByRole('button', {name: /^Next /}).isDisabled(), true);
-  }
+  assert.equal(await issuesPage.getByRole('button', {name: 'Previous issues page'}).isDisabled(), true);
+  assert.equal(await issuesPage.getByRole('button', {name: 'Next issues page'}).isDisabled(), true);
   await issues.getByRole('button', {name: 'View test cases'}).click();
   await page.locator('[data-part="workspace"] header').getByText('Plan incomplete', {exact: true}).waitFor();
   assert.equal(await page.locator('[data-part="workspace"] header').getByText('WIP', {exact: true}).isVisible(), true);
   await page.locator('[data-part="inspector"]').getByText('Unknown', {exact: true}).waitFor();
   await page.locator('[data-part="plan-body"]').getByText('Not applyable', {exact: true}).waitFor();
+});
+
+test('the inspector keeps revision context and navigation visible while details scroll', {
+  skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
+}, async t => {
+  const {chromium} = createRequire(import.meta.url)(playwrightPath);
+  const {url} = reviewFixture(t, 1, {title: 'Check every export criterion', applies: 'Export work',
+    pass: 'Each selected row matches the approved date range. '.repeat(65).trim(),
+    evidence: 'CSV fixture', decider: 'Reviewer', onFail: 'Revise the proposal'});
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, viewport: {width: 1390, height: 834}});
+  await page.goto(url + '#roadmap');
+  const inspector = page.locator('.ov-inspector');
+  const navigation = inspector.getByRole('navigation', {name: 'Inspector views'});
+  assert.match(await inspector.locator('header').innerText(), /R2/);
+  await navigation.getByRole('button', {name: 'Gates', exact: true}).click();
+  const body = inspector.getByRole('region', {name: 'Inspector content'});
+  await body.getByText('Quality · Check every export criterion', {exact: true}).click();
+  const headerBefore = (await navigation.boundingBox()).y;
+  const scrollTop = await body.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+  assert.ok(scrollTop > 0);
+  assert.equal((await navigation.boundingBox()).y, headerBefore);
+  await navigation.getByRole('button', {name: 'Task', exact: true}).click();
+  assert.equal(await body.evaluate(node => node.scrollTop), 0);
+  assert.match(await body.innerText(), /CSV export.*Acceptance criteria/s);
+  assert.doesNotMatch(await body.innerText(), /Coarse card|Estimate/);
 });
 
 test('history pins WIP groups and revisions above newer saved evidence', {
@@ -265,6 +301,24 @@ test('review panels display their button icons alongside readable labels', {
       await page.getByText('Load local sources', {exact: true}).click();
       await inspectButtons('Load sources', '[data-part="source-form"] button:visible');
     }
+    const map = page.locator('.ov-graph');
+    const snapshot = await map.evaluateHandle(graph => graph);
+    const cardIds = await map.locator('[data-map-card]').evaluateAll(cards => cards.map(card => card.dataset.mapCard));
+    const edges = await map.locator('.ov-map-edge').count();
+    await page.getByRole('button', {name: 'Flows', exact: true}).click();
+    assert.equal(await map.evaluate((graph, original) => graph === original, snapshot), true, `${mode} keeps its map`);
+    assert.deepEqual(await map.locator('[data-map-card]').evaluateAll(cards => cards.map(card => card.dataset.mapCard)), cardIds);
+    assert.equal(await map.locator('.ov-map-edge').count(), edges);
+    assert.equal(await map.locator('[aria-current="step"]').count(), 1);
+    if (mode === 'Architecture') {
+      await page.getByLabel('Walkthrough').selectOption({label: 'From CSV export'});
+      assert.equal(await map.locator('[data-map-card="reports"]').count(), 1);
+      assert.equal(await map.locator('.ov-map-edge.is-next').count(), 0);
+    }
+    await page.getByRole('button', {name: 'Snapshot', exact: true}).click();
+    assert.equal(await map.evaluate((graph, original) => graph === original, snapshot), true);
+    assert.equal(await map.locator('[aria-current="step"]').count(), 0);
+    await snapshot.dispose();
   }
   await page.getByRole('button', {name: 'Roadmap', exact: true}).click();
   await page.getByRole('button', {name: 'Flows', exact: true}).click();
@@ -366,6 +420,15 @@ test('one system design map preserves connection contracts, supporting details a
   assert.match(await inspector.innerText(), /export\.requested\.v1.*jobId: UUID\s+region: string/s);
   await button('Flows').click();
   assert.match(await page.locator('[data-part="flow-next"]').innerText(), /Submit export job.*Export queue/);
+  const contextCard = workspace.locator('[data-node="storage"]');
+  await contextCard.focus();
+  await contextCard.click();
+  assert.match(await inspector.innerText(), /Report storage/);
+  assert.equal(await workspace.locator('[aria-current="step"]').getAttribute('data-node'), 'api');
+  assert.equal(await contextCard.getAttribute('aria-pressed'), 'true');
+  assert.equal(await workspace.locator('.ov-map-edge.is-next title').textContent(), 'Submit export job');
+  await workspace.getByRole('button', {name: 'Next', exact: true}).click();
+  assert.match(await inspector.innerText(), /Export queue/);
   await page.getByLabel('Walkthrough').selectOption({label: 'Inspect storage'});
   assert.equal(await page.locator('[data-part="flow-title"]').innerText(), 'Report storage');
   await page.getByLabel('Walkthrough').selectOption({label: 'Generate CSV'});
@@ -390,6 +453,9 @@ test('one system design map preserves connection contracts, supporting details a
   await button('Fit map').click();
   await card('legacy', 'deleted').click();
   assert.match(await inspector.innerText(), /Deleted.*D2.*Legacy export.*Runs synchronously/s);
+  assert.match(await inspector.getByRole('group', {name: 'Card changes'}).innerText(), /Only in the baseline revision/);
+  await workspace.locator('[data-node="storage"]').click();
+  assert.match(await inspector.getByRole('group', {name: 'Card changes'}).innerText(), /Unchanged/);
 
   const compareBase = page.getByLabel('Compare with');
   await compareBase.selectOption({label: 'D1 · In review'});
@@ -657,12 +723,18 @@ test('live Changes follows Git staging and commits without losing folder state',
   write('src/report.js', 'Baseline');
   git('add', '.');
   git('commit', '-qm', 'Baseline');
-  write('src/report.js', 'Modified report');
+  write('src/report.js', 'Staged report\n');
+  git('add', 'src/report.js');
+  write('src/report.js', 'Modified report\n');
   const {server, url} = await serveWorkspaceReview(cwd);
   t.after(() => server.close());
   assert.equal(server.address().address, '127.0.0.1');
   assert.equal((await fetch(new URL('.git/config', url))).status, 404);
   assert.equal((await fetch(new URL('changes.json', url), {method: 'POST'})).status, 405);
+  const diffURL = path => new URL('file-diff.json?' + new URLSearchParams({path}), url);
+  assert.equal((await fetch(diffURL('src/report.js'), {headers: {'Sec-Fetch-Site': 'cross-site'}})).status, 403);
+  assert.equal((await fetch(diffURL('.overdrive/review/index.html'))).status, 404);
+  assert.equal((await fetch(diffURL('../report.js'))).status, 404);
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -671,6 +743,13 @@ test('live Changes follows Git staging and commits without losing folder state',
   await page.getByText('Git worktree · Live sync', {exact: true}).waitFor();
   const folder = page.locator('details[data-change-directory="src"]');
   const heading = folder.locator(':scope > summary');
+  const report = folder.locator('[data-change-path="src/report.js"]');
+  await report.getByText('report.js', {exact: true}).click();
+  await report.getByText('+Staged report', {exact: true}).waitFor();
+  assert.match(await report.innerText(), /Staged.*-Baseline.*\+Staged report.*Unstaged.*-Staged report.*\+Modified report/s);
+  write('src/report.js', 'Refreshed report\n');
+  await report.getByRole('button', {name: 'Refresh diff for src/report.js'}).click();
+  await report.getByText('+Refreshed report', {exact: true}).waitFor();
   await heading.click();
   write('src/nested/preview.js', 'File contents stay in the workspace');
   await heading.getByText('2 files', {exact: true}).waitFor();
@@ -678,9 +757,12 @@ test('live Changes follows Git staging and commits without losing folder state',
   assert.equal(await preview.isVisible(), false);
   await heading.click();
   await preview.getByText('Untracked', {exact: true}).waitFor();
+  assert.doesNotMatch(await page.content(), /File contents stay in the workspace/);
+  await preview.getByText('preview.js', {exact: true}).click();
+  await preview.getByText('+File contents stay in the workspace', {exact: true}).waitFor();
   git('add', 'src/nested/preview.js');
   await preview.getByText('Staged · Added', {exact: true}).waitFor();
-  assert.doesNotMatch(await page.content(), /File contents stay in the workspace/);
+  await preview.getByText('+File contents stay in the workspace', {exact: true}).waitFor();
   await page.getByRole('button', {name: 'Overview', exact: true}).click();
   const overview = page.locator('[data-part="home-changes"]');
   await overview.getByText('2 changed files', {exact: true}).waitFor();

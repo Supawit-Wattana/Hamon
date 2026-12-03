@@ -49,7 +49,7 @@ function createFloorplanMap(host, tools) {
 
   function show({key, label, cards, edges, flow, active}) {
     if (current?.key === key) {
-      current.select(active);
+      current.select(active, flow);
       return;
     }
     clear();
@@ -63,7 +63,7 @@ function createFloorplanMap(host, tools) {
     viewport.tabIndex = 0;
     viewport.setAttribute('role', 'group');
     viewport.setAttribute('aria-label', label);
-    const graph = make('div', 'ov-graph' + (flow ? ' ov-flow-map' : ''));
+    const graph = make('div', 'ov-graph');
     const message = make('p', 'ov-map-message');
     message.setAttribute('role', 'status');
     message.textContent = 'Arranging map…';
@@ -83,7 +83,7 @@ function createFloorplanMap(host, tools) {
     let camera = {x: 0, y: 0, k: 1};
     let positions, width, height;
     let fitting = false;
-    let selected;
+    let selected, overlay, signal;
     const traces = [];
 
     function fitScale() {
@@ -106,35 +106,64 @@ function createFloorplanMap(host, tools) {
       const k = Math.max(Math.min(0.08, fitScale()), Math.min(2.5, origin.k * factor));
       setCamera(cx - (cx - origin.x) * k / origin.k, cy - (cy - origin.y) * k / origin.k, k);
     }
-    function reveal(id, force = false) {
+    function reveal(id, {readable = false, next} = {}) {
       const box = positions?.get(id);
       if (!box) return;
-      const {x, y, k} = camera;
-      const left = box.x * k + x, top = box.y * k + y;
-      if (!force && left >= 8 && top >= 8 &&
-          left + box.width * k <= viewport.clientWidth - 8 &&
-          top + box.height * k <= viewport.clientHeight - 8) return;
-      setCamera(viewport.clientWidth / 2 - (box.x + box.width / 2) * k,
-        viewport.clientHeight / 2 - (box.y + box.height / 2) * k, k);
+      const {clientWidth, clientHeight} = viewport;
+      if (clientWidth <= 16 || clientHeight <= 16) return;
+      const k = readable ? Math.min(Math.max(1, camera.k), (clientWidth - 16) / box.width,
+        (clientHeight - 16) / box.height) : camera.k;
+      let left = box.x, right = box.x + box.width, top = box.y, bottom = box.y + box.height;
+      const following = positions.get(next);
+      if (following) {
+        const pairLeft = Math.min(left, following.x), pairRight = Math.max(right, following.x + following.width);
+        const pairTop = Math.min(top, following.y), pairBottom = Math.max(bottom, following.y + following.height);
+        if ((pairRight - pairLeft) * k <= clientWidth - 16 && (pairBottom - pairTop) * k <= clientHeight - 16) {
+          [left, right, top, bottom] = [pairLeft, pairRight, pairTop, pairBottom];
+        }
+      }
+      if (k === camera.k && left * k + camera.x >= 8 && top * k + camera.y >= 8 &&
+          right * k + camera.x <= clientWidth - 8 && bottom * k + camera.y <= clientHeight - 8) return;
+      setCamera(clientWidth / 2 - (left + right) / 2 * k, clientHeight / 2 - (top + bottom) / 2 * k, k);
     }
-    function select(id) {
-      const changed = id !== selected;
+    function revealSelection(id = selected) {
+      const onStep = overlay && id === overlay.nodes[overlay.index];
+      reveal(id, onStep ? {readable: true, next: overlay.nodes[overlay.index + 1]} : {});
+    }
+    function select(id, flow) {
+      const changed = id !== selected || overlay?.name !== flow?.name || overlay?.index !== flow?.index;
       selected = id;
+      overlay = flow;
+      const currentStep = flow?.nodes[flow.index];
+      const nextStep = flow?.nodes[flow.index + 1];
+      const route = new Set(flow?.nodes);
+      const earlier = new Set(flow?.nodes.slice(0, flow.index));
+      graph.classList.toggle('ov-flow-map', Boolean(flow));
       for (const [key, button] of buttons) {
-        const active = key === id;
-        button.setAttribute('aria-pressed', String(active));
-        if (flow && active) button.setAttribute('aria-current', 'step');
+        button.setAttribute('aria-pressed', String(key === id));
+        if (key === currentStep) button.setAttribute('aria-current', 'step');
         else button.removeAttribute('aria-current');
-        if (flow && Number(key) === Number(id) + 1) button.dataset.flowRole = 'next';
+        if (flow) button.dataset.flowRole = key === currentStep ? 'current' : key === nextStep ? 'next' :
+          earlier.has(key) ? 'earlier' : route.has(key) ? 'route' : 'context';
         else delete button.dataset.flowRole;
       }
-      for (const {group, trace, from, to} of traces) {
+      const routeEdges = new Set(flow?.transitions);
+      const earlierEdges = new Set(flow?.transitions.slice(0, flow.index));
+      const nextEdge = flow?.transitions[flow.index];
+      let nextTrace;
+      for (const {group, trace, from, to, index} of traces) {
         group.classList.toggle('is-related', from === id || to === id);
-        group.classList.toggle('is-visited', flow && Number(to) <= Number(id));
-        group.classList.toggle('is-next', flow && from === id);
-        trace.classList.toggle('ov-flow-line', flow && from === id);
+        group.classList.toggle('is-flow-route', routeEdges.has(index));
+        group.classList.toggle('is-visited', earlierEdges.has(index));
+        group.classList.toggle('is-next', index === nextEdge);
+        trace.classList.toggle('ov-flow-line', index === nextEdge);
+        if (index === nextEdge) nextTrace = {group, trace};
       }
-      if (changed) reveal(id);
+      if (signal?.parentNode !== nextTrace?.group) {
+        signal?.remove();
+        signal = nextTrace && svg('path', {class: 'ov-flow-signal', d: nextTrace.trace.getAttribute('d'), pathLength: 1}, nextTrace.group);
+      }
+      if (changed) revealSelection();
     }
 
     let drag, pinch;
@@ -218,7 +247,7 @@ function createFloorplanMap(host, tools) {
 
     const view = {key, select, dispose: () => resize.disconnect()};
     current = view;
-    select(active);
+    select(active, flow);
     void arrange();
 
     async function arrange() {
@@ -226,7 +255,7 @@ function createFloorplanMap(host, tools) {
         button.dataset.mapCard = id;
         return {id, width: button.offsetWidth, height: button.offsetHeight};
       });
-      const links = edges.map((edge, index) => ({...edge, id: 'edge-' + index}));
+      const links = edges.map((edge, index) => ({...edge, id: 'edge-' + index, index}));
       try {
         elk ??= new window.ELK();
         const layout = await elk.layout({
@@ -256,7 +285,7 @@ function createFloorplanMap(host, tools) {
         }
         const byId = new Map(links.map(edge => [edge.id, edge]));
         for (const edge of layout.edges ?? []) {
-          const {from, to, label: description, kind, change} = byId.get(edge.id);
+          const {from, to, label: description, kind, change, index} = byId.get(edge.id);
           const section = edge.sections?.[0];
           if (!section) continue;
           const path = roundedMapPath([section.startPoint, ...(section.bendPoints ?? []), section.endPoint]);
@@ -264,17 +293,16 @@ function createFloorplanMap(host, tools) {
           if (change) group.setAttribute('data-change', change);
           svg('title', {}, group).textContent = change ? change[0].toUpperCase() + change.slice(1) + ' · ' + description : description;
           const trace = svg('path', {class: 'ov-map-trace', d: path, 'marker-end': 'url(#ov-map-arrow)'}, group);
-          if (flow) svg('path', {class: 'ov-flow-signal', d: path, pathLength: 1}, group);
-          traces.push({group, trace, from, to});
+          traces.push({group, trace, from, to, index});
         }
         message.hidden = true;
         graph.classList.add('is-ready');
-        select(selected);
+        select(selected, overlay);
         controls.fit.disabled = false;
         if (fitScale() >= 0.9) fit();
         else {
           setCamera(0, 0, 1);
-          reveal(selected ?? cards[0].id);
+          revealSelection(selected ?? cards[0].id);
         }
       } catch {
         if (current !== view) return;

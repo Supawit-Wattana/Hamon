@@ -183,7 +183,7 @@ export async function saveRoadmapAcceptance(root, artifactPath, approval) {
     const blocker = roadmapReviewBlocker(model);
     if (blocker) throw new Error(blocker);
     if (!roadmapSourceModel(root, roadmap.source)) {
-      throw new Error('New acceptance requires a canonical overdrive-roadmap block in the roadmap source');
+      throw new Error('New acceptance requires a canonical JSON roadmap source or an overdrive-roadmap block');
     }
     requireReviewItems(root, frozenReviewItem('roadmap', 'Roadmap round', artifact));
   }

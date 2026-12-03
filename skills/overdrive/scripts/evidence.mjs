@@ -76,16 +76,50 @@ export function verifyProof(root, reference) {
 
 export function roadmapSourceModel(root, source) {
   const markdown = verifyProof(root, source).toString('utf8');
+  if (/^\.overdrive\/evidence\/roadmap-review\/[^/]+\/[^/]+\/roadmap\.json$/.test(source.path)) {
+    wholeFileProof(source, 'JSON roadmap source');
+    return canonicalRoadmap(JSON.parse(markdown));
+  }
   const starts = [...markdown.matchAll(/^```overdrive-roadmap[ \t]*\r?$/gm)];
   if (!starts.length) return undefined;
   const block = markdown.match(/^```overdrive-roadmap[ \t]*\r?\n([^]*?)^```[ \t]*\r?$/m);
   if (starts.length !== 1 || !block) throw new Error('Expected one complete canonical roadmap block');
-  const model = JSON.parse(block[1]);
+  return canonicalRoadmap(JSON.parse(block[1]));
+}
+
+function canonicalRoadmap(model) {
   if (!model || typeof model !== 'object' || Array.isArray(model) ||
       ['source', 'sourceProof', 'layers'].some(key => Object.hasOwn(model, key))) {
     throw new Error('Expected a canonical roadmap object without viewer metadata');
   }
   return model;
+}
+
+export function planDocumentSections(sections) {
+  if (!Array.isArray(sections) || !sections.length || sections.some(section =>
+    typeof section?.heading !== 'string' || !section.heading.trim() || /[\r\n]/.test(section.heading) ||
+    typeof section.body !== 'string' || !section.body.trim())) {
+    throw new Error('A JSON plan document needs sections with single-line headings and text bodies');
+  }
+  return sections.map(({heading, body}) => `## ${heading.trim()}\n\n${body.trim()}`).join('\n\n') + '\n';
+}
+
+function isJsonPlanSource(source) {
+  return source?.path?.startsWith('.overdrive/evidence/plan-source/');
+}
+
+export function reviewedPlanDocument(root, task, plan) {
+  const {source} = plan;
+  const path = source?.path;
+  if (path?.toLowerCase().startsWith('.overdrive/tasks/') && path !== '.overdrive/tasks/' + task + '.md') {
+    throw new Error('The plan source belongs to another task');
+  }
+  const body = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(verifyProof(root, source));
+  if (!isJsonPlanSource(source)) return body;
+  wholeFileProof(source, 'JSON plan source');
+  const document = JSON.parse(body);
+  if (document?.task !== task || document.plan !== plan.id) throw new Error('JSON plan source belongs to another task or plan');
+  return planDocumentSections(document.sections);
 }
 
 export function checkRoadmapProjection(model, canonical) {
@@ -644,6 +678,7 @@ function planQualitySchedule(record, reviewed) {
 }
 
 export function reviewedPlanTerms(root, record) {
+  if (isJsonPlanSource(record.plan?.source)) reviewedPlanDocument(root, record.task, record.plan);
   const reviewed = reviewedRoadmap(root, record.roadmap);
   const {qualityRoadmapDigest} = planQualitySchedule(record, reviewed);
   const design = planDesignApproval(root, record, reviewed);
@@ -675,7 +710,8 @@ export function checkApprovals(root, record, {live = false} = {}) {
     new Set(dependencies).size !== dependencies.length) {
     throw new Error('Invalid prerequisite list in the accepted roadmap');
   }
-  verifyProof(root, plan.source);
+  if (isJsonPlanSource(plan.source)) reviewedPlanDocument(root, record.task, plan);
+  else verifyProof(root, plan.source);
   approval(plan.approval, plan.source, 'plan');
   if (plan.approval.roadmapSha256 !== roadmap.source.sha256) throw new Error('Stale roadmap evidence in plan approval');
   const {qualityRoadmapDigest, implementationChecks, metrics} = planQualitySchedule(record, reviewed);

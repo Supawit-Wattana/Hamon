@@ -12,9 +12,11 @@ const run = promisify(execFile);
 const packagePath = fileURLToPath(new URL('..', import.meta.url));
 const essentialFiles = [
   'SKILL.md', 'references/commands.md', 'scripts/workflow.mjs', 'scripts/workspace.mjs',
-  'scripts/workspace-review.mjs', 'scripts/wizard-hooks.mjs', 'scripts/wizard-agents.mjs',
+  'scripts/workspace-review.mjs', 'scripts/review-records.mjs', 'scripts/handoff-report.mjs', 'scripts/wizard-hooks.mjs', 'scripts/wizard-agents.mjs',
   'scripts/wizard-instructions.mjs', 'scripts/worker-context.mjs', 'hooks/guardrail.py',
-  'subskills/overdrive-migrate/SKILL.md', 'subskills/overdrive-review/SKILL.md',
+  'subskills/overdrive-grind/SKILL.md', 'subskills/overdrive-groom/SKILL.md',
+  'subskills/overdrive-implement/SKILL.md', 'subskills/overdrive-migrate/SKILL.md',
+  'subskills/overdrive-plan/SKILL.md', 'subskills/overdrive-review/SKILL.md',
   'subskills/overdrive-wizard/SKILL.md', 'subskills/overdrive-workspace-setup/SKILL.md',
 ];
 

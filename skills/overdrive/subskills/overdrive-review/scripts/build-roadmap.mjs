@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkRoadmapProjection, designReviewers, qualitySchedule, roadmapSourceModel } from '../../../scripts/evidence.mjs';
 import { renderReview } from '../../../scripts/render-review.mjs';
 import { saveWorkspaceSnapshot, validRoadmapDate } from '../../../scripts/workspace-review.mjs';
@@ -69,11 +71,12 @@ function dependencyLayers(tasks) {
   return layers;
 }
 
-function validate(roadmap) {
+export function validateRoadmap(roadmap) {
   textFields(roadmap, 'Roadmap', ['title', 'summary', 'version', 'source']);
   if (roadmap.revisionDate !== undefined && !validRoadmapDate(roadmap.revisionDate)) {
     throw new Error('Roadmap.revisionDate must be an ISO date or UTC timestamp');
   }
+  if (roadmap.mermaid !== undefined) textFields(roadmap, 'Roadmap', ['mermaid']);
   if (roadmap.sourceProof !== undefined) {
     object(roadmap.scope, 'Roadmap.scope');
     for (const key of ['in', 'out']) {
@@ -135,14 +138,17 @@ async function main(args) {
   const data = JSON.parse(await readFile(input, 'utf8'));
   const canonical = data?.sourceProof && roadmapSourceModel(process.cwd(), data.sourceProof);
   if (canonical && Object.keys(data).length > 1) checkRoadmapProjection(data, canonical);
-  const roadmap = validate(canonical ? {...canonical, source: data.sourceProof.path, sourceProof: data.sourceProof} : data);
+  const roadmap = validateRoadmap(canonical ? {...canonical, source: data.sourceProof.path, sourceProof: data.sourceProof} : data);
   const template = new URL('../assets/roadmap.html', import.meta.url);
   const result = await saveWorkspaceSnapshot(process.cwd(), 'roadmap', roadmap, output) ??
     await renderReview(template, '<!-- ROADMAP_DATA -->', roadmap, output);
   console.log(result + ' ' + roadmap.tasks.length + ' tasks for ' + roadmap.version + ' at ' + output);
 }
 
-main(process.argv.slice(2)).catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (process.argv[1] && existsSync(process.argv[1]) &&
+    realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

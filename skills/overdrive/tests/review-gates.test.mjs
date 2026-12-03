@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -22,6 +22,7 @@ function fixture(t, {git = true} = {}) {
   const node = (script, ...args) => execFileSync(process.execPath, [fileURLToPath(script), ...args],
     {cwd, encoding: 'utf8', stdio: 'pipe'});
   const run = (...args) => JSON.parse(node(workflow, ...args));
+  const update = (...args) => JSON.parse(node(refresh, 'update', ...args));
   const terms = record => reviewedTermsDigest(cwd, record);
   function write(path, data) {
     mkdirSync(dirname(join(cwd, path)), {recursive: true});
@@ -79,8 +80,92 @@ function fixture(t, {git = true} = {}) {
       tool_input: {command: '*** Begin Patch\n*** Add File: docs/example-test.md\n+# Test\n*** End Patch'}});
     return JSON.parse(execFileSync('python3', ['-B', guardrail], {cwd, input, stdio: 'pipe', encoding: 'utf8'}));
   }
-  return {run, terms, write, task, draft, accept, approve, checkpoint, view, attemptEdit};
+  const read = path => readFileSync(join(cwd, path), 'utf8');
+  const exists = path => existsSync(join(cwd, path));
+  const remove = path => rmSync(join(cwd, path), {recursive: true});
+  return {run, update, terms, write, read, exists, remove, task, draft, accept, approve, checkpoint, view, attemptEdit};
 }
+
+test('CLI publishes a JSON roadmap and plan that the viewer and approval proof both read', t => {
+  const f = fixture(t);
+  const model = {title: 'CSV export', summary: 'Add CSV date range', version: 'R1', state: 'proposed',
+    git: {endpoint: 'local worktree', state: 'agreed'}, scope: {in: ['Date ranges'], out: []},
+    tasks: [f.task('T1', {acceptance: ['Include both UTC boundaries']})], decisions: [], gates: {approve: [rule], quality: [rule]}};
+  f.write('roadmap-input.json', model);
+  const {source, artifact} = f.update('roadmap', 'reports', 'draft-1', 'roadmap-input.json');
+  assert.deepEqual(JSON.parse(f.read(source.path)), model);
+  const accepted = f.accept({artifact, approval: {by: 'Owner', reference: 'CSV scope accepted',
+    sha256: source.sha256, artifactSha256: artifact.sha256}});
+  assert.equal(f.view().roadmap[0].status, 'Accepted');
+  f.write('roadmap-input.json', {...model, summary: 'Changed after approval'});
+  assert.throws(() => f.update('roadmap', 'reports', 'draft-2', 'roadmap-input.json'), /already accepted/i);
+
+  const record = {schemaVersion: 5, task: 'T1', roadmap: JSON.parse(f.read(accepted.path)), inventory: f.run('capture', 'scope.json'),
+    plan: {id: 'P1', endpoint: 'local worktree', endpointKind: 'worktree', scope: ['docs']},
+    quality: {checks: ['review'], verifiers: {review: {reviewer: 'Owner'}}, testPaths: [], productionPaths: [], nonCodePaths: ['docs']}};
+  const draft = {expected: null, document: [{heading: 'Behavior', body: 'Include both UTC boundaries.'}], record};
+  f.write('plan-input.json', draft);
+  const saved = f.update('plan', 'plan-input.json');
+  assert.match(saved.source.path, /\.json$/);
+  assert.match(f.view().plan[0].body, /## Behavior\n\nInclude both UTC boundaries\./);
+  assert.equal(f.run('terms', saved.path).sha256, saved.termsSha256);
+  f.write('plan-input.json', {...draft, document: [{heading: 'Behavior', body: 'Include only the start date.'}]});
+  assert.throws(() => f.update('plan', 'plan-input.json'), /changed.*reload/i);
+  const decision = {by: 'Owner', reference: 'Plan accepted', sha256: saved.source.sha256,
+    roadmapSha256: source.sha256, termsSha256: saved.termsSha256};
+  f.write('plan-decision.json', {...decision, termsSha256: '0'.repeat(64)});
+  assert.throws(() => f.run('plan-approve', saved.path, 'plan-decision.json'), /stale approval/i);
+  f.write('plan-decision.json', decision);
+  f.run('plan-approve', saved.path, 'plan-decision.json');
+  assert.equal(f.view().plan[0].status, 'Approved');
+  f.write('plan-input.json', {...draft, expected: f.run('proof', saved.path).sha256});
+  assert.throws(() => f.update('plan', 'plan-input.json'), /already approved/i);
+});
+
+test('JSON checkpoint promotion exports local Markdown and preserves legacy source bytes', t => {
+  const f = fixture(t);
+  const record = f.approve(f.draft('R1', 1));
+  const task = '.overdrive/tasks/T1.md';
+  const report = '.overdrive/review/handoff/T1.md';
+  const {digest: candidate} = f.run('candidate', path);
+  const check = {id: 'review', candidate, outcome: 'passed', reference: 'review.json'};
+  f.write(check.reference, {...check, reviewer: 'Owner', result: 'Reviewed the exact export'});
+  const checks = '.overdrive/evidence/workflow/T1-checks.json';
+  f.write(checks, [{...check, source: f.run('proof', check.reference)}]);
+  f.checkpoint({stage: 'quality', workflow: path, candidate, checks});
+  record.plan.source = f.run('proof', task);
+  record.plan.approval.sha256 = record.plan.source.sha256;
+  record.plan.approval.termsSha256 = f.terms(record);
+  f.write(path, record);
+  const original = f.read(task);
+  const request = {expected: f.run('proof', task).sha256,
+    checkpoint: {schemaVersion: 3, stage: 'handoff', status: 'pending', workflow: path, candidate, checks}};
+  f.write('checkpoint.json', request);
+  assert.throws(() => f.update('checkpoint', 'T1', 'checkpoint.json'), /ignored by git/i);
+  f.write('.overdrive/.gitignore', '/review/\n');
+  f.write(report + '/blocked', 'block report');
+  assert.throws(() => f.update('checkpoint', 'T1', 'checkpoint.json'), /direct review file/i);
+  assert.equal(f.run('checkpoint', 'T1').task.stage, 'quality');
+  assert.equal(f.exists('.overdrive/tasks/T1.json'), false);
+
+  f.remove(report);
+  const saved = f.update('checkpoint', 'T1', 'checkpoint.json');
+  assert.equal(saved.checkpoint.path, '.overdrive/tasks/T1.json');
+  assert.equal(saved.checkpoint.handoffReport, report);
+  assert.equal(f.read(task), original);
+  assert.equal(f.run('checkpoint', 'T1').task.stage, 'handoff');
+  assert.match(f.read(report), new RegExp(candidate));
+  assert.match(f.read(report), /review.*Passed/i);
+  assert.match(f.read(report), new RegExp(record.plan.approval.termsSha256));
+  const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
+  f.write(handoff, {workflow: path, candidate, checks});
+  f.write('checkpoint.json', {expected: saved.checkpoint.checkpointSha256,
+    checkpoint: {...request.checkpoint, stage: 'done', status: 'done', handoff, contextSources: saved.checkpoint.contextSources}});
+  const done = f.update('checkpoint', 'T1', 'checkpoint.json');
+  assert.equal(done.checkpoint.handoffReport, report);
+  assert.match(f.read(report), /Status — Verified/);
+  assert.equal(f.read(task), original);
+});
 
 test('a planning pause stops old approval, activation, and candidate verification', t => {
   const f = fixture(t);
@@ -356,6 +441,61 @@ test('roadmap acceptance requires the exact round in the shared Review UI', t =>
   assert.throws(() => f.accept(road), /Review UI.*Roadmap/i);
   assert.equal(f.view().roadmap[0].status, 'Draft');
   assert.ok(f.accept(road).path.endsWith('R1-approval.json'));
+});
+
+test('current roadmap acceptance follows approval rather than the newest draft or an older task binding', t => {
+  const f = fixture(t);
+  const r1 = f.draft('R1', 1);
+  const acceptance = f.accept(r1);
+  f.approve(r1);
+  f.checkpoint({workflow: path, roadmap: acceptance});
+  const r2 = f.draft('R2', 2);
+  const other = f.draft('R1', 1, [f.task('T2')], 'other-reports');
+  f.accept(other);
+  const state = (view, revision) => view.roadmap.find(item => item.id === revision.artifact.path).approvalState;
+  let view = f.view();
+  assert.equal(state(view, r1), 'current');
+  assert.equal(state(view, r2), undefined);
+  assert.equal(state(view, other), 'current');
+
+  f.accept(r2);
+  view = f.view();
+  assert.equal(state(view, r1), 'previous');
+  assert.equal(state(view, r2), 'current');
+  assert.equal(view.currentTask.revision, r1.artifact.path);
+  assert.equal(view.roadmap.find(item => item.id === r1.artifact.path).status, 'Accepted');
+  assert.equal(f.accept(r1).sha256, acceptance.sha256);
+});
+
+test('plan history keeps one current verified approval when a task adopts an amended plan', t => {
+  const f = fixture(t);
+  const roadmap = f.draft('R1', 1);
+  const acceptance = f.accept(roadmap);
+  f.approve(roadmap);
+  f.approve(roadmap, revisedPath);
+  f.checkpoint({workflow: path, roadmap: acceptance});
+  const states = view => Object.fromEntries(view.plan.map(item => [item.id, [item.status, item.approvalState]]));
+  assert.deepEqual(states(f.view()), {[path]: ['Approved', 'current'], [revisedPath]: ['Approved', 'previous']});
+  f.checkpoint({workflow: revisedPath, roadmap: acceptance});
+  assert.deepEqual(states(f.view()), {[path]: ['Approved', 'previous'], [revisedPath]: ['Approved', 'current']});
+});
+
+test('an owner selection resolves only the exact set of ambiguous verified revisions', t => {
+  const f = fixture(t, {git: false});
+  const first = f.draft('PilotA', 1);
+  const second = f.draft('PilotB', 1);
+  f.accept(first);
+  f.accept(second);
+  const states = () => Object.fromEntries(f.view().roadmap.map(item => [item.version, item.approvalState]));
+  assert.deepEqual(states(), {PilotA: 'conflict', PilotB: 'conflict'});
+
+  const selection = {tab: 'Roadmap', group: 'reports', revision: first.artifact.path, by: 'Owner',
+    reference: 'Confirmed PilotA for current review', candidates: [first.artifact, second.artifact]};
+  f.write('.overdrive/evidence/review-approval-selections.json', [selection]);
+  assert.deepEqual(states(), {PilotA: 'current', PilotB: 'previous'});
+  const third = f.draft('PilotC', 1);
+  f.accept(third);
+  assert.deepEqual(states(), {PilotA: 'conflict', PilotB: 'conflict', PilotC: 'conflict'});
 });
 
 test('a roadmap approval requires a canonical model and rejects divergent projected criteria', t => {

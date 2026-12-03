@@ -1,11 +1,11 @@
 import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
-import { embeddedSnapshot, proof, readRepoFile, repoJson, sha256, verifyProof } from './evidence.mjs';
+import { embeddedSnapshot, proof, readRepoFile, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
 
 export const workflowFolder = '.overdrive/evidence/workflow';
 const taskFolder = '.overdrive/tasks';
-const taskId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export const recordId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const stages = ['groom', 'grind', 'plan', 'implementation', 'review', 'quality', 'handoff', 'done'];
 const statuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
 const checkpointBlock = /^```overdrive-checkpoint[ \t]*\r?\n([^]*?)^```[ \t]*(?=\r?$)/m;
@@ -30,11 +30,15 @@ function isWorkflowPath(value) {
 }
 
 function parseCheckpoint(body, id, path) {
+  if (path.endsWith('.json')) return validateCheckpoint(JSON.parse(body), id, path);
   const starts = [...body.matchAll(/^```overdrive-checkpoint[ \t]*\r?$/gm)];
   if (!starts.length) return {id, path};
   const block = body.match(checkpointBlock);
   if (starts.length !== 1 || !block) throw new Error('Expected one complete checkpoint block');
-  const saved = JSON.parse(block[1]);
+  return validateCheckpoint(JSON.parse(block[1]), id, path);
+}
+
+function validateCheckpoint(saved, id, path) {
   if (![1, 2, 3].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
       !['owner', 'next', 'blocker'].every(key => saved[key] === undefined || text(saved[key])) ||
       !['workflow', 'checks', 'handoff'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
@@ -67,17 +71,32 @@ function parseCheckpoint(body, id, path) {
   }
   if (closure !== undefined && (!['closed', 'superseded'].includes(closure?.kind) ||
       !text(closure.by) || !text(closure.reference) || (closure.kind === 'superseded' &&
-        (!text(closure.replacement) || !taskId.test(closure.replacement) || closure.replacement === id)))) {
+        (!text(closure.replacement) || !recordId.test(closure.replacement) || closure.replacement === id)))) {
     throw new Error('Invalid task closure or replacement');
   }
   if (resolution !== undefined && (!wholeFileProof(resolution) || !resolution.path.startsWith('.overdrive/evidence/'))) {
     throw new Error('A recovery resolution needs a durable whole-file proof');
   }
+  if (saved.contextSources !== undefined) {
+    if (!Array.isArray(saved.contextSources) || saved.contextSources.some(source => !text(source?.note))) {
+      throw new Error('Context sources need a relative path and a note');
+    }
+    for (const source of saved.contextSources) repoPath(source.path);
+  }
   return {...saved, id, path};
 }
 
-export async function saveTaskCheckpoint(root, id, request, verify) {
-  if (!taskId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
+function readRecord(root, id) {
+  for (const extension of ['json', 'md']) {
+    const path = `${taskFolder}/${id}.${extension}`;
+    try { return {path, bytes: readRepoFile(root, path)}; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  return null;
+}
+
+export async function saveTaskCheckpoint(root, id, request, verify, {json = false} = {}) {
+  if (typeof id !== 'string' || !recordId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
   if (request?.expected !== null && !digest(request?.expected)) throw new Error('Supply the current task file SHA-256 or null');
   const proposed = request?.checkpoint;
   if (proposed?.schemaVersion !== 3) throw new Error('New checkpoint writes require schemaVersion 3');
@@ -90,17 +109,20 @@ export async function saveTaskCheckpoint(root, id, request, verify) {
     throw new Error('Another checkpoint update is in progress for ' + id);
   }
   try {
-    const path = `${taskFolder}/${id}.md`;
+    const original = readRecord(root, id);
+    const useJson = json || original?.path.endsWith('.json');
+    const path = `${taskFolder}/${id}.${useJson ? 'json' : 'md'}`;
     const filename = join(root, path);
-    const read = async () => await directFile(filename) ? readRepoFile(root, path) : null;
-    const original = await read();
-    const expected = original ? sha256(original) : null;
+    const expected = original ? sha256(original.bytes) : null;
     if (expected !== request.expected) throw new Error('Task record changed. Reload the checkpoint before saving');
-    const body = original ? new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(original) : '';
-    const previous = parseCheckpoint(body, id, path);
+    const body = original ? new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(original.bytes) : '';
+    const previous = original ? parseCheckpoint(body, id, original.path) : {id, path};
     const fields = {...proposed};
     delete fields.id;
     delete fields.path;
+    if (useJson && original?.path.endsWith('.md') && !fields.contextSources?.some(source => source?.path === original.path)) {
+      fields.contextSources = [...(fields.contextSources ?? []), {path: original.path, note: 'Legacy task context and proofs'}];
+    }
     const from = stages.indexOf(previous.stage);
     const to = stages.indexOf(fields.stage);
     if (from >= 0 && to < from) throw new Error('A checkpoint cannot move backward');
@@ -129,54 +151,51 @@ export async function saveTaskCheckpoint(root, id, request, verify) {
         throw new Error('Recovery resolution does not match the held checkpoint or decision owner');
       }
     }
-    const newline = body.includes('\r\n') ? '\r\n' : '\n';
-    const block = ['```overdrive-checkpoint', JSON.stringify(fields, null, 2), '```'].join('\n').replaceAll('\n', newline);
-    const updated = checkpointBlock.test(body) ? body.replace(checkpointBlock, () => block) :
-      (body || '# ' + id) + (body.endsWith(newline) ? newline : newline + newline) + block + newline;
+    let updated = JSON.stringify(fields, null, 2) + '\n';
+    if (!useJson) {
+      const newline = body.includes('\r\n') ? '\r\n' : '\n';
+      const block = ['```overdrive-checkpoint', JSON.stringify(fields, null, 2), '```'].join('\n').replaceAll('\n', newline);
+      updated = checkpointBlock.test(body) ? body.replace(checkpointBlock, () => block) :
+        (body || '# ' + id) + (body.endsWith(newline) ? newline : newline + newline) + block + newline;
+    }
     const next = parseCheckpoint(updated, id, path);
-    await verify(previous, next, stages.slice(from + 1, to + 1), Buffer.from(updated));
-    const mode = original ? (await directFile(filename)).mode & 0o777 : 0o644;
-    const staged = join(lock, 'checkpoint.md');
+    const report = await verify(previous, next, stages.slice(from + 1, to + 1), Buffer.from(updated));
+    const replacing = original?.path === path;
+    const mode = replacing ? (await directFile(filename)).mode & 0o777 : 0o644;
+    const staged = join(lock, 'checkpoint');
     await writeFile(staged, updated, {flag: 'wx', mode});
-    if (original) await chmod(staged, mode);
-    const latest = await read();
-    if ((latest ? sha256(latest) : null) !== expected) throw new Error('Task record changed during checkpoint verification');
-    if (original) await rename(staged, filename);
+    if (replacing) await chmod(staged, mode);
+    const latest = readRecord(root, id);
+    if (latest?.path !== original?.path || (latest ? sha256(latest.bytes) : null) !== expected) {
+      throw new Error('Task record changed during checkpoint verification');
+    }
+    if (replacing) await rename(staged, filename);
     else await link(staged, filename);
-    return {...next, checkpointSha256: sha256(updated)};
+    return {...next, checkpointSha256: sha256(updated), ...report};
   } finally {
     await rm(lock, {recursive: true});
   }
 }
 
-async function readCheckpoint(root, id) {
-  const path = `${taskFolder}/${id}.md`;
-  const filename = join(root, path);
-  if (!await directFile(filename)) return null;
-  return parseCheckpoint(readRepoFile(root, path).toString('utf8'), id, path);
-}
-
 export function currentTaskCheckpoint(root, id) {
-  if (!taskId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
-  const path = `${taskFolder}/${id}.md`;
-  try {
-    return parseCheckpoint(readRepoFile(root, path).toString('utf8'), id, path);
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  }
+  if (typeof id !== 'string' || !recordId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
+  const record = readRecord(root, id);
+  return record ? parseCheckpoint(record.bytes.toString('utf8'), id, record.path) : null;
 }
 
 export async function taskCheckpoint(root, id, warnings) {
-  if (!taskId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
+  if (typeof id !== 'string' || !recordId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
   if (!await directories(root, taskFolder)) return null;
   return load(root, id, warnings);
 }
 
 async function load(root, id, warnings) {
-  const path = `${taskFolder}/${id}.md`;
+  let path = `${taskFolder}/${id}`;
   try {
-    const saved = await readCheckpoint(root, id);
+    const record = readRecord(root, id);
+    if (!record) return null;
+    path = record.path;
+    const saved = parseCheckpoint(record.bytes.toString('utf8'), id, path);
     if (saved?.schemaVersion < 3 && isHeld(saved) && !saved.closure) {
       warnings.push(`Legacy hold needs structured recovery on its next update: ${path}`);
     }
@@ -191,9 +210,8 @@ async function load(root, id, warnings) {
 export async function taskCheckpoints(root, warnings) {
   const result = new Map();
   for (const file of await entries(await directories(root, taskFolder))) {
-    if (!file.isFile() || !file.name.endsWith('.md')) continue;
-    const id = file.name.slice(0, -3);
-    if (!taskId.test(id)) continue;
+    const id = file.name.match(/^(.+)\.(?:md|json)$/)?.[1];
+    if (!file.isFile() || !id || !recordId.test(id) || result.has(id)) continue;
     const checkpoint = await load(root, id, warnings);
     if (checkpoint?.stage || checkpoint?.issue) result.set(id, checkpoint);
   }

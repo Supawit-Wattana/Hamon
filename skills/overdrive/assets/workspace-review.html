@@ -170,6 +170,7 @@
             <h2 class="ov-workspace-title" id="ov-review-snapshot-heading">
               <span data-part="workspace-heading">Task map</span><span data-part="snapshot-heading"></span>
               <span data-part="map-status" role="status" aria-label="Map progression" hidden></span>
+              <span data-part="map-approval" role="status" aria-label="Revision approval" hidden></span>
               <span class="ov-badge" data-kind="wip" data-part="map-wip" title="Work in progress" hidden>WIP</span>
             </h2>
             <p class="ov-time" data-part="snapshot-note"></p>
@@ -242,6 +243,9 @@
           <button type="button" class="ov-button ov-icon-label cursor-interaction" data-map-control="in">
             <i class="ov-icon" data-lucide="zoom-in" aria-hidden="true"></i><span>Zoom in</span>
           </button>
+          <div class="ov-flow-key" data-part="flow-key" role="group" aria-label="Flow map highlights" hidden>
+            <span data-part="flow-key-current">Current step</span><span data-part="flow-key-next">Next step</span>
+          </div>
           <output class="ov-time" data-map-zoom aria-label="Map zoom"></output>
         </div>
         <div data-part="snapshot-body"></div>
@@ -249,8 +253,16 @@
       </section>
       <aside class="ov-panel ov-inspector" data-part="inspector-panel" aria-labelledby="ov-review-inspector-heading">
         <header class="ov-section ov-inspector-head">
-          <h2 id="ov-review-inspector-heading" data-part="inspector-heading">Review details</h2>
-          <nav class="ov-side-actions ov-tab-group" aria-label="Inspector views">
+          <div class="ov-inspector-heading">
+            <h2 id="ov-review-inspector-heading" data-part="inspector-heading">Review details</h2>
+            <span class="ov-inspector-revision" data-part="inspector-revision"></span>
+          </div>
+          <div class="ov-inspector-range" data-part="inspector-range" role="group" aria-label="Compared revisions" hidden>
+            <div><span>Baseline</span><strong data-part="inspector-baseline"></strong><div data-part="inspector-baseline-approval" hidden></div></div>
+            <i class="ov-icon" data-lucide="arrow-right" aria-hidden="true"></i>
+            <div><span>Selected</span><strong data-part="inspector-selected"></strong><div data-part="inspector-selected-approval" hidden></div></div>
+          </div>
+          <nav class="ov-side-actions ov-tab-group ov-inspector-nav" aria-label="Inspector views">
             <button type="button" class="ov-button ov-icon-label cursor-interaction" data-inspector="overview" aria-pressed="true">
               <i class="ov-icon" data-lucide="clipboard-check" aria-hidden="true"></i><span>Review</span>
             </button>
@@ -280,7 +292,7 @@
             </button>
           </nav>
         </header>
-        <div class="ov-side-body" data-part="inspector" aria-live="polite"></div>
+        <div class="ov-side-body" data-part="inspector" role="region" aria-label="Inspector content" tabindex="0" aria-live="polite"></div>
       </aside>
     </div>
   </main>

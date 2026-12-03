@@ -16,17 +16,27 @@ Open the icon at the right side of the header to choose a theme. The menu marks 
 - **Traceability** shows the delivery evidence for a selected task and its exact roadmap and plan revisions. [Delivery trace](#trace-a-task-from-requirements-to-delivery)
 - **Changes** groups staged, unstaged, untracked, and conflicted paths in an expandable folder tree. Folder counts include nested files. File rows show status and the previous path for a rename. The worktree view excludes ignored files and `.overdrive/`. From Overview, select **View changes**. Use the [live review](#follow-git-changes-live) to follow Git updates or refresh the saved page for an updated snapshot.
 
-Each map header shows the selected revision’s progression, including review status, Quality, Git handoff, or Terraform plan readiness where available. The pill stays visible in **Flows**. Select a map card to open its inspector. Drag the canvas to pan, use **Zoom in** or **Zoom out**, and use **Fit map** to see the full graph. From the focused canvas, arrow keys pan, plus and minus zoom, and Home fits the map. Use **Flows** to bring each step into view and **Compare** to inspect saved revisions from the same review group.
+Each map header shows the selected revision’s progression, including review status, Quality, Git handoff, or Terraform plan readiness where available. The pill stays visible in **Flows**. Select a map card to open its inspector. Drag the canvas to pan, use **Zoom in** or **Zoom out**, and use **Fit map** to see the full graph. From the focused canvas, arrow keys pan, plus and minus zoom, and Home fits the map. Use **Compare** to inspect saved revisions from the same review group.
+
+**Flows** plays the walkthrough on the selected snapshot map. The current and next mapped steps are highlighted alongside their saved connections. Other map cards stay visible and selectable. Select any card on the route to jump to its step, or select a card outside the route to inspect it while preserving playback progress. A step without a recorded connection is shown as the next item in review order. Gate and evidence steps open their respective inspector views.
 
 In **Compare**, pick a baseline with **Compare with**. The Snapshot canvas shows **Added**, **Edited**, and **Deleted** cards and highlights their changed connections. Unchanged cards stay in place for context. Select a deleted card to read the baseline evidence. Select an edited card and expand **Previous details** to review its earlier fields and connections. Open **Evidence → Revision field changes** for changes to revision-level fields such as roadmap scope, gate rules, or Terraform plan summaries.
 
 History groups revisions by roadmap stream, task ID, or infrastructure stack. Always pin groups containing a **WIP** card at the top of every History and Revisions panel, and pin **WIP** cards first within each group. Within each priority, groups remain newest first by the date of their latest revision. Standard roadmap and plan revisions follow version order. Dated custom roadmap versions and Design, Architecture, and Infrastructure snapshots follow their recorded dates. Plan dates use the workflow receipt's last-modified timestamp. History sits beside the map on wide screens and above it on narrower screens. WIP groups open when you enter the tab, and the selected group opens automatically. A checkmark identifies the selected revision. Dates use the browser's locale. Select any revision to open its map in **Snapshot**, or its **Document** in the Plan tab.
+
+Each history group shows at most one current approval. Numbered Roadmap and Design histories use the highest verified acceptance or approval. A Plan checkpoint's verified receipt takes precedence over version order. A custom Design history can use the exact approved Plan's Design proof. Architecture and Infrastructure require verified final Quality and use exact candidate and checkpoint bindings to resolve multiple verified revisions. Git candidates require evidence for the commit. Earlier verified decisions stay visible in history and in their Evidence or Gates. A draft or paper-only review leaves the current delivery approval in place. When the records leave multiple eligible revisions unresolved, [Needs reconciliation](#reconcile-current-approval) identifies the revisions for the workspace owner. Task bindings and saved approvals keep their original scope.
 
 The viewer shows saved task and revision IDs using their existing spelling. Generated labels follow the [naming conventions](task-state.md#naming). History shows a Blueprint as `BLUEPRINT-<12 uppercase hex digits>` and a local infrastructure import as `LOCAL-1`, `LOCAL-2`, and so on. **Evidence** shows the full saved artifact path and proof. Saved revision links use the artifact path.
 
 **WIP** marks the latest open draft in each roadmap stream, the latest plan per task when it is a draft, the latest Design revision per task that needs review or evidence verification, the current unfinished task’s architecture map, and the latest Terraform plan per stack that still needs review. Look for it beside the revision in history and in the selected map or Plan document header, including **Flows** where available.
 
 In **Architecture**, **Blueprint** identifies the pre-edit map and **Passed** identifies a saved candidate with verified passing checks. Use **Gates** to see the human Quality decision and Git handoff. In **Snapshot**, expand **Changed files** above the code map to browse the selected candidate’s added, modified, and deleted files by folder. Select a linked file to open its map card and inspector. Changing revisions loads that revision’s frozen file tree. In **Compare**, a mapped file can be marked **Edited** when saved file content or mode differs across revisions.
+
+### Reconcile current approval
+
+Present the exact eligible revisions listed in the Review warning and ask the workspace owner which should be current. After an explicit choice, save a record in the JSON list at `.overdrive/evidence/review-approval-selections.json`, preserving entries for other groups. Set `tab` to `Roadmap`, `Plan`, `Design`, `Architecture`, or `Infrastructure`. Record the exact `group` from the warning, the chosen revision's workdir-relative `revision` path, the owner in `by`, and the decision reference in `reference`. Set `candidates` to the whole-file `{path, sha256}` proofs for every eligible revision named in the warning. Keep one selection per tab and group.
+
+Refresh Review and verify the current badge. The selection resolves that exact set of eligible revisions. Changed evidence or a changed set requires a new decision if the group is still ambiguous. When an existing verified binding or numbered revision establishes the current approval, Review uses that evidence. Use the owning gate and checkpoint procedures for any change to execution authorization.
 
 ### Trace a task from requirements to delivery
 
@@ -44,13 +54,13 @@ To share the selected trace, use `#architecture?revision=<encoded-evidence-path>
 
 Save the draft workflow record and compute the [plan and terms digests](workflow-evidence.md#plan-approval). Refresh the shared page after each draft update. Open the Plan tab and verify the draft version and full digests in **Evidence**. Link the exact workflow record in the browser, for example `#plan?revision=.overdrive%2Fevidence%2Fworkflow%2FT1-P2.json`.
 
-Start in **Document** for the formatted plan and use **Contents** to jump between sections. **Source** shows the exact verified Markdown. **Compare** formats both saved versions of the same task. Walk the reviewer through the plan, **Scope**, **Gates**, and **Test cases**. Present the exact draft and request the human's decision. If the plan evidence cannot be verified, keep Approve open and record the blocker. Record decisions through the [Approve procedure](workflow-evidence.md#plan-approval), then refresh the viewer.
+Start in **Document** for the formatted plan and use **Contents** to jump between sections. **Source** shows the text rendered from the verified plan source. **Compare** formats both saved versions of the same task. Walk the reviewer through the plan, **Scope**, **Gates**, and **Test cases**. Present the exact draft and request the human's decision. If the proof fails, keep Approve open and record the blocker. [Plan approval](workflow-evidence.md#plan-approval)
 
-The Plan tab loads existing workflow records and their proved plan source. With section markers, the offline page embeds only that section. Review plan text, paths, and verifier commands before sharing the generated page.
+The Plan tab uses the same JSON plan proof as the gate. For older Markdown proofs with section markers, the offline page embeds the proved section. Review plan text, paths, and verifier commands before sharing the generated page.
 
 ## Task checkpoints
 
-Use the [checkpoint writer](task-state.md#record-a-checkpoint) to maintain one fenced `overdrive-checkpoint` block in `.overdrive/tasks/<task-id>.md`. Keep the block outside the approved roadmap and plan sections. The task Markdown remains the user-facing record.
+Use the [checkpoint writer](task-state.md#record-a-checkpoint) to update `.overdrive/tasks/<task-id>.json`. The viewer also reads older `overdrive-checkpoint` blocks when a task has no JSON checkpoint.
 
 ```overdrive-checkpoint
 {
@@ -79,15 +89,29 @@ Link an optional `contextDispatch` whole-file proof from `.overdrive/evidence/co
 
 ## Refresh the review page
 
-Run the refresh helper from the active workdir after recording a task checkpoint or new structured approval, design, Quality, or handoff evidence. Use it to rebuild the page in an existing workspace. The standard checks path is `.overdrive/evidence/workflow/<receipt-name>-checks.json` beside `<receipt-name>.json`. The handoff receipt in the same directory links the exact workflow and checks paths. Standalone [reviews](../subskills/overdrive-review/SKILL.md) use the existing page and report missing or stale evidence in chat.
+Send `$overdrive review refresh` to rebuild `.overdrive/review/index.html` in an existing workspace. Agents can also run the CLI directly after recording a checkpoint or new approval, design, Quality, or handoff evidence. The standard checks path is `.overdrive/evidence/workflow/<receipt-name>-checks.json` beside `<receipt-name>.json`. The handoff receipt in the same directory links the exact workflow and checks paths.
 
 ```shell
-node "<installed-overdrive>/scripts/workspace-review.mjs"
+node "<installed-overdrive>/scripts/workspace-review.mjs" refresh --json
 ```
 
-Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
+Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness. Run from the workspace root or add `--workdir /path/to/workspace`. `--json` returns the generated `path`, the full `warningCount`, and up to ten `warnings`. Open Overview for the full list. Omit `--json` for plain path output. A failed refresh exits nonzero.
+
+The CLI writes the generated review page from existing records. For a gate decision, use the owning evidence recorder before refreshing. Reload an open offline page or local preview to see the update. Keep `.overdrive/review/` out of Git. Publish or archive the independent evidence according to the workspace's existing rules. Share only a sanitized review page if the recorded evidence contains sensitive text.
 
 After updating the installed skill, use [`$overdrive migrate`](../subskills/overdrive-migrate/SKILL.md#upgrade-the-workspace) to update storage rules and rebuild the shared page together.
+
+### Update review records
+
+Use the write commands from their owning workflow stage. Each takes a worktree-relative JSON request and refreshes the shared page after a successful write.
+
+| Command | Input and result |
+|---|---|
+| `update roadmap STREAM ROUND INPUT.json` | [Roadmap model](../subskills/overdrive-review/references/roadmap.md#viewer-input). Returns the frozen source and artifact proofs and the exact revision link. |
+| `update plan INPUT.json` | [Plan document and draft terms](workflow-evidence.md#plan-approval). Returns the workflow path, plan source proof, terms digest, and exact revision link. |
+| `update checkpoint TASK INPUT.json` | [Checkpoint and expected prior digest](task-state.md#record-a-checkpoint). Returns the saved checkpoint, digest, and the report path at Handoff and Done. |
+
+Invoke each as `node "<installed-overdrive>/scripts/workspace-review.mjs" update …`. Record human decisions through the owning approval procedure.
 
 ### Review UI guardrails
 
@@ -110,7 +134,9 @@ From the worktree you want to watch, resolve the installed package path and star
 node "<installed-overdrive>/scripts/workspace-review.mjs" --serve
 ```
 
-Open the printed local URL and select **Changes** or **Overview**. Those tabs update from Git while visible, preserving folder expansion in Changes. The preview serves the generated page and Git path statuses on loopback. Stop the preview with `Ctrl+C`. The saved HTML still opens offline with the captured Git snapshot. Use Architecture to inspect the frozen changes for a specific candidate.
+Open the printed local URL and select **Changes** or **Overview**. Those tabs update from Git while visible. In **Changes**, expand a file to see its staged diff against `HEAD`, its unstaged diff against the index, or the contents of a new untracked text file. Conflicted paths show Git's combined diff when available. Use **Refresh diff** to reread an open file after editing it. The preview preserves folder and file expansion when the change list updates.
+
+The preview serves diffs on demand over loopback for paths in the current change list. Large or non-text diffs show a summary or a preview limit. The saved HTML opens offline with the captured list of paths and statuses. Use Architecture to inspect the frozen changes for a specific candidate. Stop the preview with `Ctrl+C`.
 
 ### Checkpoint consistency
 

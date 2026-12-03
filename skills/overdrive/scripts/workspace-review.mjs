@@ -5,14 +5,16 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { renderPlanDocument } from '../assets/plan-document.mjs';
 import { verifyQualityDecision } from './delivery-evidence.mjs';
 import { readDesignEvidence } from './design-evidence.mjs';
-import { checkApprovals, designReviewers, embeddedSnapshot, git, qualitySchedule, readRepoFile, repoJson, repoPath, sha256,
+import { checkApprovals, designReviewers, embeddedSnapshot, qualitySchedule, readRepoFile, repoJson, repoPath, sha256,
   verifyProof, worktree } from './evidence.mjs';
 import { readInfrastructureEvidence } from './infrastructure-evidence.mjs';
 import { planReviews } from './plan-evidence.mjs';
+import { markCurrentApprovals } from './review-approvals.mjs';
 import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
 import { verifyQualityEvidence } from './quality-evidence.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapOrder,
@@ -20,6 +22,7 @@ import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowR
 import { workspaceReviewPath } from './review-page.mjs';
 import { checkedCandidate, checkHandoff, checkpointConsistency, quality } from './workflow.mjs';
 import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
+import { worktreeChanges, worktreeFileDiff } from './worktree-changes.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
 const asset = extension => readFile(new URL('../assets/workspace-review.' + extension, import.meta.url), 'utf8');
@@ -113,7 +116,7 @@ function validArchitecture(model) {
         hasText(edge.source, 'path') && Number.isSafeInteger(edge.source.line) && edge.source.line > 0));
 }
 
-export async function saveWorkspaceSnapshot(root, kind, model, output) {
+export async function saveWorkspaceSnapshot(root, kind, model, output, {refresh = true} = {}) {
   const path = relative(root, output).split(sep).join('/');
   if (path === '.overdrive/review' || path.startsWith('.overdrive/review/')) {
     throw new Error('The shared review page is generated from frozen evidence. Choose an evidence path.');
@@ -136,7 +139,7 @@ export async function saveWorkspaceSnapshot(root, kind, model, output) {
     try { return reviewJson(embeddedSnapshot(existing, marker)) === reviewJson(model); }
     catch { return false; }
   }});
-  console.log('Workspace review: ' + await refreshWorkspaceReview(root));
+  if (refresh) console.log('Workspace review: ' + await refreshWorkspaceReview(root));
   return result;
 }
 
@@ -228,6 +231,7 @@ function roadmapView(root, snapshot, accepted) {
     review: {outcome: model.summary, out: excluded, endpoint: model.git?.endpoint,
       next: text(model.next), decisions},
     fields: {Scope: included, Outcome: model.summary, Excluded: excluded, 'Git endpoint': model.git?.endpoint,
+      ...(text(model.mermaid) ? {Mermaid: model.mermaid} : {}),
       Tasks: nodes.map(node => node.id + ' · ' + node.name + ' · ' + node.state +
         '\n' + node.checks.join('\n') + '\nRequires: ' + node.dependencies.join(', ')).join('\n\n'),
       'Approve rules': JSON.stringify(model.gates.approve, null, 2),
@@ -356,11 +360,12 @@ function candidateQuality(root, model, record, records, approval, checkpoint, me
     }
   }
   return {...details, readiness: 'Machine verification passed.',
-    qualityStatus: decision.qualityDecision?.outcome === 'approved' ? 'Approved' : 'Checks verified'};
+    qualityStatus: decision.qualityDecision?.outcome === 'approved' ? 'Approved' : 'Checks verified',
+    finalQualityVerified: view === 'worktree' || Boolean(current.commit)};
 }
 
 function architectureView(root, snapshot, records, roadmap, designById, checkpoints) {
-  const {model, path, scope, time, sha256: artifactDigest, version} = snapshot;
+  const {model, path, time, sha256: artifactDigest, version} = snapshot;
   const candidate = model.candidate;
   const implementation = model.phase === 'implementation';
   const record = records.get(model.workflow);
@@ -409,7 +414,7 @@ function architectureView(root, snapshot, records, roadmap, designById, checkpoi
     qualityState.qualityStatus === 'Checks verified' ? 'Passed' : 'Saved candidate';
   const displayVersion = implementation ? version.replace(/^implementation-([a-f0-9]{12})[a-f0-9]{52}$/,
     (_, hash) => 'BLUEPRINT-' + hash.toUpperCase()) : version;
-  return {id: path, version: displayVersion, group: scope, time,
+  return {id: path, version: displayVersion, group: model.task, time,
     label: model.title, note: model.summary, phase: model.phase,
     status, kind: handoff || status === 'Passed' ? 'positive' : 'neutral',
     plan: model.plan, task: model.task, base: candidate.base, qualityCandidate: candidate.qualityDigest, workflow: model.workflow,
@@ -447,34 +452,6 @@ function infrastructureView(root, {delivery, ...snapshot}, records, roadmap, che
     fields: {...snapshot.fields, 'Workflow verification': verification}};
 }
 
-function worktreeChanges(root) {
-  try {
-    if (worktree(root) !== realpathSync(root)) return null;
-  } catch {
-    return null;
-  }
-  const states = {M: 'Modified', T: 'Type changed', A: 'Added', D: 'Deleted', R: 'Renamed', C: 'Copied'};
-  const conflicts = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
-  try {
-    const records = git(root, '-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
-      '--ignore-submodules=none', '--renames', '--', '.', ':(top,exclude).overdrive').toString().split('\0').slice(0, -1);
-    const files = new Map();
-    for (let i = 0; i < records.length; i += 1) {
-      const record = records[i];
-      const status = record.slice(0, 2);
-      const path = record.slice(3);
-      // Porcelain's NUL-delimited rename and copy entries put the new path first.
-      const previous = /[RC]/.test(status) ? records[++i] : undefined;
-      const change = status === '??' ? {untracked: true} : conflicts.has(status) ? {conflict: true} :
-        {staged: states[status[0]], unstaged: states[status[1]]};
-      files.set(path, {...files.get(path), path, ...(previous ? {previous} : {}), ...change});
-    }
-    return {files: [...files.values()]};
-  } catch {
-    return {error: 'Git could not read the worktree status.'};
-  }
-}
-
 async function workspaceData(root, changes) {
   const warnings = [];
   const [roads, maps, records, infrastructureSnapshots, checkpoints] = await Promise.all([
@@ -489,6 +466,7 @@ async function workspaceData(root, changes) {
   const architecture = projectedSnapshots(maps, 'architecture', warnings, item =>
     architectureView(root, item, records, roadmap, designById, checkpoints));
   const infrastructure = infrastructureSnapshots.map(snapshot => infrastructureView(root, snapshot, records, roadmap, checkpoints, warnings));
+  markCurrentApprovals({roadmap, plan, design, architecture, infrastructure}, checkpoints, records, warnings, root);
   let guardrail;
   try { guardrail = repoJson(root, '.overdrive/guardrail.json'); }
   catch { /* A workspace may not have an active guardrail session. */ }
@@ -581,12 +559,16 @@ export async function serveWorkspaceReview(cwd) {
   await refreshWorkspaceReview(root);
   const host = '127.0.0.1';
   const route = '/review/' + randomBytes(16).toString('hex') + '/';
-  const server = createServer((request, response) => {
+  const changesRoute = route + 'changes.json';
+  const diffRoute = route + 'file-diff.json';
+  const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    if (request.headers.host !== host + ':' + server.address()?.port ||
-        (request.url !== route && request.url !== route + 'changes.json')) {
+    const authority = host + ':' + server.address()?.port;
+    const readsDiff = request.url.split('?', 1)[0] === diffRoute;
+    if (request.headers.host !== authority ||
+        (request.url !== route && request.url !== changesRoute && !readsDiff)) {
       response.writeHead(404).end();
       return;
     }
@@ -594,20 +576,33 @@ export async function serveWorkspaceReview(cwd) {
       response.writeHead(405, {Allow: 'GET'}).end();
       return;
     }
-    if (request.url === route + 'changes.json') {
+    if (request.url === changesRoute || readsDiff) {
       const site = request.headers['sec-fetch-site'];
-      if (site && site !== 'same-origin' && site !== 'none') {
+      const origin = request.headers.origin;
+      if ((site && site !== 'same-origin' && site !== 'none') || (origin && origin !== 'http://' + authority)) {
         response.writeHead(403).end();
         return;
       }
-      const changes = worktreeChanges(root);
-      response.writeHead(changes?.files ? 200 : 503, {'Content-Type': 'application/json; charset=utf-8'})
-        .end(JSON.stringify(changes));
+      if (readsDiff) {
+        try {
+          const query = new URLSearchParams(request.url.slice(diffRoute.length + 1));
+          const detail = query.size === 1 && await worktreeFileDiff(root, query.get('path'));
+          if (!detail) response.writeHead(404).end();
+          else response.writeHead(200, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(detail));
+        } catch {
+          response.writeHead(503).end();
+        }
+      } else {
+        const changes = worktreeChanges(root);
+        response.writeHead(changes?.files ? 200 : 503, {'Content-Type': 'application/json; charset=utf-8'})
+          .end(JSON.stringify(changes));
+      }
       return;
     }
     try {
       const page = readRepoFile(root, workspaceReviewPath).toString('utf8').replace('</head>',
-        '<meta name="overdrive-live-changes" content="changes.json"></head>');
+        '<meta name="overdrive-live-changes" content="changes.json">' +
+        '<meta name="overdrive-live-file-diff" content="file-diff.json"></head>');
       response.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}).end(page);
     } catch {
       response.writeHead(503, {'Content-Type': 'text/plain; charset=utf-8'}).end('Workspace review is unavailable.');
@@ -620,9 +615,31 @@ export async function serveWorkspaceReview(cwd) {
 }
 
 async function main(args) {
+  const usage = 'Usage: workspace-review.mjs refresh [--workdir PATH] [--json]\n' +
+    '       workspace-review.mjs [--serve]\n' +
+    '       workspace-review.mjs update roadmap STREAM ROUND INPUT.json\n' +
+    '       workspace-review.mjs update plan INPUT.json\n' +
+    '       workspace-review.mjs update checkpoint TASK INPUT.json';
   if (args.length === 0) return refreshWorkspaceReview(process.cwd());
   if (args.length === 1 && args[0] === '--serve') return (await serveWorkspaceReview(process.cwd())).url;
-  throw new Error('Usage: workspace-review.mjs [--serve]');
+  if (args.length === 1 && args[0] === '--help') return usage;
+  if (args[0] === 'update') {
+    const {updateReviewRecords} = await import('./review-records.mjs');
+    return JSON.stringify(await updateReviewRecords(realpathSync(process.cwd()), args.slice(1), usage));
+  }
+  if (args[0] !== 'refresh') throw new Error(usage);
+
+  const {values} = parseArgs({args: args.slice(1), options: {workdir: {type: 'string'}, json: {type: 'boolean'}}});
+  if (values.workdir === '') throw new Error('Supply a directory path for --workdir.');
+  const root = realpathSync(values.workdir ?? process.cwd());
+  if (!await directories(root, '.overdrive')) {
+    throw new Error('No existing .overdrive workspace at ' + root + '. Run Overdrive init first.');
+  }
+  let warnings = [];
+  const path = await refreshWorkspaceReview(root, {onWarnings: messages => { warnings = messages; }});
+  if (values.json) return JSON.stringify({path, warningCount: warnings.length, warnings: warnings.slice(0, 10)});
+  if (warnings.length) console.error(`Review refreshed with ${warnings.length} evidence warnings. See Overview.`);
+  return path;
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&

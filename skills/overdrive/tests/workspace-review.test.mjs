@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -14,6 +14,7 @@ const mapPath = '.overdrive/evidence/architecture-review/T1/M1/index.html';
 const taskPath = '.overdrive/tasks/T1.md';
 const workflow = '.overdrive/evidence/workflow/T1.json';
 const workflowScript = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
+const reviewScript = fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url));
 const checks = '.overdrive/evidence/workflow/T1-checks.json';
 const rule = {title: 'Gate', applies: 'Delivery', pass: 'Requirements met', evidence: 'Results', decider: 'Human', onFail: 'Revise'};
 const roadmap = {title: 'Test roadmap', summary: 'Prepare launch', version: 'R1', state: 'proposed',
@@ -78,6 +79,28 @@ function savedCheck(f, id, candidate, outcome = 'passed', command = id + ' tests
 }
 
 const status = f => JSON.parse(execFileSync(process.execPath, [workflowScript, 'checkpoint', 'T1'], {cwd: f.root}));
+
+test('refresh CLI publishes saved evidence and returns JSON for the selected workspace', t => {
+  const target = fixture(t);
+  const other = fixture(t);
+  target.write(roadPath, 'Malformed roadmap snapshot');
+  const receipt = JSON.parse(execFileSync(process.execPath,
+    [reviewScript, 'refresh', '--workdir', target.root, '--json'], {cwd: other.root}));
+
+  assert.equal(receipt.path, join(target.root, '.overdrive/review/index.html'));
+  assert.equal(receipt.warningCount, 1);
+  assert.ok(receipt.warnings[0].includes(roadPath));
+  assert.ok(readFileSync(receipt.path, 'utf8').includes(receipt.warnings[0]));
+  assert.equal(readFileSync(join(target.root, roadPath), 'utf8'), 'Malformed roadmap snapshot');
+  assert.equal(existsSync(join(other.root, '.overdrive')), false);
+});
+
+test('refresh CLI refuses to initialize an empty workspace', t => {
+  const f = fixture(t);
+  assert.throws(() => execFileSync(process.execPath, [reviewScript, 'refresh'], {cwd: f.root, stdio: 'pipe'}),
+    error => error.status === 1 && /No existing \.overdrive workspace/.test(String(error.stderr)));
+  assert.equal(existsSync(join(f.root, '.overdrive')), false);
+});
 
 test('reports a verified handoff ahead of its checkpoint and an out-of-date review without promoting the task', async t => {
   const f = fixture(t);
@@ -189,6 +212,8 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
   let [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.finalQualityVerified, true);
+  assert.equal(snapshot.approvalState, 'current');
   assert.equal(snapshot.status, 'Passed');
   assert.equal(snapshot.qualityDecision, undefined);
   assert.deepEqual(snapshot.testCases.map(item => item.status), ['Passed', 'Passed']);
@@ -200,6 +225,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   checkpoint(f, {workflow, candidate: current.digest, qualityDecision: proof(f.root, path)});
   [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Checks verified');
+  assert.equal(snapshot.approvalState, undefined);
   assert.equal(snapshot.qualityDecision, undefined);
 
   f.write(path, {...decision, planSha256: 'b'.repeat(64)});

@@ -14,19 +14,14 @@ Keep one workflow record per plan version under `.overdrive/evidence/workflow/`.
 
 Request acceptance only for an exact roadmap ready for its next stage. For delivery, use the exact promotion ready for Plan. Keep coarse or decision-blocked snapshots in `roadmapDraft` and use focused questions to resolve their blockers. [Roadmap Review](grooming.md#roadmap-review)
 
-1. Run the following command for the exact roadmap section under review. Use two unique markers around its content. Omit both markers to bind an immutable whole file. Keep approval and progress notes outside the hashed section. Refresh the proof after draft edits and preserve the approved section once accepted.
-
-   ~~~shell
-   node "$workflow" proof .overdrive/tasks/T1.md '<!-- roadmap:R1:start -->' '<!-- roadmap:R1:end -->'
-   ~~~
-
-2. Put one canonical `overdrive-roadmap` JSON block inside the proved section. Supply `{ "sourceProof": ... }` to the Roadmap Review builder, which derives the review model from that block. Present the exact frozen snapshot and digests. After explicit acceptance, write `by`, `reference`, `sha256` (source digest), and `artifactSha256` to the decision JSON under scratch. Record the acceptance before planning. [Canonical roadmap input](../subskills/overdrive-review/references/roadmap.md#viewer-input)
+1. [Publish the roadmap JSON](../subskills/overdrive-review/references/roadmap.md#build-the-interactive-snapshot). Present the frozen snapshot and its returned source and artifact digests. Existing Markdown proofs still bind the exact saved section or whole file.
+2. After explicit acceptance, write `by`, `reference`, `sha256` (source digest), and `artifactSha256` to a decision JSON under scratch. Record the acceptance before planning.
 
    ~~~shell
    node "$workflow" roadmap-accept .overdrive/evidence/roadmap-review/reports/R1-draft-2/index.html .overdrive/scratch/R1-decision.json
    ~~~
 
-   The helper validates both digests and compares the frozen model with the canonical block. It freezes one acceptance per roadmap version and stream and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to the checkpoint of each adopting task. For an amendment, retain the prior workflow and hold each affected task at its saved stage while it waits for new approval. Earlier accepted roadmaps remain verifiable in their saved form. [Stage transitions](task-state.md#stage-transitions)
+   The helper validates both digests and compares the snapshot with its canonical source. It freezes one acceptance per roadmap version and stream and refreshes the shared page. Use the returned `roadmap` object in plan records. Add the returned `acceptance` proof to the checkpoint of each adopting task. For an amendment, retain the prior workflow and hold each affected task at its saved stage while it waits for new approval. [Stage transitions](task-state.md#stage-transitions)
 
 ### Plan approval
 
@@ -40,15 +35,20 @@ Request acceptance only for an exact roadmap ready for its next stage. For deliv
 
    ~~~shell
    node "$workflow" capture .overdrive/scratch/T1-scope.json > .overdrive/scratch/T1-inventory.json
-   node "$workflow" proof .overdrive/tasks/T1.md '<!-- plan:P1:start -->' '<!-- plan:P1:end -->'
-   node "$workflow" terms .overdrive/evidence/workflow/T1.json
    ~~~
 
-   Insert the saved inventory into the draft record with a local script before running `terms`. When a [Design snapshot](workspace-review.md#design-snapshots) includes structured traceability or needs approval under an applicable `designApproval: true` rule, save its whole-file proof as `plan.design.artifact`. For a required decision, also save the approved `plan.design.decision` whole-file proof. The design must match this task and frozen roadmap. The required decision must match that exact revision and the rule's `decider`. The plan must include every traced case or scenario ID under the cited Quality rule. Inspect the relevant paths and use the draft record for full file hashes. When feedback changes the draft, refresh the affected inputs and recompute the plan and terms digests.
+   Insert the captured inventory into the draft record. When a [Design snapshot](workspace-review.md#design-snapshots) includes structured traceability or needs approval under an applicable `designApproval: true` rule, add its whole-file proof in `plan.design.artifact`. For a required decision, add the approved `plan.design.decision` proof and confirm the exact revision and the rule's `decider`. Include every traced case or scenario ID under its cited Quality rule.
 
-3. Present the plan and terms digests. Terms bind scope, inventory, endpoint, Quality, prerequisites, and allowed legacy disposition. They also bind a linked Design revision with structured traceability and any required Design decision to the frozen roadmap. Use rule IDs for [scheduled Quality checks](grooming.md#quality-gate-metrics). Implementation exit requires a `command` verifier. Test-first rules use RED and test-file protection evidence. After explicit approval, record `plan.approval`, bind the checkpoint's `workflow` to that receipt, and clear the resolved planning blocker. Run approval before edits. It verifies the roadmap binding, eligibility, and prerequisites.
+3. Save `{expected, document, record}` in scratch. `expected` is `null` for a new plan version or the current workflow file SHA-256 for a draft update. `document` is an array of `{heading, body}` sections for the Plan tab. Use the workflow fields below for `record`, omitting `plan.source` and `plan.approval`. Publish the draft and present the returned link, source digest, and terms digest.
 
    ~~~shell
+   node "<installed-overdrive>/scripts/workspace-review.mjs" update plan .overdrive/scratch/T1-plan.json
+   ~~~
+
+4. After explicit approval, record a decision JSON with `by`, `reference`, `sha256` (plan source digest), `roadmapSha256`, and `termsSha256`. Use the workflow path returned by the draft CLI. Bind the checkpoint to the approved record and clear the resolved planning blocker. Verify live approval before edits. Terms bind scope, inventory, endpoint, Quality, prerequisites, and the required Design proof. Use rule IDs for [scheduled checks](grooming.md#quality-gate-metrics).
+
+   ~~~shell
+   node "$workflow" plan-approve .overdrive/evidence/workflow/T1.json .overdrive/scratch/T1-plan-decision.json
    node "$workflow" approval .overdrive/evidence/workflow/T1.json > .overdrive/scratch/T1-approval.json
    ~~~
 

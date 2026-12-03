@@ -168,3 +168,80 @@ test('refuses a missing workspace or unsafe path without changing other workspac
   assert.equal(read('.overdrive/.gitignore'), '# Keep\n');
   assert.ok(!existsSync(join(root, '.overdrive/tasks')));
 });
+
+test('workspace version inspection is read-only and init records a completed setup', t => {
+  const {root, read} = fixture(t);
+  const initial = workspaceCommand(root, 'inspect');
+  assert.equal(initial.version.status, 'missing');
+  assert.equal(initial.version.workspace, null);
+  assert.ok(!existsSync(join(root, '.overdrive')));
+
+  const result = workspaceCommand(root, 'init');
+  assert.equal(result.version.status, 'current');
+  assert.equal(result.version.workspace, initial.version.supported);
+  assert.deepEqual(JSON.parse(read(result.version.path)), {schemaVersion: initial.version.supported});
+  assert.deepEqual(workspaceCommand(root, 'inspect').version, result.version);
+});
+
+test('legacy workspace detection leaves records intact and migration records its layout version', t => {
+  const {root, read, write} = fixture(t);
+  const task = '.overdrive/tasks/T1.md';
+  write(task, '# Saved task\n');
+  const before = workspaceCommand(root, 'inspect').version;
+  assert.equal(before.status, 'legacy');
+  assert.equal(before.workspace, null);
+  assert.ok(!existsSync(join(root, before.path)));
+  assert.ok(!existsSync(join(root, '.overdrive/review')));
+  assert.equal(workspaceCommand(root, 'prepare').version.status, 'legacy');
+  assert.ok(!existsSync(join(root, before.path)));
+
+  const after = workspaceCommand(root).version;
+  assert.equal(after.status, 'current');
+  assert.equal(after.workspace, before.supported);
+  assert.equal(read(task), '# Saved task\n');
+});
+
+test('newer and invalid workspace versions block setup writes', t => {
+  const {root, read, write} = fixture(t);
+  const review = '.overdrive/review/index.html';
+  write(review, 'Keep the existing viewer');
+  const {path, supported} = workspaceCommand(root, 'inspect').version;
+  for (const [contents, status, message] of [
+    [JSON.stringify({schemaVersion: supported + 1}), 'newer', /newer.*load.*Overdrive/i],
+    ['{"schemaVersion":', 'invalid', /workspace\.json/i],
+  ]) {
+    write(path, contents);
+    assert.equal(workspaceCommand(root, 'inspect').version.status, status);
+    for (const mode of ['init', 'prepare', 'migrate']) {
+      const result = spawnSync(process.execPath, [helper, mode], {cwd: root, encoding: 'utf8'});
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, message);
+      assert.equal(read(path), contents);
+      assert.equal(read(review), 'Keep the existing viewer');
+      assert.ok(!existsSync(join(root, '.overdrive/.gitignore')));
+      assert.ok(!existsSync(join(root, '.overdrive/tasks')));
+      assert.ok(!existsSync(join(root, '.overdrive/scratch')));
+    }
+  }
+
+  rmSync(join(root, path));
+  write('outside.json', JSON.stringify({schemaVersion: supported}));
+  symlinkSync(join(root, 'outside.json'), join(root, path));
+  assert.equal(workspaceCommand(root, 'inspect').version.status, 'invalid');
+  const result = spawnSync(process.execPath, [helper, 'migrate'], {cwd: root, encoding: 'utf8'});
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(read('outside.json'), JSON.stringify({schemaVersion: supported}));
+  assert.equal(read(review), 'Keep the existing viewer');
+});
+
+test('an overlapping setup leaves the workspace version and review for the current writer', t => {
+  const {root, read, write} = fixture(t);
+  write('.overdrive/review/index.html', 'Keep the existing viewer');
+  mkdirSync(join(root, '.overdrive/scratch/.workspace-setup-lock'), {recursive: true});
+  const result = spawnSync(process.execPath, [helper, 'init'], {cwd: root, encoding: 'utf8'});
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /setup.*in progress/i);
+  assert.equal(workspaceCommand(root, 'inspect').version.status, 'legacy');
+  assert.equal(read('.overdrive/review/index.html'), 'Keep the existing viewer');
+  assert.ok(!existsSync(join(root, '.overdrive/.gitignore')));
+});

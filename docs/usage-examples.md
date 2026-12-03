@@ -126,7 +126,7 @@ overdrive_dir="$PWD/.agents/skills/overdrive"
 node "$overdrive_dir/scripts/workspace-review.mjs" --serve
 ~~~
 
-Open the printed URL and select **Changes**. Expand a folder to inspect staged, unstaged, or untracked files. The folder stays open as Git status updates. Use **Architecture → Changed files** when you want the recorded changes for a saved candidate. Stop the preview with `Ctrl+C`. [Live review](../skills/overdrive/references/workspace-review.md#follow-git-changes-live)
+Open the printed URL and select **Changes**. Expand a folder, then select a file to view its diff. A file with staged and unstaged edits shows both sections. Select **Refresh diff** after editing an open file. Use **Architecture → Changed files** to inspect the recorded changes for a saved candidate. Stop the preview with `Ctrl+C`. [Live review](../skills/overdrive/references/workspace-review.md#follow-git-changes-live)
 
 ## Resume or review a saved task
 

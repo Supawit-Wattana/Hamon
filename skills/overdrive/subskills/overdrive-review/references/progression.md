@@ -4,7 +4,7 @@ Use `$overdrive review` for a read-only walkthrough from the accepted roadmap to
 
 ## Establish the roadmap
 
-1. Locate the active Git worktree, or use the selected project directory if Git is unavailable. Start with `.overdrive/roadmap.md`, a roadmap section in `.overdrive/tasks/` for single-task work, or the project's recorded roadmap location. Follow the roadmap's task links or resolve exact task IDs. For work across branches or worktrees, use the checkpoint recorded for each task.
+1. Locate the active Git worktree, or use the selected project directory if Git is unavailable. Start with the roadmap bound to the current checkpoint, or the project's saved Roadmap Review history. Follow the source proof to its JSON or legacy Markdown and resolve exact task IDs. For work across branches or worktrees, use each task's own checkpoint.
 2. Identify the accepted roadmap version, scope, gate rules, and human decision from [review evidence](../../../references/workflow-evidence.md#roadmap-review-and-approve). Use the task's verified binding when it establishes the roadmap. Otherwise, use accepted revision order within the applicable stream. If several streams fit, ask which to review. Call out pending revisions. If acceptance is unverified, report the observed checkpoints, missing proof, and known decision owner. [Governing roadmap selection](../../../references/workspace-review.md#review-tabs)
 3. Link the accepted roadmap and the existing [workspace review](../../../references/workspace-review.md) if available. Open Overview and identify the accepted revision in Roadmap. Use the task records and evidence for current progress and report any lag in the saved view. Keep the review read-only.
 

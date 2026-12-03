@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -77,10 +77,33 @@ test('a fresh project install includes the Overdrive entry point and its bundled
   assert.match(readFileSync(join(packagePath, 'SKILL.md'), 'utf8'), /^---\nname: overdrive\n/);
   const subskills = join(packagePath, 'subskills');
   const names = readdirSync(subskills).filter(name => existsSync(join(subskills, name, 'SKILL.md'))).sort();
-  assert.deepEqual(names, ['overdrive-migrate', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup']);
+  assert.deepEqual(names, [
+    'overdrive-grind', 'overdrive-groom', 'overdrive-implement', 'overdrive-migrate',
+    'overdrive-plan', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup',
+  ]);
   for (const slug of names) {
     const entry = join(subskills, slug, 'SKILL.md');
     assert.match(readFileSync(entry, 'utf8'), new RegExp(`^---\\nname: ${slug}\\n`));
+  }
+});
+
+test('installed command and checkpoint routes open the owning subskill', () => {
+  const router = join(packagePath, 'references', 'commands.md');
+  const rows = readFileSync(router, 'utf8').split('\n');
+  for (const [command, stage, skill, procedure] of [
+    ['groom', 'Groom', 'groom', 'grooming.md'],
+    ['grind', 'Grind', 'grind', 'grind.md'],
+    ['plan', 'Plan', 'plan', 'delivery.md'],
+    ['run', 'Implementation', 'implement', 'delivery.md'],
+  ]) {
+    const target = `../subskills/overdrive-${skill}/SKILL.md`;
+    for (const prefix of [`| \`${command} `, `| ${stage} |`]) {
+      const row = rows.find(line => line.startsWith(prefix));
+      assert.ok(row?.includes(`(${target})`), `${prefix} must link to ${target}`);
+    }
+    const entry = join(dirname(router), target);
+    assert.ok(readFileSync(entry, 'utf8').includes(`(../../references/${procedure}#`));
+    assert.ok(existsSync(join(dirname(entry), '../../references', procedure)));
   }
 });
 

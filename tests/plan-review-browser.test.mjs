@@ -108,7 +108,13 @@ test('Plan review exposes the exact draft, planned checks and approval history i
   await page.getByRole('button', {name: 'Compare', exact: true}).click();
   assert.match(await part('snapshot-body').innerText(), /Export one filtered report.*Export every filtered report/s);
   assert.equal(await part('snapshot-body').locator('article.ov-plan-document').count(), 2);
-  await part('history').getByRole('button', {name: /P1.*Approved/}).click();
+  assert.match(await page.getByRole('group', {name: 'Compared revisions'}).innerText(), /Baseline.*P1.*Selected.*P2/s);
+  assert.equal(await part('inspector-baseline-approval').innerText(), 'Current approval');
+  assert.equal(await part('inspector-selected-approval').isVisible(), false);
+  await part('inspector').getByRole('button', {name: 'Plan text', exact: true}).click();
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-comparison-field')), 'Plan text');
+  await part('history').getByRole('button', {name: /P1.*Current approval/}).click();
+  assert.equal(await part('map-approval').innerText(), 'Current approval');
   assert.match(await part('snapshot-body').innerText(), /Export one filtered report/);
   await inspector('gates').click();
   assert.match(await part('inspector').innerText(), /Owner · plan\/P1/);

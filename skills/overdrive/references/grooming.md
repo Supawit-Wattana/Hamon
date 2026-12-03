@@ -8,7 +8,7 @@ For a request to correct the Roadmap view, compare the display with the saved ev
 
 ### Paper-only roadmaps
 
-Start new work with a coarse paper-only roadmap. Set `paperOnly: true` in the canonical roadmap and keep its cards `proposed`. Capture each outcome, rough boundary, known dependency, and open decision. Put the cards and proposed gates in the Mermaid diagram, freeze the working snapshot, and pass it to [Grind](grind.md#refine-a-paper-only-roadmap). If open questions prevent defining any cards, ask only those questions and stay in Groom until there are cards to refine.
+Start new work with a coarse paper-only roadmap. Set `paperOnly: true` in the canonical roadmap and keep its cards `proposed`. Capture each outcome, rough boundary, known dependency, and open decision. Put the cards and proposed gates in the Mermaid diagram, freeze the working snapshot, and pass it to [Overdrive Grind](../subskills/overdrive-grind/SKILL.md). If open questions prevent defining any cards, ask only those questions and stay in Groom until there are cards to refine.
 
 If Grind finds an unresolved decision that affects card readiness, reopen Groom for that decision. Use the findings from Grind to focus research and Grillme on the affected requirement, scope, dependency, or gate rule. Preserve the saved `grind` stage and the working snapshots. After the decision, pass the clarified inputs back to Grind for a new paper-only round. Keep the same version ID across feedback rounds on an unaccepted draft. A new accepted version receives a new ID. [Version rules](task-state.md#draft-and-approved-versions)
 
@@ -48,7 +48,7 @@ Route other grooming decisions through the relevant roadmap or plan review. For 
 
 Assign each coarse card a [stable ID](task-state.md#naming) before presenting the roadmap. Group the work by meaningful outcomes so Grind can trace each decomposition back to a card. Put the latest entry first in the [shared roadmap history](task-state.md#roadmap-order).
 
-Record outcome, rough scope, priority, known dependencies, draft criteria, and proposed gates. Use the task record for one task or the shared roadmap for coordinated work, with task links. Every presentation includes an inline `mermaid` flowchart for task order, dependencies, both gates, declared failure routes, and the proposed or agreed Git endpoint. Update it when Grind refines the cards. Cite source facts where they support a decision.
+Record outcome, rough scope, priority, known dependencies, draft criteria, and proposed gates in the [roadmap JSON](../subskills/overdrive-review/references/roadmap.md#viewer-input). Use one roadmap stream for related work. Save a Mermaid flowchart in `mermaid` for task order, dependencies, both gates, declared failure routes, and the Git endpoint. Include it inline when presenting the roadmap and update it when Grind refines the cards. Cite source facts where they support a decision.
 
 ### Split tasks that exceed one hour
 
