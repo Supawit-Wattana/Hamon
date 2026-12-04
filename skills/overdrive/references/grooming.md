@@ -18,11 +18,24 @@ For explicitly requested paper-only work, present the exact refined roadmap when
 
 Before interviewing or drafting, resolve the [workdir](task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.overdrive/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
 
-Read only relevant sections and trace them to code or configuration when needed. Capture confirmed facts, existing decisions, and unresolved questions in the roadmap or task record. Carry the task-specific links and material conflicts into the task record when it is created. [Context sources](task-state.md#context-sources)
+Complete the read-only [project context pass](../subskills/overdrive-workspace-setup/SKILL.md#gather-project-context) across all workspace context files before asking about ownership. Trace relevant facts to code or configuration when needed. Carry confirmed facts, existing decisions, material conflicts, and source links into the roadmap or task record when it is created. [Context sources](task-state.md#context-sources)
 
 When prior workspace experience can resolve a question, [look up its learning scope](wrap-up.md#reuse-a-lesson) and verify the fit against current evidence.
 
 Route research through [Investigation](investigation.md#read-only-investigation) and reproducible unexplained symptoms through [Code Diagnosis](investigation.md#code-diagnosis).
+
+## Clarify ownership and roles
+
+After the context pass, ask the workspace owner to confirm their role for this work and who owns delivery, open decisions, and any applicable reviews or approvals. Share the assignments and conflicts found in the workspace so the user can confirm or correct them in one exchange. Do this before focused Grillme questions and roadmap drafting.
+
+Record confirmed assignments on the corresponding task cards, open decisions, and gate rules. Leave unclear assignments open and hold affected cards when the missing owner prevents readiness. During Groom recovery from Grind, reuse confirmed assignments and ask about the reopened decision's ownership if it is unclear or has changed.
+
+## Resolve or defer open decisions
+
+Record every open decision explicitly in the roadmap with its question and owner. After researching it, decide whether the affected work can be planned, executed, and verified under clear scope, acceptance criteria, and gate rules while the decision stays open.
+
+- If the decision blocks execution or readiness for the next stage, link every affected card in `decisions[].tasks`. Ask the decision owner for the answer and resolve it before forwarding the affected work.
+- If execution can proceed, the decision may be deferred. Keep it visible with `tasks: []` and capture when to revisit it if known.
 
 ## Grillme
 
@@ -40,7 +53,7 @@ Use this interview for human-owned decisions in the six areas below. Cover areas
 Route other grooming decisions through the relevant roadmap or plan review. For [grind](grind.md), apply these interview steps to the scoped open decisions after research and follow their assigned owners.
 
 1. List unsettled decisions and the earlier decisions or facts each depends on. Use the context found in the workdir before asking.
-2. Ask the human about decisions with settled prerequisites. Give a recommended answer and its tradeoff for each. Group independent questions when useful. Wait for answers before asking dependent questions.
+2. Ask the human about decisions with settled prerequisites that need an answer now. Apply the [deferral rule](#resolve-or-defer-open-decisions) to the rest. Give a recommended answer and its tradeoff for each question. Group independent questions when useful. Wait for answers before asking dependent questions.
 3. Update the decisions and prerequisites after every answer. Record each decision, its rationale, and the acceptance criteria or tasks it changes. Leave unanswered decisions open. If one prevents a task from being defined or verified, record what would unblock it and continue grooming eligible work.
 4. Summarize the outcomes and any remaining open items in the intent or roadmap. Use Roadmap Review to confirm the shared understanding.
 
