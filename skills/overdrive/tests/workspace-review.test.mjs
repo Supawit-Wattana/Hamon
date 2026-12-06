@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -100,6 +100,34 @@ test('refresh CLI refuses to initialize an empty workspace', t => {
   assert.throws(() => execFileSync(process.execPath, [reviewScript, 'refresh'], {cwd: f.root, stdio: 'pipe'}),
     error => error.status === 1 && /No existing \.overdrive workspace/.test(String(error.stderr)));
   assert.equal(existsSync(join(f.root, '.overdrive')), false);
+});
+
+test('candidate inspection is read-only and refresh writes only the generated page', t => {
+  const f = fixture(t);
+  git(f.root, '-c', 'user.name=Hamon', '-c', 'user.email=hamon@example.invalid', 'commit', '--allow-empty', '-qm', 'Fixture');
+  const {current} = approvedCandidate(f);
+  git(f.root, 'add', 'app.js');
+  const sourcePaths = [roadmap.source, roadPath, mapPath, taskPath, workflow, 'app.js', '.git/index'];
+  const snapshot = () => ({
+    paths: readdirSync(join(f.root, '.overdrive'), {recursive: true}).filter(path =>
+      path !== 'review' && !path.startsWith('review/')).sort(),
+    sources: sourcePaths.map(path => readFileSync(join(f.root, path))),
+    refs: git(f.root, 'show-ref').toString(),
+    head: git(f.root, 'rev-parse', 'HEAD').toString(),
+  });
+  const before = snapshot();
+  const candidate = JSON.parse(execFileSync(process.execPath, [workflowScript, 'candidate', workflow], {cwd: f.root}));
+  assert.equal(candidate.digest, current.digest);
+  assert.equal(status(f).task.candidate, current.digest);
+  assert.equal(status(f).task.stage, 'quality');
+  assert.deepEqual(snapshot(), before);
+  assert.equal(existsSync(join(f.root, '.overdrive/review')), false);
+
+  const receipt = JSON.parse(execFileSync(process.execPath, [reviewScript, 'refresh', '--json'], {cwd: f.root}));
+  assert.equal(receipt.path, join(f.root, '.overdrive/review/index.html'));
+  assert.deepEqual(readdirSync(dirname(receipt.path)), ['index.html']);
+  assert.deepEqual(snapshot(), before);
+  assert.equal(status(f).task.stage, 'quality');
 });
 
 test('reports a verified handoff ahead of its checkpoint and an out-of-date review without promoting the task', async t => {

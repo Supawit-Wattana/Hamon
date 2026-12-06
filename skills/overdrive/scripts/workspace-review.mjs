@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { renderPlanDocument } from '../assets/plan-document.mjs';
 import { verifyQualityDecision } from './delivery-evidence.mjs';
@@ -20,9 +20,11 @@ import { verifyQualityEvidence } from './quality-evidence.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapOrder,
   roadmapReviewBlocker, verifyRoadmapProgression } from './roadmap-state.mjs';
 import { workspaceReviewPath } from './review-page.mjs';
+import { newestRevision, noMaterialChanges, withRevisionLock } from './review-revisions.mjs';
 import { checkedCandidate, checkHandoff, checkpointConsistency, quality } from './workflow.mjs';
 import { isUnfinished, taskCheckpoints } from './task-checkpoint.mjs';
 import { worktreeChanges, worktreeFileDiff } from './worktree-changes.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const views = {roadmap: 'roadmap-review', architecture: 'architecture-review'};
 const asset = extension => readFile(new URL('../assets/workspace-review.' + extension, import.meta.url), 'utf8');
@@ -116,8 +118,13 @@ function validArchitecture(model) {
         hasText(edge.source, 'path') && Number.isSafeInteger(edge.source.line) && edge.source.line > 0));
 }
 
-export async function saveWorkspaceSnapshot(root, kind, model, output, {refresh = true} = {}) {
-  const path = relative(root, output).split(sep).join('/');
+function roadmapContent({version, revisionDate, source, sourceProof, layers, paperOnly, ...content}) {
+  return {...content, paperOnly: paperOnly === true};
+}
+
+export async function saveWorkspaceSnapshot(root, kind, model, output,
+  {refresh = true, prepare, canonical = Boolean(prepare), blueprint = false} = {}) {
+  let path = relative(root, output).split(sep).join('/');
   if (path === '.overdrive/review' || path.startsWith('.overdrive/review/')) {
     throw new Error('The shared review page is generated from frozen evidence. Choose an evidence path.');
   }
@@ -127,27 +134,79 @@ export async function saveWorkspaceSnapshot(root, kind, model, output, {refresh 
   if (parts.length !== 6 || parts.at(-1) !== 'index.html') {
     throw new Error('Expected ' + directory + '/<scope>/<revision>/index.html');
   }
-  await directories(root, parts.slice(0, -1).join('/'), true);
-  await directFile(output);
+  await requireWritableWorkspace(root);
+  model = JSON.parse(reviewJson(model));
+  let folder = parts.slice(0, -1).join('/');
+  const scope = parts[3];
+  if (kind === 'architecture' && model.task !== scope) throw new Error('Save the architecture snapshot under its task ID');
   const marker = kind + '-data';
-  const rendered = '<!doctype html>\n<html lang="en"><meta charset="utf-8">\n' +
-    '<title>Overdrive review evidence</title>\n<h1>Overdrive review evidence</h1>\n' +
-    '<p><a href="../../../../review/index.html#' + kind + '?revision=' + encodeURIComponent(path) +
-    '">Open the workspace review</a></p>\n' +
-    '<script type="application/json" id="' + marker + '">' + reviewJson(model) + '</script>\n</html>\n';
-  const result = await writeReview(output, rendered, {equivalent: existing => {
-    try { return reviewJson(embeddedSnapshot(existing, marker)) === reviewJson(model); }
+  const equivalent = existing => {
+    try { return isDeepStrictEqual(embeddedSnapshot(existing, marker), model); }
     catch { return false; }
-  }});
+  };
+  const result = await withRevisionLock(root, kind + '/' + scope, async () => {
+    const exists = await directories(root, folder) && await directFile(output);
+    if (exists && kind === 'roadmap') {
+      const bytes = await readFile(output);
+      const previous = embeddedSnapshot(bytes, marker);
+      if (isDeepStrictEqual(roadmapContent(previous), roadmapContent(model)) &&
+          reusableRoadmap(root, {path, model: previous, sha256: sha256(bytes)}, canonical)) {
+        return {path, status: isDeepStrictEqual(previous, model) ? 'Reused' : noMaterialChanges, reused: true};
+      }
+    }
+    if (!exists || (blueprint && equivalent(await readFile(output)))) {
+      const history = await snapshots(root, kind, [], scope);
+      if (kind === 'roadmap') {
+        const order = roadmapOrder(history.map(({model}) => model));
+        history.sort((a, b) => order?.(a.model, b.model) ||
+          (a.model.version === b.model.version ? b.path.localeCompare(a.path, 'en', {numeric: true}) : 0) ||
+          newestRevision(a, b));
+      }
+      const latest = history[0];
+      const content = kind === 'roadmap' ? roadmapContent : model => model;
+      if (latest && isDeepStrictEqual(content(latest.model), content(model)) &&
+          (kind !== 'roadmap' || reusableRoadmap(root, latest, canonical))) {
+        return {path: latest.path, status: latest.path === path ? 'Reused' : noMaterialChanges, reused: true};
+      }
+      if (blueprint && exists && latest) {
+        // A blueprint can return to earlier content. Include the intervening revision in its new identity.
+        folder = directory + '/' + scope + '/implementation-' + sha256(reviewJson([model, latest.path]));
+        path = folder + '/index.html';
+        output = join(root, path);
+      }
+    }
+    await prepare?.();
+    await directories(root, folder, true);
+    await directFile(output);
+    const rendered = '<!doctype html>\n<html lang="en"><meta charset="utf-8">\n' +
+      '<title>Overdrive review evidence</title>\n<h1>Overdrive review evidence</h1>\n' +
+      '<p><a href="../../../../review/index.html#' + kind + '?revision=' + encodeURIComponent(path) +
+      '">Open the workspace review</a></p>\n' +
+      '<script type="application/json" id="' + marker + '">' + reviewJson(model) + '</script>\n</html>\n';
+    const status = await writeReview(output, rendered, {equivalent});
+    return {path, status, reused: status === 'Reused'};
+  });
   if (refresh) console.log('Workspace review: ' + await refreshWorkspaceReview(root));
   return result;
 }
 
-async function snapshots(root, kind, warnings) {
+function reusableRoadmap(root, snapshot, requireCanonical) {
+  try {
+    if (requireCanonical) readRoadmapDraft(root, {path: snapshot.path, sha256: snapshot.sha256});
+    else if (snapshot.model.sourceProof) verifyProof(root, snapshot.model.sourceProof);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function snapshots(root, kind, warnings, group) {
   const base = '.overdrive/evidence/' + views[kind];
   const found = [];
-  for (const scope of (await evidenceEntries(root, base, warnings)).filter(item => item.isDirectory())) {
-    const folder = base + '/' + scope.name;
+  const scopes = group === undefined ?
+    (await evidenceEntries(root, base, warnings)).filter(item => item.isDirectory()).map(item => item.name) : [group];
+  for (const scope of scopes) {
+    const folder = base + '/' + scope;
     const versions = await evidenceEntries(root, folder, warnings);
     for (const version of versions.filter(item => item.isDirectory())) {
       const path = folder + '/' + version.name + '/index.html';
@@ -165,14 +224,14 @@ async function snapshots(root, kind, warnings) {
           qualitySchedule(model);
           designReviewers(model);
         }
-        found.push({model, path, scope: scope.name, version: version.name, time: stat.mtime.toISOString(),
+        found.push({model, path, scope, version: version.name, time: stat.mtime.toISOString(),
           sha256: sha256(bytes)});
       } catch {
         warnings.push('Unreadable ' + kind + ' evidence: ' + path);
       }
     }
   }
-  return found.sort((a, b) => b.time.localeCompare(a.time) || b.path.localeCompare(a.path, 'en', {numeric: true}));
+  return found.sort(newestRevision);
 }
 
 function projectedSnapshots(snapshots, kind, warnings, project) {
@@ -231,6 +290,8 @@ function roadmapView(root, snapshot, accepted) {
     review: {outcome: model.summary, out: excluded, endpoint: model.git?.endpoint,
       next: text(model.next), decisions},
     fields: {Scope: included, Outcome: model.summary, Excluded: excluded, 'Git endpoint': model.git?.endpoint,
+      Readiness: model.paperOnly ? 'Paper-only' : 'Delivery roadmap', Refines: model.refinement?.from?.path,
+      Promotes: model.promotes?.path,
       ...(text(model.mermaid) ? {Mermaid: model.mermaid} : {}),
       Tasks: nodes.map(node => node.id + ' · ' + node.name + ' · ' + node.state +
         '\n' + node.checks.join('\n') + '\nRequires: ' + node.dependencies.join(', ')).join('\n\n'),
@@ -424,6 +485,8 @@ function architectureView(root, snapshot, records, roadmap, designById, checkpoi
     source: (implementation ? 'Blueprint ' : 'Candidate ') + candidate.digest + ' · Base ' + (candidate.base ?? 'none'),
     artifact: path + ' · ' + artifactDigest,
     fields: {Task: model.task, Plan: model.plan, 'Design revision': linkedDesign?.version, Summary: model.summary, Verification: verification,
+      'Git base': candidate.base ?? 'None', 'Git commit': candidate.commit,
+      'Entry points': model.entryPoints.join('\n'),
       Files: changes.map(change => change.path + ' · ' + change.status).join('\n'),
       Relationships: edges.map(edge => edge.from + ' → ' + edge.to + ' · ' + edge.label + ' · ' + edge.confidence).join('\n'),
       Coverage: model.coverage.join('\n')},
@@ -556,6 +619,7 @@ export async function refreshWorkspaceReview(root, {onWarnings} = {}) {
 
 export async function serveWorkspaceReview(cwd) {
   const root = worktree(cwd);
+  await requireWritableWorkspace(root);
   await refreshWorkspaceReview(root);
   const host = '127.0.0.1';
   const route = '/review/' + randomBytes(16).toString('hex') + '/';
@@ -620,7 +684,11 @@ async function main(args) {
     '       workspace-review.mjs update roadmap STREAM ROUND INPUT.json\n' +
     '       workspace-review.mjs update plan INPUT.json\n' +
     '       workspace-review.mjs update checkpoint TASK INPUT.json';
-  if (args.length === 0) return refreshWorkspaceReview(process.cwd());
+  if (args.length === 0) {
+    const root = process.cwd();
+    await requireWritableWorkspace(root);
+    return refreshWorkspaceReview(root);
+  }
   if (args.length === 1 && args[0] === '--serve') return (await serveWorkspaceReview(process.cwd())).url;
   if (args.length === 1 && args[0] === '--help') return usage;
   if (args[0] === 'update') {
@@ -635,6 +703,7 @@ async function main(args) {
   if (!await directories(root, '.overdrive')) {
     throw new Error('No existing .overdrive workspace at ' + root + '. Run Overdrive init first.');
   }
+  await requireWritableWorkspace(root);
   let warnings = [];
   const path = await refreshWorkspaceReview(root, {onWarnings: messages => { warnings = messages; }});
   if (values.json) return JSON.stringify({path, warningCount: warnings.length, warnings: warnings.slice(0, 10)});

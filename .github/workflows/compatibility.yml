@@ -23,9 +23,11 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests -p 'test_*.py'
           python3 -B -m unittest discover -s skills/overdrive/tests -p 'test_*.py' -v
-          node --test skills/overdrive/tests/*.test.mjs skills/overdrive/subskills/*/tests/*.test.mjs
+          node --test skills/overdrive/tests/*.test.mjs skills/overdrive-*/tests/*.test.mjs
       - name: Fresh install and six adapter replays
         run: node --test tests/harness_compatibility.test.mjs
+      - name: Check the offline routing evaluator
+        run: node --test tests/routing-evaluation.test.mjs
 
   review-browser:
     name: Offline review UI

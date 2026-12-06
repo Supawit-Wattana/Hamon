@@ -9,7 +9,7 @@ import { readDesignEvidence } from '../scripts/design-evidence.mjs';
 import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
 const design = fileURLToPath(new URL('../scripts/design-evidence.mjs', import.meta.url));
 const hook = fileURLToPath(new URL('../hooks/guardrail.py', import.meta.url));
 const current = '.overdrive/evidence/workflow/T1-P2.json';
@@ -67,9 +67,9 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule], quality 
     '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'implementation',
       status: 'in-progress', workflow: path}) + '\n```\n');
   function saveDesign({task = 'T1', revision = 'D1', by = 'Owner', outcome = 'approved', road = artifact.path,
-    track = 'backend', traceability, flows, historicalDecision = false} = {}) {
+    track = 'backend', traceability, flows, historicalDecision = false, summary = 'Stream CSV rows'} = {}) {
     write('design.md', '# CSV design\n');
-    write('design.json', {title: 'CSV design', summary: 'Stream CSV rows', sourceProof: proof('design.md'),
+    write('design.json', {title: 'CSV design', summary, sourceProof: proof('design.md'),
       roadmapArtifact: road, traceability, [track]: {flows, nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
         checks: ['Verify header'], ...(track === 'system' ? {details: {Boundary: 'Reports service'}} : {contract: {response: '200'}})}]}});
     node(design, 'record', task, revision, 'design.json');
@@ -175,7 +175,7 @@ test('required Design review blocks missing, rejected, mismatched, and replaced 
   };
   f.record.plan.design = f.saveDesign({outcome: 'changes-requested'});
   assert.throws(verify, /Design.*changes requested/i);
-  f.record.plan.design = f.saveDesign({revision: 'D2', by: 'Other', historicalDecision: true});
+  f.record.plan.design = f.saveDesign({revision: 'D2', by: 'Other', historicalDecision: true, summary: 'Stream UTC rows'});
   assert.throws(verify, /Design reviewer.*Owner/i);
   f.record.plan.design = f.saveDesign({task: 'T2'});
   assert.throws(verify, /Design.*task/i);
@@ -220,7 +220,7 @@ test('Design review distinguishes a required reviewer from an advisory decision'
   const f = fixture(t, {approve: [designRule]});
   assert.throws(() => f.saveDesign({by: 'Other'}), /Design reviewer must be Owner/);
   f.saveDesign({by: 'Other', historicalDecision: true});
-  f.saveDesign({revision: 'D2'});
+  f.saveDesign({revision: 'D2', summary: 'Stream UTC rows'});
   const {path, sha256} = f.record.roadmap.artifact;
   const road = {id: path, artifact: path + ' · ' + sha256, status: 'Accepted',
     nodes: [{id: 'T1', checks: ['Verify export']}], gates: {approve: [designRule], quality: []}};

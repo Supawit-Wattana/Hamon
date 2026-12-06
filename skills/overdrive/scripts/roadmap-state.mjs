@@ -5,6 +5,7 @@ import { checkRoadmapApproval, embeddedSnapshot, proof, repoJson, repoPath, revi
 import { directories, directFile, evidenceEntries, writeReview } from './render-review.mjs';
 import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
 import { workflowFolder } from './task-checkpoint.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 export const roadmapFolder = '.overdrive/evidence/roadmap-review';
 
@@ -167,6 +168,7 @@ export async function readAcceptedRoadmaps(root, records, warnings) {
 }
 
 export async function saveRoadmapAcceptance(root, artifactPath, approval) {
+  await requireWritableWorkspace(root);
   roadmapGroup(artifactPath);
   const artifact = proof(root, artifactPath);
   const model = embeddedSnapshot(verifyProof(root, artifact), 'roadmap-data');

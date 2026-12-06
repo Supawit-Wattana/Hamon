@@ -131,6 +131,13 @@ test('freezes design revisions and links review decisions to their exact bytes',
   const saved = f.read(revision);
   assert.equal((await f.refresh()).design[0].status, 'In review');
 
+  f.write('design-copy.md', 'Report contract');
+  f.write('design.json', {...design, sourceProof: proof(f.root, 'design-copy.md')});
+  const duplicate = f.command('design-evidence', 'record', 'T1', 'D2', 'design.json');
+  assert.equal(duplicate.status, 0, duplicate.stderr);
+  assert.match(duplicate.stdout, /No material changes.*D1\.json/);
+  assert.deepEqual((await f.refresh()).design.map(item => item.version), ['D1']);
+
   design.backend.nodes[0].contract.response = '404';
   f.write('design.json', design);
   result = f.command('design-evidence', 'record', 'T1', 'D1', 'design.json');

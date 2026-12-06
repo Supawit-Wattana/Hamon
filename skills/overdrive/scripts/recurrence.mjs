@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertText, proof, repoJson, repoPath, sha256, verifyProof, worktree } from './evidence.mjs';
 import { directories, entries } from './render-review.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const storage = '.overdrive/evidence/recurrence';
 const patternPath = pattern => `${storage}/${sha256(pattern)}`;
@@ -21,6 +22,7 @@ function saved(root, path) {
 }
 
 async function publish(root, pattern, path, data) {
+  await requireWritableWorkspace(root);
   await directories(root, patternPath(pattern), true);
   const scratch = await directories(root, '.overdrive/scratch', true);
   const temporary = await mkdtemp(join(scratch, 'recurrence-'));

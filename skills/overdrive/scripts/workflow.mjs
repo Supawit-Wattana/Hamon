@@ -10,6 +10,7 @@ import { verifyArchitecture, verifyFindings, verifyQualityDecision } from './del
 import { writeHandoffReport } from './handoff-report.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapGroup, sameRoadmap,
   saveRoadmapAcceptance, verifyRoadmapAcceptance, verifyRoadmapProgression } from './roadmap-state.mjs';
@@ -595,7 +596,7 @@ async function status(trust, legacyTrust) {
   }
   // Older callers supplied external map readiness before hook trust.
   trust = legacyTrust ?? trust;
-  const hasMapBuilder = existsSync(new URL('../subskills/overdrive-review/scripts/build-architecture.mjs', import.meta.url));
+  const hasMapBuilder = existsSync(new URL('../../overdrive-review/scripts/build-architecture.mjs', import.meta.url));
   const observed = ['trusted', 'untrusted', 'unavailable', 'unknown'].includes(trust) ? trust : 'unknown';
   const blockers = [];
   if (base === undefined) blockers.push('Git worktree is required for delivery');
@@ -916,6 +917,7 @@ async function main([command, ...args]) {
     return checkedApproval(root, record);
   }
   if (command === 'approval' && args.length === 1) {
+    await requireWritableWorkspace(root);
     const approved = checkedApproval(root, record, {workflow: path});
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
     if (record.schemaVersion >= 3) {
@@ -942,7 +944,10 @@ async function main([command, ...args]) {
   if (command === 'quality' && [2, 3, 4].includes(args.length)) {
     return quality(root, record, repoJson(root, evidence), view, revision, {workflow: path, reviewChecksPath: evidence});
   }
-  if (['activate', 'release'].includes(command) && args.length === 1) return guardrailState(root, path, record, command);
+  if (['activate', 'release'].includes(command) && args.length === 1) {
+    await requireWritableWorkspace(root);
+    return guardrailState(root, path, record, command);
+  }
   throw new Error('Usage: workflow.mjs proof|verify-proof|capture|roadmap-accept|plan-approve|terms|approval|candidate|merge-candidate|implementation-exit|pre-commit|quality|handoff|status|checkpoint|save-checkpoint|activate|release');
 }
 

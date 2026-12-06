@@ -35,7 +35,7 @@ function reviewFixture(t, taskCount = 1, qualityRule = undefined) {
     write('roadmap.json', {title: 'Reports', version, summary, source, sourceProof: proof(cwd, source),
       scope: {in: ['Export'], out: []}, state: 'proposed', git: {endpoint: 'Local commit', state: 'proposed'},
       gates: {approve: [rule], quality: [qualityRule ?? rule]}, decisions: [], tasks});
-    run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', `${head}/${version}/index.html`);
+    run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', `${head}/${version}/index.html`);
   }
   return {cwd, url: pathToFileURL(join(cwd, '.overdrive/review/index.html')).href, write, run};
 }
@@ -256,7 +256,7 @@ test('review panels display their button icons alongside readable labels', {
       {id: 'reports', kind: 'component', title: 'Reports', summary: 'Report generation'},
       {id: 'export', kind: 'file', component: 'reports', path: 'src/export.js', title: 'CSV export', summary: 'Formats CSV'},
     ], edges: [], entryPoints: ['export'], coverage: []});
-  run('subskills/overdrive-review/scripts/build-architecture.mjs', 'architecture.json',
+  run('../overdrive-review/scripts/build-architecture.mjs', 'architecture.json',
     '.overdrive/evidence/architecture-review/EXPORT/C1/index.html');
   write('ast.json', {resources: [{address: 'fixture_bucket.reports'},
     {address: 'fixture_policy.read', dependencies: ['fixture_bucket.reports']}]});
@@ -534,7 +534,7 @@ test('code cards trace to exact design components, roadmap criteria, and approve
     nodes: [{id: 'exporter', kind: 'component', title: 'Export module', summary: 'Filters CSV rows'},
       {id: 'source', kind: 'file', title: 'CSV implementation', summary: 'Serializes filtered rows', path: scope[0], component: 'exporter'}],
     edges: [], entryPoints: ['source'], coverage: []};
-  const build = 'subskills/overdrive-review/scripts/build-architecture.mjs';
+  const build = '../overdrive-review/scripts/build-architecture.mjs';
   write('map.json', {...map, nodes: [{...map.nodes[0], designNodes: ['missing']}, map.nodes[1]]});
   assert.throws(() => run(build, '--implementation', 'map.json'), /Unknown System Design node.*missing/i);
   write('map.json', {...map, nodes: [{...map.nodes[0], designNodes: [api.id]}, map.nodes[1]]});
@@ -647,7 +647,7 @@ test('the Code map lists the selected candidate’s changed files and opens the 
         {id: 'report', kind: 'file', component: 'reports', path: file, title: 'Report module', summary: 'Formats CSV'},
         ...extraNodes],
       edges: [], entryPoints: ['report'], coverage: []});
-    run('subskills/overdrive-review/scripts/build-architecture.mjs', 'architecture.json', path);
+    run('../overdrive-review/scripts/build-architecture.mjs', 'architecture.json', path);
     return path;
   }
   const c1 = saveCandidate('C1', [{path: 'src/report.js', status: 'modified'}, {path: 'src/old.js', status: 'deleted'}], 'src/report.js');

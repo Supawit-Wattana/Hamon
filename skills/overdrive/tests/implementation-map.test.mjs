@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { capture, embeddedSnapshot, proof, termsDigest } from '../scripts/evidence.mjs';
 
 const script = path => fileURLToPath(new URL('../' + path, import.meta.url));
-const roadmap = script('subskills/overdrive-review/scripts/build-roadmap.mjs');
-const architecture = script('subskills/overdrive-review/scripts/build-architecture.mjs');
+const roadmap = script('../overdrive-review/scripts/build-roadmap.mjs');
+const architecture = script('../overdrive-review/scripts/build-architecture.mjs');
 const workflow = script('scripts/workflow.mjs');
 
 test('builds a source map and blueprint from an approved task before edits', t => {
-  const cwd = mkdtempSync(join(tmpdir(), 'overdrive-implementation-'));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'overdrive-implementation-')));
   t.after(() => rmSync(cwd, {recursive: true, force: true}));
   const run = (binary, ...args) => execFileSync(binary, args, {cwd, stdio: 'pipe', encoding: 'utf8'});
   const node = (path, ...args) => run(process.execPath, path, ...args);
@@ -88,6 +88,18 @@ test('builds a source map and blueprint from an approved task before edits', t =
   assert.equal(review.architecture[0].qualityCandidate, undefined);
   assert.equal(review.architecture[0].handoffStatus, undefined);
   assert.equal(review.currentTask.architecture, snapshot);
+  assert.match(node(architecture, '--implementation', input), /reused/i);
+
+  write(input, {...model, coverage: ['Export and report are in scope.']});
+  const changed = node(architecture, '--implementation', input).split(' at ').at(-1).trim();
+  write(input, model);
+  const reverted = node(architecture, '--implementation', input);
+  assert.match(reverted, /Rendered T1 implementation map/);
+  const revertedPath = reverted.split(' at ').at(-1).trim();
+  assert.notEqual(revertedPath, join(cwd, snapshot));
+  assert.notEqual(revertedPath, changed);
+  assert.equal(embeddedSnapshot(read(revertedPath.slice(cwd.length + 1)), 'architecture-data').candidate.digest,
+    frozen.candidate.digest);
   assert.match(node(architecture, '--implementation', input), /reused/i);
 
   write(input, {...model, nodes: model.nodes.map(node => node.planned ? {...node, path: 'outside.js'} : node)});

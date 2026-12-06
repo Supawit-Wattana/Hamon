@@ -4,15 +4,12 @@ import { join } from 'node:path';
 import { git, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
 import { refreshWorkspaceReview } from './workspace-review.mjs';
+import { assertWorkspaceVersion, inspectWorkspaceVersion, workspaceSchemaVersion, workspaceVersionPath } from './workspace-layout.mjs';
 
 const storage = ['.overdrive/tasks', '.overdrive/scratch'];
 const ignored = ['scratch/', 'review/', 'guardrail.json', 'multi-agent/'];
 const ignoredPaths = ignored.map(path => '.overdrive/' + path);
 const rules = ignored.map(path => '/' + path);
-const workspaceVersionPath = '.overdrive/workspace.json';
-// Bump when the persisted workspace layout changes and update the migration accordingly.
-const workspaceSchemaVersion = 1;
-
 async function locateWorkspace() {
   try { return {workdir: worktree(), inGit: true}; }
   catch (error) {
@@ -20,40 +17,6 @@ async function locateWorkspace() {
     if (error.code !== 'ENOENT' &&
         !(error.status === 128 && /^fatal: not a git repository\b/.test(String(error.stderr)))) throw error;
     return {workdir: await realpath(process.cwd()), inGit: false};
-  }
-}
-
-async function inspectWorkspaceVersion(workdir, workspace) {
-  const result = {path: workspaceVersionPath, supported: workspaceSchemaVersion, workspace: null};
-  if (!workspace) return {...result, status: 'missing'};
-
-  let file;
-  try {
-    file = await open(join(workdir, workspaceVersionPath), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!(await file.stat()).isFile()) return {...result, status: 'invalid'};
-    const buffer = Buffer.alloc(1025);
-    const {bytesRead} = await file.read(buffer, 0, buffer.length, 0);
-    if (bytesRead > 1024) return {...result, status: 'invalid'};
-    const version = JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'))?.schemaVersion;
-    if (!Number.isSafeInteger(version) || version < 1) return {...result, status: 'invalid'};
-    const status = version === workspaceSchemaVersion ? 'current' : version < workspaceSchemaVersion ? 'older' : 'newer';
-    return {...result, workspace: version, status};
-  } catch (error) {
-    return {...result, status: error.code === 'ENOENT' ? 'legacy' : 'invalid'};
-  } finally {
-    await file?.close();
-  }
-}
-
-function assertWorkspaceVersion(version, mode) {
-  if (version.status === 'newer') {
-    throw new Error(`Workspace version ${version.workspace} is newer than supported version ${version.supported}. Load a compatible Overdrive installation before updating it.`);
-  }
-  if (version.status === 'invalid') {
-    throw new Error(`Invalid or unreadable workspace version at ${version.path}. Restore a valid marker before updating the workspace.`);
-  }
-  if (version.status === 'older' && mode !== 'migrate') {
-    throw new Error(`Workspace version ${version.workspace} requires migration to ${version.supported}. Run Overdrive migrate first.`);
   }
 }
 
@@ -128,10 +91,9 @@ async function prepareWorkspace(workdir, inGit, mode, version, lock) {
 
 async function updateWorkspace(mode) {
   const {workdir, inGit} = await locateWorkspace();
-  const workspace = await directories(workdir, '.overdrive');
-  const version = await inspectWorkspaceVersion(workdir, workspace);
+  const version = await inspectWorkspaceVersion(workdir);
   if (mode === 'inspect') return {workdir, version};
-  if (mode === 'migrate' && !workspace) throw new Error('No existing .overdrive workspace. Run Overdrive init first.');
+  if (mode === 'migrate' && version.status === 'missing') throw new Error('No existing .overdrive workspace. Run Overdrive init first.');
   assertWorkspaceVersion(version, mode);
 
   // Validate existing storage before creating scratch for the writer lock.
@@ -148,7 +110,7 @@ async function updateWorkspace(mode) {
     throw new Error('Workspace setup is already in progress. Retry after it finishes.');
   }
   try {
-    const current = await inspectWorkspaceVersion(workdir, true);
+    const current = await inspectWorkspaceVersion(workdir);
     assertWorkspaceVersion(current, mode);
     return await prepareWorkspace(workdir, inGit, mode, current, lock);
   } finally {

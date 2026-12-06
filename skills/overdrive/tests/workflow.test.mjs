@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { capture, termsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
-const architecture = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-architecture.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const architecture = fileURLToPath(new URL('../../overdrive-review/scripts/build-architecture.mjs', import.meta.url));
 const guard = fileURLToPath(new URL('../hooks/guardrail.py', import.meta.url));
 const hashRule = {title: 'Verify', applies: 'All tasks', pass: 'Checks pass', evidence: 'Test result', decider: 'Owner', onFail: 'Revise'};
 const roadmapTask = (id, dependencies = []) => ({

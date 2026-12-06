@@ -2,10 +2,13 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { designDecision, designReviewers, designTraces, embeddedSnapshot, frozenDesign, proof, repoPath, sha256,
   verifyProof } from './evidence.mjs';
 import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
 import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
+import { latestJsonRevision, noMaterialChanges, withRevisionLock } from './review-revisions.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const storage = '.overdrive/evidence/design-review';
 const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -211,16 +214,25 @@ export async function readDesignEvidence(root, roadmap, warnings) {
   return found.sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id, 'en', {numeric: true}));
 }
 
+function designContent(design) {
+  const {sourceProof: {path, ...source}, title, summary, roadmapArtifact, testSuites, ...tracks} = validatedDesign(design);
+  return {title, summary, source, roadmapArtifact, roadmapSha256: design.roadmapSha256,
+    traceability: design.traceability, testSuites, tracks: Object.fromEntries(Object.entries(tracks).map(
+      ([name, {fields, ...content}]) => [name, content]))};
+}
+
 async function main([mode, task, revision, input, ...extra]) {
   if (!['record', 'decide'].includes(mode) || !safeName.test(task ?? '') || !safeName.test(revision ?? '') ||
       !input || extra.length) {
     throw new Error('Usage: node design-evidence.mjs <record|decide> <task> <revision> <input.json>');
   }
   const root = realpathSync(process.cwd());
+  await requireWritableWorkspace(root);
   const data = JSON.parse(await readFile(input));
   const folder = storage + '/' + task;
   const path = join(root, folder, revision + '.json');
   let result;
+  let savedPath = path;
   if (mode === 'record') {
     const {title, summary, sourceProof, roadmapArtifact, testSuites, ...tracks} = validatedDesign(data);
     if (!Object.values(tracks).some(track => track.nodes.length)) throw new Error('Include at least one populated design track');
@@ -240,12 +252,26 @@ async function main([mode, task, revision, input, ...extra]) {
       ...Object.fromEntries(Object.keys(tracks).map(track => [track, data[track]]))};
     const snapshot = {schemaVersion: 1, task, revision, recordedAt: new Date().toISOString(), design};
     const content = reviewJson({...snapshot, snapshotSha256: sha256(reviewJson(snapshot))}) + '\n';
-    await directories(root, folder, true);
-    await directFile(path);
-    result = await writeReview(path, content, {equivalent: existing => {
-      try { return reviewJson(frozenDesign(JSON.parse(existing), task, revision).design) === reviewJson(design); }
-      catch { return false; }
-    }});
+    result = await withRevisionLock(root, folder, async () => {
+      if (!(await directories(root, folder) && await directFile(path))) {
+        const latest = await latestJsonRevision(root, folder, safeName, (data, version) => {
+          const saved = frozenDesign(data, task, version);
+          return {time: saved.recordedAt, content: {proof: saved.design.sourceProof, terms: designContent(saved.design)}};
+        });
+        if (latest && isDeepStrictEqual(latest.content.terms, designContent(design))) {
+          try {
+            verifyProof(root, latest.content.proof);
+            savedPath = join(root, latest.path);
+            return noMaterialChanges;
+          } catch { /* The replacement source restores verifiable Design evidence. */ }
+        }
+      }
+      await directories(root, folder, true);
+      return writeReview(path, content, {equivalent: existing => {
+        try { return reviewJson(frozenDesign(JSON.parse(existing), task, revision).design) === reviewJson(design); }
+        catch { return false; }
+      }});
+    });
   } else {
     if (!await directories(root, folder) || !await directFile(path)) throw new Error('Record the design revision first');
     const bytes = await readFile(path);
@@ -268,7 +294,7 @@ async function main([mode, task, revision, input, ...extra]) {
     await directories(root, decisionDirectory, true);
     result = await writeReview(decisionPath, reviewJson(decision) + '\n');
   }
-  console.log(result + ' ' + (mode === 'record' ? 'design ' : 'decision for ') + path);
+  console.log(result + ' ' + (mode === 'record' ? 'design ' : 'decision for ') + savedPath);
   const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
   console.log('Workspace review: ' + await refreshWorkspaceReview(root));
 }

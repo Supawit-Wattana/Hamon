@@ -6,14 +6,11 @@ Choose a procedure by the result needed. Use Investigation for a question about 
 
 1. State the question and what evidence would settle it. Read repo instructions and start with the entry point that owns the behavior. Use the repo’s code navigation rules.
 2. Trace the affected path from input to output through relevant files, calls, data, configuration, and tests. Check actual callers when a proposed requirement depends on current behavior. Use read-only inspection or authorized local observation to test the claim.
-3. Record the answer, paths or commands supporting it, and any uncertainty that changes the next decision. Send missing facts back to research. Send human-owned decisions within the [grooming interview scope](grooming.md#grillme) to Grillme and other decisions to the relevant review step. Send a reproducible unexplained symptom to Code Diagnosis.
+3. Record the answer, paths or commands supporting it, and any uncertainty that changes the next decision. Send missing facts back to research. Send human-owned decisions within the [grooming interview scope](../../overdrive-groom/references/grooming.md#grillme) to Grillme and other decisions to the relevant review step. Send a reproducible unexplained symptom to Code Diagnosis.
 
 ## Bug Finding
 
-1. Scope review to the approved behavior and the candidate diff. Give the reviewer the plan version, base, candidate revision or exact diff, affected paths, and test results. Use the reviewer designated in the approved plan.
-2. Examine changed boundaries and relevant callers for concrete behavior regressions, missing coverage, failure handling, and compatibility breaks. Trace suspected defects to an actual trigger. Record the location, trigger, expected and actual behavior, impact, and evidence. Label unconfirmed hypotheses.
-3. Use the [implementation decision order](delivery.md#choose-the-implementation) to check whether the diff duplicates a rule, bypasses its owner, or adds avoidable abstractions or dependencies. Trace the impact on callers. Report optional simplifications as nonblocking suggestions when the candidate meets the approved behavior and Quality rules.
-4. Give each reported defect or rule failure a disposition of fixed, disproved, deferred with a linked roadmap item, or still blocking. Route credible blockers that need evidence to Code Diagnosis. An out-of-scope issue may be deferred if it leaves the agreed handoff viable. Evaluate the findings at the Quality gate.
+See [Bug Finding](../../overdrive-review/references/bug-finding.md#bug-finding).
 
 ## Code Diagnosis
 
@@ -54,7 +51,7 @@ The helper compares occurrence IDs and evidence digests for the supplied pattern
 
 For a material change without a new occurrence, set `classification` to `material-change` and record evidence for the change. For a new occurrence that also changes the situation materially, use the ordinary classification. Pass the recorded `change` ID as the final argument to `inspect` or `acknowledge` for that alert. Receipts persist under `.overdrive/evidence/recurrence/`, so later sessions can recover or deduplicate alerts. Carry the receipts and their source evidence with the task records when moving to a different worktree. `inspect` is read-only and can be used during status or review.
 
-After an interruption, the [checkpoint helper](commands.md#inspect-or-resume-a-task) discovers pending alerts without a pattern ID. Use its total and short evidence links to report the pending items. During writable delivery, acknowledge each alert after reporting it.
+After an interruption, the [checkpoint helper](resume.md#inspect-or-resume-a-task) discovers pending alerts without a pattern ID. Use its total and short evidence links to report the pending items. During writable delivery, acknowledge each alert after reporting it.
 
 ### Turn recurrence into a regression scenario
 

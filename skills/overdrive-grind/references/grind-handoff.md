@@ -1,0 +1,5 @@
+# Save the handoff
+
+By default, report findings in chat. For a standalone task or topic, `--save` or an explicit request to save writes a Markdown note under `.overdrive/evidence/grind/<task-or-topic-id>.md`. For a paper-only roadmap, also save the agreed draft and [freeze its Roadmap Review snapshot](recipes/refine-roadmap.md#refine-a-paper-only-roadmap). Reuse the task or topic ID when present. For a new topic ID, use the [ID helper](../../overdrive/references/task-state.md#naming) with the IDs already in the Grind evidence folder. Keep earlier notes for different versions or decisions. Save the governing version or paths, findings, evidence links, proposed decisions, and next action and owner. Record acceptance and checkpoint changes through their owning procedures.
+
+In a later writable `groom`, `plan`, or `resume`, read the linked note or look up the selected task ID in that folder. Verify its cited version and relevant sources, then link the note from [Context sources](../../overdrive/references/task-state.md#context-sources) when it informs the task. Use any answers as review input and record approvals through the owning gate.

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { capture, proof, reviewedTermsDigest, termsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
 const guardrail = fileURLToPath(new URL('../hooks/guardrail.py', import.meta.url));
 
 function fixture(t, {quality = {}, existingTest = false, priorWork = false, untrackedTest = false} = {}) {

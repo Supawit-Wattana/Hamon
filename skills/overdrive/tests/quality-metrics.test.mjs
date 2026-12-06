@@ -10,7 +10,7 @@ import { candidate, capture, checkApprovals, GIT_INVENTORY_FORMAT, proof, qualit
 import { verifyQualityEvidence } from '../scripts/quality-evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
 const latency = {operator: '<=', target: 100, unit: 'ms'};
 const rule = {id: 'p95-latency', title: 'Verify p95 latency', applies: 'Export task', tasks: ['T1'],
   enforceAt: 'implementation-exit', pass: 'p95 latency is at most 100 ms', evidence: 'Benchmark result',

@@ -1,0 +1,6 @@
+# Bug Finding
+
+1. Scope review to the approved behavior and the candidate diff. Give the reviewer the plan version, base, candidate revision or exact diff, affected paths, and test results. Use the reviewer designated in the approved plan.
+2. Examine changed boundaries and relevant callers for concrete behavior regressions, missing coverage, failure handling, and compatibility breaks. Trace suspected defects to an actual trigger. Record the location, trigger, expected and actual behavior, impact, and evidence. Label unconfirmed hypotheses.
+3. Use the [implementation decision order](../../overdrive-implement/references/recipes/test-first.md#choose-the-implementation) to check whether the diff duplicates a rule, bypasses its owner, or adds avoidable abstractions or dependencies. Trace the impact on callers. Report optional simplifications as nonblocking suggestions when the candidate meets the approved behavior and Quality rules.
+4. Give each reported defect or rule failure a disposition of fixed, disproved, deferred with a linked roadmap item, or still blocking. Route credible blockers that need evidence to Code Diagnosis. An out-of-scope issue may be deferred if it leaves the agreed handoff viable. Evaluate the findings at the Quality gate.

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Reuse the latest saved Review revision when its content and governing evidence match the proposed update. Return the existing artifact and keep human decisions bound to the exact revision reviewed.
+- Use a shared workspace version check in Doctor, record writers, live approval, and Review refresh. Preserve checkpoint and historical evidence inspection when an incompatible layout blocks writes.
+- Route changed roadmap and plan terms to their owning review before normal resume. Keep affected tasks at their saved stage. Resume Git Handoff from the saved commit, endpoint, and outstanding checks.
+- Generate new Hamon-assigned IDs with a short SHA-256 suffix and case-insensitive collision checks. Preserve imported and existing IDs.
+- Record source-only Terraform reviews from local `.tf` files. Retain state → plan → AST precedence for resource context.
+- Add a 12-case routing evaluator that checks worktree changes, saved checkpoints, and next actions. Report model tokens separately from checkpoint output bytes.
+- Move stage guides and practices beside their owning sibling skills. Earlier reference paths and headings still lead to the current procedures.
+- Use one command-route table, distinct Review modes, and a shared outcome format. Align sibling recipes around inputs, verification, and stopping conditions.
+- Load focused workflow evidence references, operation recipes, and worked examples on demand. Install the Overdrive entrypoint and eight sibling skills together, with Wizard recipes for all six supported harnesses.
 - Request Roadmap Review only for an exact revision ready for the next stage. Groom and Grind use frozen working snapshots before the owner approves delivery.
 - Add a coarse-to-fine Grind stage for paper-only roadmaps. Map every coarse card to exact delivery cards, reopen Groom for readiness decisions, and verify promotion before Plan.
 - Enforce forward-only checkpoint writes and delivery holds across stages. Preserve recovery decisions, keep superseded tasks out of the active queue, and verify the current handoff and integrated merge result before completion.
@@ -9,12 +18,12 @@
 - Add an opt-in compact checkpoint view and a repeatable comparison for evaluating context savings while preserving workflow decisions.
 
 - After reporting readiness, `$overdrive init` reads existing workdir documents and summarizes project context with source links.
-- Context-only exploration and document-reading requests stop at a read-only summary, including when invoked through `$overdrive groom`.
+- Context-only exploration ends at a read-only summary with the layout status and exact source paths, including when invoked through `$overdrive groom`. The context pass skips generated Review pages and scratch inputs.
 - Live delivery and covered edit hooks require an eligible roadmap task and follow the current checkpoint's workflow receipt. Saved handoffs still verify against their recorded receipt.
 - Task-scoped Design approval rules bind the approved Design revision and the designated reviewer's decision to the plan.
-- Grooming splits tasks estimated at more than one hour of active work into verifiable subtasks using bounded research and Grillme.
+- Grind splits tasks estimated at more than one hour of active work into verifiable subtasks using bounded research and Grillme. Plan uses the same procedure when the remaining work exceeds the limit.
 - Test planning starts with the happy path and designs the minimum repository suite, scenario, and case coverage needed for the approved scope.
-- Roadmap and plan drafts keep their version IDs through feedback. Changes to an approved version get a new ID and go through review before taking effect.
+- Roadmap and plan drafts keep their version IDs through feedback on the same draft. Roadmap refinement, promotion, and amendments to approved records use distinct version IDs.
 - Roadmap view corrections preserve the saved revision and approval. Corrections to roadmap content follow the existing draft and amendment review rules.
 - Paper-only roadmap and plan versions hold delivery. Plan Review displays current readiness, and Quality honors a paused checkpoint even when candidate findings are verified.
 - Review Overview includes open decisions across roadmap streams. Workspace init reports unreadable evidence folders while loading the remaining history. Use `grind --save` to carry research into a later review.
@@ -28,7 +37,7 @@
 - Wizard Doctor checks the installed skill, harness, worktree, and task readiness. The read-only walkthrough gives users copyable prompts, review checks, and optional step-by-step coaching.
 - Roadmap acceptance is recorded before planning, and tasks bound to an amendment require a matching approved plan before covered edits. Earlier review rounds stay in history, and status lists eligible ready tasks without checkpoints.
 - Workflow schema 4 binds candidate findings to Quality and Git handoff. Scheduled numeric targets compare proved observations to the accepted threshold.
-- Resume guidance names the next action at every checkpoint, and queue status starts with the compact checkpoint summary.
+- Resume guidance names the next action at each checkpoint. The compact checkpoint view is opt-in.
 - The shared Plan tab formats draft and approved plans as navigable documents, preserves exact Markdown in **Source**, and compares saved versions alongside scope, checks, gates, and approval evidence.
 - The Design tab uses one System Design map for component boundaries, data flows, and contracts. The inspector holds supporting screens and service contracts and gathers decisions across the revision.
 - System Design reviews start with the governing task and review decision, trace affected paths and failure handling, and link material assumptions and design decisions to plan checks and declared Quality rules.

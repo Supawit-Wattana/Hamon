@@ -7,18 +7,17 @@ import { worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
 import { workspaceReviewPath } from './review-page.mjs';
 import { harnessName } from './wizard-scope.mjs';
+import { inspectWorkspaceVersion, workspaceVersionBlocker } from './workspace-layout.mjs';
 
 const run = promisify(execFile);
 const packagePath = fileURLToPath(new URL('..', import.meta.url));
 const essentialFiles = [
-  'SKILL.md', 'references/commands.md', 'scripts/workflow.mjs', 'scripts/workspace.mjs',
+  'SKILL.md', 'bundle.json', 'references/commands.md', 'scripts/workflow.mjs', 'scripts/workspace.mjs', 'scripts/workspace-layout.mjs',
   'scripts/workspace-review.mjs', 'scripts/review-records.mjs', 'scripts/handoff-report.mjs', 'scripts/wizard-hooks.mjs', 'scripts/wizard-agents.mjs',
   'scripts/wizard-instructions.mjs', 'scripts/worker-context.mjs', 'hooks/guardrail.py',
-  'subskills/overdrive-grind/SKILL.md', 'subskills/overdrive-groom/SKILL.md',
-  'subskills/overdrive-implement/SKILL.md', 'subskills/overdrive-migrate/SKILL.md',
-  'subskills/overdrive-plan/SKILL.md', 'subskills/overdrive-review/SKILL.md',
-  'subskills/overdrive-wizard/SKILL.md', 'subskills/overdrive-workspace-setup/SKILL.md',
 ];
+const skillName = /^overdrive-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
 async function version(binary, cwd) {
   try {
@@ -49,6 +48,21 @@ async function skillStatus() {
     try { return await directFile(join(packagePath, path)) ? null : path; }
     catch { return path; }
   }));
+  let stages;
+  try {
+    stages = JSON.parse(await readFile(join(packagePath, 'bundle.json'), 'utf8'));
+    if (!Array.isArray(stages) || !stages.length || !stages.every(name => typeof name === 'string' && skillName.test(name)) ||
+        new Set(stages).size !== stages.length) throw new Error('Invalid bundle manifest');
+    const parent = join(packagePath, '..');
+    checks.push(...await Promise.all(stages.map(async name => {
+      const path = `../${name}/SKILL.md`;
+      try { return await directories(parent, name) && await directFile(join(packagePath, path)) ? null : path; }
+      catch { return path; }
+    })));
+  } catch {
+    stages = undefined;
+    if (!checks.includes('bundle.json')) checks.push('bundle.json');
+  }
   const receipt = join(packagePath, '.hamon-install.json');
   let installation = 'unmanaged';
   try {
@@ -56,7 +70,9 @@ async function skillStatus() {
     if (stat) {
       if (stat.size > 4096) throw new Error('Unexpected install receipt');
       const result = JSON.parse(await readFile(receipt, 'utf8'));
-      installation = result?.format === 'hamon-overdrive-v1' && /^[a-f0-9]{64}$/.test(result.sha256) ?
+      const names = stages && ['overdrive', ...stages];
+      installation = result?.format === 'hamon-overdrive-v2' && names && result.skills &&
+        Object.keys(result.skills).length === names.length && names.every(name => digest(result.skills[name])) ?
         'receipt-present' : 'invalid-receipt';
     }
   } catch {
@@ -83,7 +99,7 @@ function summarizeCheckpoint(checkpoint) {
   };
 }
 
-function nextAction({agent, git, python, storage, skill, workflow, registration, trust, checkpoint, hasWorktree, selectedTask}) {
+function nextAction({agent, git, python, storage, layout, layoutBlocker, skill, workflow, registration, trust, checkpoint, hasWorktree, selectedTask}) {
   const user = 'Workspace owner';
   const task = checkpoint?.task;
   const action = (message, command, owner = user) => ({owner, message, ...(command && {command})});
@@ -93,6 +109,7 @@ function nextAction({agent, git, python, storage, skill, workflow, registration,
   if (skill.missingOrInvalid.length || skill.installation === 'invalid-receipt') {
     return action('Verify or restore the Overdrive package loaded by the harness.');
   }
+  if (layoutBlocker) return action(layoutBlocker, layout.status === 'older' ? '$overdrive migrate' : undefined);
   if (!git) return action('Make Git available to the harness before delivery.');
   if (Object.values(storage).includes('conflict')) return action('Resolve the reported workspace storage conflict.');
   if (Object.values(storage).includes('missing')) return action('Prepare the workspace and gather project context.', '$overdrive init');
@@ -141,9 +158,10 @@ async function main(args) {
     if (values[option] !== undefined) native.push('--' + option, values[option]);
   }
   const hookArgs = values.settings === undefined ? native : [...native, '--settings', values.settings];
-  const [git, python, skill, tasks, scratch, review, workflow, rawCheckpoint, registration, instructions, workers] =
+  const [git, python, skill, layout, tasks, scratch, review, workflow, rawCheckpoint, registration, instructions, workers] =
     await Promise.all([
       version('git', root), version('python3', root), skillStatus(),
+      inspectWorkspaceVersion(root).catch(error => ({status: 'unreadable', error: error.message})),
       directoryState(root, '.overdrive/tasks'), directoryState(root, '.overdrive/scratch'),
       directoryState(root, '.overdrive/review').then(async state => {
         if (state !== 'present') return state;
@@ -158,9 +176,11 @@ async function main(args) {
     ]);
   const checkpoint = summarizeCheckpoint(rawCheckpoint);
   const storage = {tasks, scratch};
-  const next = nextAction({agent, git, python, storage, skill, workflow, registration, trust, checkpoint,
+  const layoutBlocker = layout.error ?? workspaceVersionBlocker(layout);
+  const next = nextAction({agent, git, python, storage, layout, layoutBlocker, skill, workflow, registration, trust, checkpoint,
     hasWorktree, selectedTask: values.task});
   const issues = [...(workflow?.blockers ?? ['Workflow status could not be read. Check the worktree policy and active state.'])];
+  if (layoutBlocker) issues.push(layoutBlocker);
   if (!python) issues.push('Python 3 is required by the guardrail adapters.');
   if (hasWorktree && !rawCheckpoint) issues.push('The task checkpoint or queue could not be read.');
   if (values.task && rawCheckpoint && !rawCheckpoint.task) issues.push('No task record for ' + values.task + '.');
@@ -170,7 +190,7 @@ async function main(args) {
   return {
     worktree: root, gitWorktree: workflow?.git ?? (hasWorktree ? 'unverified' : 'missing-worktree'),
     skill, tools: {git, node: process.version, python}, agent, profile: registration?.profile ?? workers?.profile ?? null,
-    workspace: {...storage, review, reviewPath: review === 'present' ? join(root, workspaceReviewPath) : null,
+    workspace: {...storage, version: layout, review, reviewPath: review === 'present' ? join(root, workspaceReviewPath) : null,
       reviewSync: rawCheckpoint?.reviewSync ?? 'unknown'},
     guardrail: workflow?.guardrail ?? null, implementationMap: workflow?.implementationMap ?? 'unknown',
     registration: registration ? {status: registration.status, path: registration.path, reason: registration.reason,

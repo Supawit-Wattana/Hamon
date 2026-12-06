@@ -2,12 +2,15 @@ import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { repoJson, repoPath } from './evidence.mjs';
 import { directories, directFile, entries, writeReview } from './render-review.mjs';
+import { latestJsonRevision, noMaterialChanges, withRevisionLock } from './review-revisions.mjs';
 import { workflowFolder } from './task-checkpoint.mjs';
+import { readTerraformSource } from './terraform-source.mjs';
 import { checkedCandidate } from './workflow.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const {sourceLabels, readSources, makeSnapshot} = createInfrastructureReview();
 const evidenceDirectory = '.overdrive/evidence/infrastructure-review';
@@ -174,10 +177,16 @@ export async function readInfrastructureEvidence(root, warnings) {
   return found.sort((a, b) => b.time.localeCompare(a.time) || b.id.localeCompare(a.id, 'en', {numeric: true}));
 }
 
-async function recordInfrastructureEvidence(root, {stack, revision, workflow, commit, ...files}) {
+function infrastructureContent({revision, recordedAt, sources, ...content}) {
+  return {...content, sources: Object.keys(sources).sort()};
+}
+
+async function recordInfrastructureEvidence(root, {stack, revision, workflow, commit, source, ...files}) {
+  await requireWritableWorkspace(root);
   if (!scopeName.test(stack ?? '')) throw new Error('Specify a filename-safe --stack for the stack and environment.');
   if (!scopeName.test(revision ?? '')) throw new Error('Specify a filename-safe --revision.');
   if (commit && !workflow) throw new Error('Specify --workflow with --commit.');
+  if (source !== undefined && files.ast !== undefined) throw new Error('Specify either --source or --ast.');
   let delivery;
   if (workflow !== undefined) {
     const approved = repoJson(root, workflowPath(workflow));
@@ -186,33 +195,50 @@ async function recordInfrastructureEvidence(root, {stack, revision, workflow, co
       base: current.base, ...(current.commit ? {commit: current.commit} : {})};
   }
   const supplied = Object.entries(files).filter(([, file]) => file);
-  if (!supplied.length) throw new Error('Specify at least one source with --state, --plan, or --ast.');
+  if (!supplied.length && !source) throw new Error('Specify at least one source with --state, --plan, --ast, or --source.');
   const sources = Object.fromEntries(supplied.map(([type, file]) => [type, basename(file)]));
   const documents = Object.fromEntries(await Promise.all(supplied.map(async ([type, file]) => {
     try { return [type, JSON.parse(await readFile(file, 'utf8'))]; }
     catch { throw new Error(sourceLabels[type] + ' could not be read as JSON.'); }
   })));
+  if (source) {
+    const parsed = await readTerraformSource(root, source);
+    sources.ast = parsed.name;
+    documents.ast = parsed.document;
+  }
   const projection = readSources(sources, documents);
   const recordedAt = new Date().toISOString();
   const record = normalizeEvidence({...projection, schemaVersion: 1, stack, revision, recordedAt, delivery},
     stack, revision, {redact: true});
-  const folder = await directories(root, evidenceDirectory + '/' + stack, true);
-  const path = join(folder, revision + '.json');
-  await directFile(path);
+  const folder = evidenceDirectory + '/' + stack;
+  const path = join(root, folder, revision + '.json');
   const serialized = JSON.stringify(record, null, 2) + '\n';
-  const result = await writeReview(path, serialized, {equivalent: existing => {
-    try {
-      const parsed = JSON.parse(existing);
-      return JSON.stringify({...parsed, recordedAt}, null, 2) + '\n' === serialized;
-    } catch { return false; }
-  }});
-  console.log(result + ' ' + path);
+  const result = await withRevisionLock(root, folder, async () => {
+    if (!(await directories(root, folder) && await directFile(path))) {
+      const latest = await latestJsonRevision(root, folder, scopeName, (data, version) => {
+        const saved = normalizeEvidence(data, stack, version);
+        return {time: saved.recordedAt, content: infrastructureContent(saved)};
+      });
+      if (latest && isDeepStrictEqual(latest.content, infrastructureContent(record))) {
+        return noMaterialChanges + ' ' + join(root, latest.path);
+      }
+    }
+    await directories(root, folder, true);
+    const status = await writeReview(path, serialized, {equivalent: existing => {
+      try {
+        const parsed = JSON.parse(existing);
+        return JSON.stringify({...parsed, recordedAt}, null, 2) + '\n' === serialized;
+      } catch { return false; }
+    }});
+    return status + ' ' + path;
+  });
+  console.log(result);
   const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
   console.log('Workspace review: ' + await refreshWorkspaceReview(root));
 }
 
 async function main() {
-  const {values} = parseArgs({options: Object.fromEntries(['stack', 'revision', 'workflow', 'commit', ...Object.keys(sourceLabels)]
+  const {values} = parseArgs({options: Object.fromEntries(['stack', 'revision', 'workflow', 'commit', 'source', ...Object.keys(sourceLabels)]
     .map(key => [key, {type: 'string'}]))});
   await recordInfrastructureEvidence(realpathSync(process.cwd()), values);
 }

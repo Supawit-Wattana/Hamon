@@ -35,7 +35,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
       owner: 'Reviewer', tasks: [task.id],
       ...(index === 0 ? {impact: 'A long review note should scroll inside its column. '.repeat(105)} : {}),
     }))});
-  run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json',
+  run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json',
     '.overdrive/evidence/roadmap-review/reports/R1/index.html');
   write('other-roadmap.json', {title: 'Other reports', summary: 'Secondary export', version: 'R1',
     source: 'requirements.md', sourceProof: proof(cwd, 'requirements.md'), state: 'proposed',
@@ -44,7 +44,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
     tasks: [{...tasks[0], status: 'ready', acceptance: ['Export secondary reports']}],
     decisions: [{title: 'Secondary format', question: 'Which format for secondary exports?',
       owner: 'Other reviewer', tasks: [tasks[0].id]}]});
-  run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'other-roadmap.json',
+  run('../overdrive-review/scripts/build-roadmap.mjs', 'other-roadmap.json',
     '.overdrive/evidence/roadmap-review/other-reports/R1/index.html');
   const ready = {title: 'Ready reports', summary: 'Export daily reports', version: 'R1', state: 'proposed',
     scope: {in: ['Daily report export'], out: []}, git: {endpoint: 'Local commit', state: 'proposed'},
@@ -52,7 +52,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
       title: 'Daily report', status: 'ready', acceptance: ['Export daily reports']}]};
   write('ready.md', '# Daily export\n\n```overdrive-roadmap\n' + JSON.stringify(ready) + '\n```\n');
   write('ready.json', {sourceProof: proof(cwd, 'ready.md')});
-  run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'ready.json',
+  run('../overdrive-review/scripts/build-roadmap.mjs', 'ready.json',
     '.overdrive/evidence/roadmap-review/ready-reports/R1/index.html');
   write('plan.json', {format_version: '1.2', applyable: false, complete: false, resource_changes: []});
   for (const stack of ['reports-east', 'reports-west', 'reports-staging']) {

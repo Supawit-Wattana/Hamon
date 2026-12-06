@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
-const roadmap = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
+const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
 const refresh = fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url));
 const reviewPage = '.overdrive/review/index.html';
 const baseRule = {title: 'Verify delivery', applies: 'Before delivery', pass: '1/1 approvals or checks',
@@ -188,7 +188,7 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.approve();
   const workflowPath = '.overdrive/evidence/workflow/T1.json';
   const checks = '.overdrive/evidence/workflow/T1-checks.json';
-  const arch = fileURLToPath(new URL('../subskills/overdrive-review/scripts/build-architecture.mjs', import.meta.url));
+  const arch = fileURLToPath(new URL('../../overdrive-review/scripts/build-architecture.mjs', import.meta.url));
   f.write(workflowPath, f.record);
   assert.throws(() => f.run('approval', workflowPath), /Review UI.*Plan/i);
   f.write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['tests/**'], production_patterns: ['src/**']});

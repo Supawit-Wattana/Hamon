@@ -153,6 +153,30 @@ def path_exists(path):
     return path.exists() or path.is_symlink()
 
 
+def stage_name(name):
+    return isinstance(name, str) and re.fullmatch(r'overdrive-[a-z0-9]+(?:-[a-z0-9]+)*', name)
+
+
+def bundle_names(source):
+    manifest = source / 'bundle.json'
+    if not path_exists(manifest):
+        return [PACKAGE.name]
+    try:
+        if not stat.S_ISREG(manifest.lstat().st_mode):
+            raise ValueError()
+        stages = json.loads(manifest.read_text(encoding='utf-8'))
+        if (not isinstance(stages, list) or not stages or not all(map(stage_name, stages))
+                or len(set(stages)) != len(stages)):
+            raise ValueError()
+    except (OSError, ValueError, RecursionError):
+        raise RuntimeError(f'Invalid Overdrive bundle manifest: {manifest}') from None
+    return [PACKAGE.name, *stages]
+
+
+def bundle_identity(source):
+    return {name: fingerprint(source.parent / name) for name in bundle_names(source)}
+
+
 def read_receipt(package):
     path = package / RECEIPT
     try:
@@ -166,26 +190,48 @@ def read_receipt(package):
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, RecursionError):
         raise invalid from None
-    if not isinstance(data, dict) or data.get('format') != 'hamon-overdrive-v1':
+    if not isinstance(data, dict):
         raise invalid
-    identity = data.get('sha256')
-    if (not isinstance(identity, str) or len(identity) != 64
-            or any(char not in '0123456789abcdef' for char in identity)):
+    if data.get('format') == 'hamon-overdrive-v1':
+        identities = {PACKAGE.name: data.get('sha256')}
+    elif data.get('format') == 'hamon-overdrive-v2':
+        identities = data.get('skills')
+        if not isinstance(identities, dict) or PACKAGE.name not in identities:
+            raise invalid
+    else:
         raise invalid
-    return identity
+    for name, identity in identities.items():
+        if (name != PACKAGE.name and not stage_name(name)) or not (
+                isinstance(identity, str) and re.fullmatch(r'[0-9a-f]{64}', identity)):
+            raise invalid
+    return identities
 
 
-def write_receipt(path, identity):
+def write_receipt(path, identities):
+    receipt = ({'format': 'hamon-overdrive-v1', 'sha256': identities[PACKAGE.name]}
+               if len(identities) == 1 else {'format': 'hamon-overdrive-v2', 'skills': identities})
     with path.open('x', encoding='utf-8') as file:
-        json.dump({'format': 'hamon-overdrive-v1', 'sha256': identity}, file)
+        json.dump(receipt, file)
         file.write('\n')
 
 
-def matches_installation(target, identity):
+def matches_skill(directory, name, digest):
     try:
-        return fingerprint(target, installed=True) == identity
+        skill = directory / name
+        if name != PACKAGE.name and path_exists(skill / RECEIPT):
+            return False
+        return fingerprint(skill, installed=True) == digest
     except (OSError, RuntimeError):
         return False
+
+
+def matches_bundle(directory, identities):
+    try:
+        if set(bundle_names(directory / PACKAGE.name)) != identities.keys():
+            return False
+    except RuntimeError:
+        return False
+    return all(matches_skill(directory, name, digest) for name, digest in identities.items())
 
 
 def check_package(source, directory):
@@ -198,39 +244,74 @@ def check_package(source, directory):
     if installed is None:
         raise RuntimeError(f'Unmanaged Overdrive installation: {target}. '
                            'Use --upgrade with its exact original source to adopt it.')
-    if not matches_installation(target, installed):
+    if not matches_bundle(directory, installed):
         raise RuntimeError(f'Local changes prevent verifying {target}. Preserve them before upgrading.')
-    if installed != fingerprint(source):
+    if installed != bundle_identity(source):
         raise RuntimeError(f'Overdrive installation differs from the selected source: {target}. '
                            'Repeat with --upgrade in place of --check to update it.')
     print(f'Overdrive installation is current: {target}')
 
 
-def relocate_installation(target, previous, *, replacement=None):
-    operation = 'upgrade' if replacement is not None else 'uninstall'
-    purpose = 'backup' if replacement is not None else 'removal'
-    backup_dir = Path(tempfile.mkdtemp(prefix=f'.hamon-overdrive-{purpose}-', dir=target.parent))
-    backup = backup_dir / target.name
+def move_bundle(directory, previous, staged=None, expected=None):
+    operation = 'uninstall' if staged is None else 'upgrade' if previous else 'install'
+    purpose = 'removal' if staged is None else 'backup'
+    backup = (Path(tempfile.mkdtemp(prefix=f'.hamon-overdrive-{purpose}-', dir=directory.parent))
+              if previous else None)
+    moved = []
+    published = []
     try:
-        target.rename(backup)
-        if not matches_installation(backup, previous) or read_receipt(backup) != previous:
-            raise RuntimeError(f'The installation changed during {operation}: {target}')
-        if replacement is not None:
-            if path_exists(target):
-                raise RuntimeError(f'The destination appeared during {operation}: {target}')
-            replacement.rename(target)
+        if previous:
+            # Take the entrypoint offline first and publish its replacement last.
+            for name in sorted(previous, key=lambda name: name != PACKAGE.name):
+                (directory / name).rename(backup / name)
+                moved.append(name)
+            if not matches_bundle(backup, previous) or read_receipt(backup / PACKAGE.name) != previous:
+                raise RuntimeError(f'The installation changed during {operation}: {directory}')
+        if staged is not None:
+            for name in sorted(expected, key=lambda name: name == PACKAGE.name):
+                target = directory / name
+                if path_exists(target):
+                    raise RuntimeError(f'The destination appeared during {operation}: {target}')
+                (staged / name).rename(target)
+                published.append(name)
     except BaseException:
-        if path_exists(backup):
-            try:
+        try:
+            for name in reversed(published):
+                target = directory / name
+                if (not matches_skill(directory, name, expected[name]) or
+                        name == PACKAGE.name and read_receipt(target) != expected):
+                    raise OSError(f'The newly installed skill changed: {target}')
+                target.rename(staged / name)
+            for name in reversed(moved):
+                target = directory / name
                 if path_exists(target):
                     raise OSError(f'The restore destination is occupied: {target}')
-                backup.rename(target)
-            except OSError as error:
-                raise RuntimeError(f'Automatic rollback failed. The previous installation is at {backup}. '
-                                   f'{error}') from error
-        backup_dir.rmdir()
+                (backup / name).rename(target)
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(f'Automatic rollback failed in {directory}. Backup: {backup}. {error}') from error
+        if backup:
+            backup.rmdir()
         raise
     return backup
+
+
+def relocate_legacy_backups(directory):
+    moved = 0
+    for backup in directory.glob('.hamon-overdrive-backup-*'):
+        if backup.is_symlink() or not backup.is_dir():
+            continue
+        target = directory.parent / backup.name
+        try:
+            previous = read_receipt(backup / PACKAGE.name)
+            if (not previous or set(previous) != {item.name for item in backup.iterdir()}
+                    or not matches_bundle(backup, previous) or path_exists(target)):
+                raise RuntimeError('Preserve this backup before relocating it outside the skills directory.')
+            backup.rename(target)
+            moved += 1
+        except (OSError, RuntimeError) as error:
+            print(f'Hamon: Legacy backup retained at {backup}: {error}', file=sys.stderr)
+    if moved:
+        print(f'Moved {moved} verified rollback backups out of the skills directory to {directory.parent}.')
 
 
 @contextmanager
@@ -249,14 +330,14 @@ def package_lock(directory):
 def install_package(source, directory, *, upgrade=False):
     if source.parent.is_symlink():
         raise RuntimeError(f'Expected a direct skills directory: {source.parent}')
-    expected = fingerprint(source)
+    expected = bundle_identity(source)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / PACKAGE.name
     with package_lock(directory) as lock:
-        previous = None
+        previous = {}
         if path_exists(target):
             if not upgrade or target.is_symlink() or not target.is_dir():
-                if matches_installation(target, expected):
+                if matches_bundle(directory, expected):
                     print(f'Already installed: {target}')
                     return
                 raise RuntimeError(f'A different installation exists at {target}. Choose another destination or move it aside. '
@@ -265,40 +346,43 @@ def install_package(source, directory, *, upgrade=False):
                 raise RuntimeError(f'Cannot adopt the source checkout as an installation: {target}. Choose another destination.')
             previous = read_receipt(target)
             if previous is None:
-                if not matches_installation(target, expected):
+                if not matches_bundle(directory, expected):
                     raise RuntimeError(f'Cannot verify the existing installation at {target}. '
                                        'Rerun --upgrade with its exact original source to adopt it, '
                                        'or move it aside before installing the new version.')
-                # Publish a complete receipt without replacing any file that appeared meanwhile.
                 receipt = lock / RECEIPT
+                write_receipt(receipt, expected)
                 try:
-                    write_receipt(receipt, expected)
                     os.link(receipt, target / RECEIPT)
                 finally:
                     receipt.unlink(missing_ok=True)
                 print(f'Adopted unchanged Overdrive installation: {target}')
                 return
-            if not matches_installation(target, previous):
+            if not matches_bundle(directory, previous):
                 raise RuntimeError(f'Cannot upgrade {target}: local changes prevent verifying the installed package. '
                                    'Move it aside before installing the new version.')
             if previous == expected:
                 print(f'Already installed: {target}')
                 return
 
-        with tempfile.TemporaryDirectory(prefix='stage-', dir=lock) as temporary:
-            staged = Path(temporary) / PACKAGE.name
-            shutil.copytree(source, staged, symlinks=True, ignore=IGNORE)
-            if fingerprint(staged, installed=True) != expected:
+        for name in expected.keys() - previous.keys():
+            if path_exists(directory / name):
+                raise RuntimeError(f'A different installation exists at {directory / name}. Preserve it before installing Overdrive.')
+
+        with tempfile.TemporaryDirectory(prefix='.hamon-overdrive-stage-', dir=directory.parent) as temporary:
+            staged = Path(temporary)
+            for name in expected:
+                shutil.copytree(source.parent / name, staged / name, symlinks=True, ignore=IGNORE)
+            if not matches_bundle(staged, expected):
                 raise RuntimeError('The source package changed during installation. Run the installer again.')
-            write_receipt(staged / RECEIPT, expected)
-            if previous is not None:
-                backup = relocate_installation(target, previous, replacement=staged)
-                print(f'Upgraded Overdrive: {target}\nRollback backup: {backup}')
+            write_receipt(staged / PACKAGE.name / RECEIPT, expected)
+            backup = move_bundle(directory, previous, staged, expected)
+            if backup:
+                print(f'Upgraded Overdrive: {target}\nRollback backup: {backup / PACKAGE.name}')
             else:
-                if path_exists(target):
-                    raise RuntimeError(f'The destination appeared during installation: {target}')
-                staged.rename(target)
                 print(f'Installed Overdrive: {target}')
+            if len(expected) > 1:
+                relocate_legacy_backups(directory)
 
 
 def uninstall_package(directory):
@@ -315,16 +399,15 @@ def uninstall_package(directory):
         previous = read_receipt(target)
         if previous is None:
             raise RuntimeError(f'No Hamon install receipt at {target}. Move the installation aside to preserve its files.')
-        if not matches_installation(target, previous):
+        if not matches_bundle(directory, previous):
             raise RuntimeError(f'Cannot uninstall {target}: local changes prevent verifying the installed package. '
                                'Move the installation aside to preserve its files.')
 
-        removed = relocate_installation(target, previous)
+        removed = move_bundle(directory, previous)
         try:
             shutil.rmtree(removed)
-            removed.parent.rmdir()
         except OSError as error:
-            raise RuntimeError(f'Removed Overdrive from {target}. Cleanup failed at {removed.parent}: {error}') from error
+            raise RuntimeError(f'Removed Overdrive from {target}. Cleanup failed at {removed}: {error}') from error
         print(f'Uninstalled Overdrive: {target}')
 
 

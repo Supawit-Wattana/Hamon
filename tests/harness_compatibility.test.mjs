@@ -21,6 +21,8 @@ const claudeLoopback = process.env.OVERDRIVE_CLAUDE_NATIVE_WRITE === '1';
 const hermesPython = process.env.OVERDRIVE_HERMES_PYTHON;
 const scope = 'tests/new.txt';
 const patch = `*** Begin Patch\n*** Add File: ${scope}\n+fixture\n*** End Patch`;
+const skillNames = ['overdrive', 'overdrive-grind', 'overdrive-groom', 'overdrive-implement', 'overdrive-migrate',
+  'overdrive-plan', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup'];
 let scratch, project, fixtureHome, packagePath, baseline, isolated, claudeSettings;
 const execAsync = promisify(execFile);
 
@@ -73,43 +75,129 @@ function recordApproval(approved) {
   writeFileSync(join(project, '.overdrive', 'guardrail.json'), JSON.stringify(state));
 }
 
-test('a fresh project install includes the Overdrive entry point and its bundled subskills', () => {
-  assert.match(readFileSync(join(packagePath, 'SKILL.md'), 'utf8'), /^---\nname: overdrive\n/);
-  const subskills = join(packagePath, 'subskills');
-  const names = readdirSync(subskills).filter(name => existsSync(join(subskills, name, 'SKILL.md'))).sort();
-  assert.deepEqual(names, [
-    'overdrive-grind', 'overdrive-groom', 'overdrive-implement', 'overdrive-migrate',
-    'overdrive-plan', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup',
-  ]);
+test('a fresh project install includes the entrypoint and stage skills as siblings', () => {
+  const skillsRoot = dirname(packagePath);
+  const names = readdirSync(skillsRoot).filter(name => existsSync(join(skillsRoot, name, 'SKILL.md'))).sort();
+  assert.deepEqual(names, skillNames);
   for (const slug of names) {
-    const entry = join(subskills, slug, 'SKILL.md');
+    const entry = join(skillsRoot, slug, 'SKILL.md');
     assert.match(readFileSync(entry, 'utf8'), new RegExp(`^---\\nname: ${slug}\\n`));
   }
 });
 
+test('each installed sibling links to its worked example', () => {
+  const skillsRoot = dirname(packagePath);
+  for (const name of skillNames.filter(name => name !== 'overdrive')) {
+    const skill = join(skillsRoot, name);
+    const entrypoint = readFileSync(join(skill, 'SKILL.md'), 'utf8');
+    const example = name === 'overdrive-wizard' ? 'examples/codex-setup.md' : 'examples/csv-date-range.md';
+    assert.ok(entrypoint.includes(`(${example})`), `${name} should link to ${example}`);
+    assert.ok(readFileSync(join(skill, example), 'utf8').trim(), `${name}/${example}`);
+  }
+});
+
 test('installed command and checkpoint routes open the owning subskill', () => {
-  const router = join(packagePath, 'references', 'commands.md');
-  const rows = readFileSync(router, 'utf8').split('\n');
-  for (const [command, stage, skill, procedure] of [
-    ['groom', 'Groom', 'groom', 'grooming.md'],
-    ['grind', 'Grind', 'grind', 'grind.md'],
-    ['plan', 'Plan', 'plan', 'delivery.md'],
-    ['run', 'Implementation', 'implement', 'delivery.md'],
+  const references = join(packagePath, 'references');
+  const commandRows = readFileSync(join(references, 'commands.md'), 'utf8').split('\n');
+  const checkpointRows = readFileSync(join(references, 'resume.md'), 'utf8').split('\n');
+  for (const [command, stage, skill] of [
+    ['groom', 'Groom', 'groom'],
+    ['grind', 'Grind', 'grind'],
+    ['plan', 'Plan', 'plan'],
+    ['run', 'Implementation', 'implement'],
   ]) {
-    const target = `../subskills/overdrive-${skill}/SKILL.md`;
-    for (const prefix of [`| \`${command} `, `| ${stage} |`]) {
+    const target = `../../overdrive-${skill}/SKILL.md`;
+    for (const [rows, prefix] of [[commandRows, `| \`${command} `], [checkpointRows, `| ${stage} |`]]) {
       const row = rows.find(line => line.startsWith(prefix));
       assert.ok(row?.includes(`(${target})`), `${prefix} must link to ${target}`);
     }
-    const entry = join(dirname(router), target);
-    assert.ok(readFileSync(entry, 'utf8').includes(`(../../references/${procedure}#`));
-    assert.ok(existsSync(join(dirname(entry), '../../references', procedure)));
+    assert.ok(existsSync(join(references, target)));
+  }
+});
+
+test('installed review commands share one route table and select distinct Review modes', () => {
+  const commands = readFileSync(join(packagePath, 'references', 'commands.md'), 'utf8');
+  const review = join(dirname(packagePath), 'overdrive-review', 'SKILL.md');
+  const modes = readFileSync(review, 'utf8');
+  for (const [command, section] of [
+    ['review refresh', 'Refresh the page'],
+    ['review [task]', 'Inspect saved evidence'],
+  ]) {
+    const row = commands.split('\n').find(line => line.startsWith('| `' + command + '` |'));
+    assert.ok(row?.includes('(../../overdrive-review/SKILL.md#' + section.toLowerCase().replaceAll(' ', '-') + ')'), command);
+    assert.ok(modes.includes('## ' + section + '\n'), section);
+  }
+  const entrypoint = readFileSync(join(packagePath, 'SKILL.md'), 'utf8');
+  assert.ok(!entrypoint.includes('references/review-cli.md'), 'the entrypoint delegates Review routing to commands.md');
+});
+
+test('installed stage guides resolve from both the owning sibling and historical reference paths', () => {
+  const skillsRoot = dirname(packagePath);
+  for (const [owner, guide, heading, previous] of [
+    ['groom', 'grooming', 'Grillme', 'grooming'],
+    ['grind', 'grind-handoff', 'Save the handoff', 'grind'],
+    ['plan', 'test-design', 'Design and count tests', 'test-design'],
+    ['implement', 'implementation-evidence', 'Verify implementation exit', 'implementation-evidence'],
+    ['review', 'review-cli', 'Refresh the review page', 'review-cli'],
+    ['wizard', 'guardrail-setup', 'Register in your harness', 'guardrail-setup'],
+  ]) {
+    const anchor = heading.toLowerCase().replaceAll(' ', '-');
+    const target = `references/${guide}.md`;
+    const sibling = join(skillsRoot, `overdrive-${owner}`);
+    const entrypoint = readFileSync(join(sibling, 'SKILL.md'), 'utf8');
+    const guideText = readFileSync(join(sibling, target), 'utf8');
+    const historical = readFileSync(join(packagePath, 'references', `${previous}.md`), 'utf8');
+    const headingPattern = new RegExp(`^#{1,6} ${heading}$`, 'm');
+    assert.match(entrypoint, new RegExp(`\\(${target.replace('.', '\\.')}[)#]`), owner);
+    assert.match(guideText, headingPattern, target);
+    assert.match(historical, headingPattern, previous);
+    assert.ok(historical.includes(`(../../overdrive-${owner}/${target}#${anchor})`), previous);
+  }
+});
+
+test('workspace inspection leaves an existing Grind hold and its evidence untouched', () => {
+  const cwd = join(scratch, 'context with an active task');
+  const nested = join(cwd, 'docs');
+  const workspace = join(cwd, '.overdrive');
+  mkdirSync(nested, {recursive: true});
+  run('git', ['init', '--quiet', '--template='], {cwd});
+  const helper = join(packagePath, 'scripts', 'workspace.mjs');
+  run(process.execPath, [helper, 'prepare'], {cwd});
+  const task = join(workspace, 'tasks', 'CSV.json');
+  const hold = JSON.stringify({schemaVersion: 3, stage: 'grind', status: 'paused', owner: 'Reports owner',
+    next: 'Confirm UTC precision', blocker: 'The date boundary affects card readiness',
+    recovery: {stage: 'groom', rule: 'Date precision', condition: 'Owner confirms UTC precision'}});
+  writeFileSync(task, hold);
+  const entries = () => readdirSync(workspace, {recursive: true}).sort();
+  const before = entries();
+  const inspect = dir => JSON.parse(run(process.execPath, [helper, 'inspect'], {cwd: dir}));
+  const rootResult = inspect(cwd);
+  assert.equal(rootResult.workdir, realpathSync(cwd));
+  assert.equal(rootResult.version.status, 'legacy');
+  assert.deepEqual(inspect(nested), rootResult);
+  assert.deepEqual(entries(), before);
+  assert.equal(readFileSync(task, 'utf8'), hold);
+});
+
+test('every installed sibling skill links directly to its packaged recipes', () => {
+  const skillsRoot = dirname(packagePath);
+  for (const slug of skillNames.filter(name => name !== 'overdrive')) {
+    const skill = join(skillsRoot, slug);
+    const entrypoint = readFileSync(join(skill, 'SKILL.md'), 'utf8');
+    const recipeDir = 'references/recipes';
+    const links = [...entrypoint.matchAll(/\]\((references\/recipes\/[a-z0-9-]+\.md)(?:#[^)]+)?\)/g)]
+      .map(([, path]) => path.slice(recipeDir.length + 1));
+    assert.ok(links.length, `${slug} must link to a recipe`);
+    assert.deepEqual([...new Set(links)].sort(), readdirSync(join(skill, recipeDir)).sort(), slug);
+    for (const recipe of links) {
+      assert.ok(readFileSync(join(skill, recipeDir, recipe), 'utf8').trim(), `${slug}/${recipe}`);
+    }
   }
 });
 
 test('a fresh project install includes the Wizard delegation inventory and consent path', () => {
   const wizard = join(packagePath, 'scripts', 'wizard-agents.mjs');
-  const reference = join(packagePath, 'subskills', 'overdrive-wizard', 'references', 'multi-agent-setup.md');
+  const reference = join(dirname(packagePath), 'overdrive-wizard', 'references', 'multi-agent-setup.md');
   assert.match(readFileSync(reference, 'utf8'), /Enable the playbook/);
   const args = ['--agent', 'codex'];
   const inventory = JSON.parse(run(process.execPath, [wizard, 'inspect', ...args]));
@@ -150,7 +238,7 @@ test('the installed Wizard diagnoses its own package and finds the bundled walkt
   assert.equal(result.skill.installation, 'receipt-present');
   assert.deepEqual(result.skill.missingOrInvalid, []);
   assert.equal(result.registration.enforcement, 'unverified');
-  const guide = join(packagePath, 'subskills', 'overdrive-wizard', 'references', 'doctor-walkthrough.md');
+  const guide = join(dirname(packagePath), 'overdrive-wizard', 'references', 'doctor-walkthrough.md');
   assert.match(readFileSync(guide, 'utf8'), /^## Walkthrough$/m);
 });
 
@@ -279,7 +367,9 @@ console.log(JSON.stringify({skills, diagnostics}));
 `], {cwd});
   const { skills, diagnostics } = JSON.parse(output);
   assert.deepEqual(diagnostics, []);
-  assert.ok(skills.some(skill => skill.name === 'overdrive' && skill.filePath === join(cwd, '.pi/skills/overdrive/SKILL.md')));
+  for (const name of skillNames) {
+    assert.ok(skills.some(skill => skill.name === name && skill.filePath === join(cwd, '.pi', 'skills', name, 'SKILL.md')), name);
+  }
 });
 
 test('native oh-my-pi discovers project skills and enforces the guardrail through built-in write', {
@@ -290,7 +380,9 @@ test('native oh-my-pi discovers project skills and enforces the guardrail throug
   const ompSkill = join(skillsRoot, 'overdrive');
   const output = run(bunBin, [join(ompPackage, 'dist', 'cli.js'), 'skill', 'list', project, '--json']);
   const { skills } = JSON.parse(output);
-  assert.ok(skills.some(skill => skill.filePath === join(ompSkill, 'SKILL.md') && skill.name === 'overdrive'));
+  for (const name of skillNames) {
+    assert.ok(skills.some(skill => skill.filePath === join(skillsRoot, name, 'SKILL.md') && skill.name === name), name);
+  }
   recordApproval(false);
   const script = join(scratch, 'omp-write.mjs');
   writeFileSync(script, `
@@ -343,7 +435,7 @@ print(json.dumps([skill['name'] for skill in json.loads(skills_list())['skills']
 `;
   const env = { ...isolated, HERMES_HOME: profile, PYTHONPATH: process.env.PYTHONPATH ?? '' };
   const names = JSON.parse(run(hermesPython, ['-B', '-c', listSkills], { cwd, env }));
-  assert.ok(names.includes('overdrive'));
+  for (const name of skillNames) assert.ok(names.includes(name), name);
 });
 
 test('the oh-my-hermes package is discovered and enforced by a native Hermes worker profile', {
@@ -392,7 +484,7 @@ print('OVERDRIVE_RESULTS=' + json.dumps({'skills': skills, 'blocked': blocked, '
   const output = result.split('\n').find(line => line.startsWith(prefix));
   assert.ok(output, result);
   const { skills, blocked, allowed } = JSON.parse(output.slice(prefix.length));
-  assert.ok(skills.includes('overdrive'));
+  for (const name of skillNames) assert.ok(skills.includes(name), name);
   assert.match(blocked.error, /^Overdrive: .*activate the approved task/i);
   assert.equal(existsSync(join(workingDirectory, 'native.txt')), false);
   assert.equal(allowed.error, undefined);
@@ -429,7 +521,7 @@ test('native Claude Code discovers the registered project skills through its std
   const reply = events.find(event => event.response?.request_id === initialize.request_id);
   assert.equal(reply?.response.subtype, 'success');
   const names = reply.response.response.commands.map(command => command.name);
-  assert.ok(names.includes('overdrive'));
+  for (const name of skillNames) assert.ok(names.includes(name), name);
 });
 
 function mockClaudeMessage(model, toolInput, done) {
@@ -547,7 +639,9 @@ async function codexCatalog(t, codexHome, trust = false) {
   }
   assert.equal(results.size, trust ? 5 : 3, stderr);
   const skills = results.get(2).data.flatMap(item => item.skills);
-  assert.ok(skills.some(skill => skill.name === 'overdrive' && skill.path === join(packagePath, 'SKILL.md')));
+  for (const name of skillNames) {
+    assert.ok(skills.some(skill => skill.name === name && skill.path === join(dirname(packagePath), name, 'SKILL.md')), name);
+  }
   if (trust) {
     const hooks = results.get(5).data.flatMap(item => item.hooks);
     assert.equal(hooks.find(item => item.sourcePath === hooksPath)?.trustStatus, 'trusted');

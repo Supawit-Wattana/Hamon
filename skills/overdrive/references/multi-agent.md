@@ -2,13 +2,13 @@
 
 Use `$overdrive multi-agent <request>` or explicit user authorization to delegate an Overdrive task. Route a named command such as `run <task>` or `resume <task>` through the [command table](commands.md). Route a plain-language request through [default dispatch](commands.md#dispatch-the-default-workflow). The selected command sets the scope, write permissions, and stopping point.
 
-Use [Wizard multi-agent inspection](../subskills/overdrive-wizard/references/multi-agent-setup.md#inspect-delegation) for the actual harness and profile. A matching binding records a saved opt-in for this worktree. Explicit user requests still support one-off delegation without a saved binding. Verify active tools and the worker's execution environment before relying on them.
+Use [Wizard multi-agent inspection](../../overdrive-wizard/references/multi-agent-setup.md#inspect-delegation) for the actual harness and profile. A matching binding records a saved opt-in for this worktree. Explicit user requests still support one-off delegation without a saved binding. Verify active tools and the worker's execution environment before relying on them.
 
 ## Coordinate the next stage
 
-1. The coordinating agent resolves the active worktree and task, reads the [checkpoint summary](commands.md#inspect-or-resume-a-task) for existing work, and checks the exact governing roadmap, plan, and evidence required at the current stage. It owns task routing, checkpoint updates, gate records, the shared Review UI, and the authorized Git handoff. The workspace owner and designated reviewers supply required human decisions.
+1. The coordinating agent resolves the active worktree and task, reads the [checkpoint summary](resume.md#inspect-or-resume-a-task) for existing work, and checks the exact governing roadmap, plan, and evidence required at the current stage. It owns task routing, checkpoint updates, gate records, the shared Review UI, and the authorized Git handoff. The workspace owner and designated reviewers supply required human decisions.
 2. Use the fewest specialists needed and the selected harness's observed native delegation tool. The coordinating agent can work directly when delegation is unavailable. If a required independent reviewer is unavailable, follow the roadmap's missing-evidence route. If no route is recorded, keep the gate open and route the decision to the workspace owner.
-3. Parallelize independent read-only work on stable evidence. Keep one writer per worktree and serialize work that changes a shared candidate or its evidence. Use separate worktrees only within the approved task scopes and guardrail policy. Verify required hook coverage in the executing worker's environment before assigning edits. [Harness verification](../subskills/overdrive-wizard/SKILL.md#inspect-the-executing-environment)
+3. Parallelize independent read-only work on stable evidence. Keep one writer per worktree and serialize work that changes a shared candidate or its evidence. Use separate worktrees only within the approved task scopes and guardrail policy. Verify required hook coverage in the executing worker's environment before assigning edits. [Harness verification](../../overdrive-wizard/SKILL.md#inspect-the-executing-environment)
 
 | Stage | Specialist work and output |
 |---|---|

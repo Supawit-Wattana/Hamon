@@ -5,6 +5,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { sha256, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
 import { executionScope, harnessName } from './wizard-scope.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const bindingDirectory = '.overdrive/multi-agent';
 
@@ -97,6 +98,7 @@ async function enable(root, filename, binding) {
   const path = bindingDirectory + '/' + filename;
   if (status === 'conflict') throw new Error('Binding conflict at ' + path);
   if (status === 'enabled') return;
+  await requireWritableWorkspace(root);
   const parent = await directories(root, bindingDirectory, true);
   const destination = join(parent, filename);
   const temp = await mkdtemp(join(parent, '.wizard-'));

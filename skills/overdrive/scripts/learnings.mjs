@@ -3,6 +3,7 @@ import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { assertText, readRepoFile, repoJson, repoPath, sha256, verifyProof, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const path = '.overdrive/learnings.md';
 const marker = '<!-- overdrive-learning ';
@@ -87,6 +88,7 @@ function preview(root, notes, entry) {
 }
 
 async function save(root, entry) {
+  await requireWritableWorkspace(root);
   const folder = await directories(root, '.overdrive', true);
   const lock = join(folder, '.learnings-lock');
   try { await mkdir(lock); }

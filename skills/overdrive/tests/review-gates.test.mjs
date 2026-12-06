@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 
 const workflow = new URL('../scripts/workflow.mjs', import.meta.url);
-const buildRoadmap = new URL('../subskills/overdrive-review/scripts/build-roadmap.mjs', import.meta.url);
+const buildRoadmap = new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url);
 const refresh = new URL('../scripts/workspace-review.mjs', import.meta.url);
+const wizardDoctor = new URL('../scripts/wizard-doctor.mjs', import.meta.url);
 const guardrail = fileURLToPath(new URL('../hooks/guardrail.py', import.meta.url));
 const path = '.overdrive/evidence/workflow/T1.json';
 const revisedPath = '.overdrive/evidence/workflow/T1-P2.json';
@@ -83,7 +84,8 @@ function fixture(t, {git = true} = {}) {
   const read = path => readFileSync(join(cwd, path), 'utf8');
   const exists = path => existsSync(join(cwd, path));
   const remove = path => rmSync(join(cwd, path), {recursive: true});
-  return {run, update, terms, write, read, exists, remove, task, draft, accept, approve, checkpoint, view, attemptEdit};
+  const doctor = id => JSON.parse(node(wizardDoctor, '--task', id));
+  return {run, update, terms, write, read, exists, remove, task, draft, accept, approve, checkpoint, view, attemptEdit, doctor};
 }
 
 test('CLI publishes a JSON roadmap and plan that the viewer and approval proof both read', t => {
@@ -120,6 +122,61 @@ test('CLI publishes a JSON roadmap and plan that the viewer and approval proof b
   assert.equal(f.view().plan[0].status, 'Approved');
   f.write('plan-input.json', {...draft, expected: f.run('proof', saved.path).sha256});
   assert.throws(() => f.update('plan', 'plan-input.json'), /already approved/i);
+});
+
+test('roadmap recorder reuses a metadata-only revision and records a change and its reversal', t => {
+  const f = fixture(t);
+  const model = {title: 'CSV export', summary: 'Add CSV date range', state: 'proposed',
+    git: {endpoint: 'local worktree', state: 'agreed'}, scope: {in: ['Date ranges'], out: []},
+    tasks: [f.task('T1', {acceptance: ['Include the UTC end date']})], decisions: [],
+    gates: {approve: [rule], quality: [rule]}};
+  const record = (version, candidate = model) => {
+    f.write('roadmap-input.json', {...candidate, version, revisionDate: '2026-12-0' + version.at(-1)});
+    return f.update('roadmap', 'reports', 'draft-1', 'roadmap-input.json');
+  };
+  const first = record('R1');
+  const reused = record('R2');
+  assert.equal(reused.reused, true);
+  assert.deepEqual(reused.artifact, first.artifact);
+  assert.equal(reused.href, first.href);
+  assert.equal(f.exists('.overdrive/evidence/roadmap-review/reports/R2-draft-1'), false);
+  const changed = record('R2', {...model, tasks: [{...model.tasks[0], acceptance: ['Exclude the UTC end date']}]});
+  const reverted = record('R3');
+  assert.equal(changed.reused, false);
+  assert.equal(reverted.reused, false);
+  assert.deepEqual(f.view().roadmap.map(item => item.version), ['R3', 'R2', 'R1']);
+});
+
+test('plan recorder reuses the saved plan and creates a revision for changed terms', t => {
+  const f = fixture(t);
+  const roadmap = JSON.parse(f.read(f.accept(f.draft('R1', 1)).path));
+  const draft = {expected: null, document: [{heading: 'Behavior', body: 'Include the UTC end date.'}],
+    record: {schemaVersion: 5, task: 'T1', roadmap, inventory: f.run('capture', 'scope.json'),
+      plan: {id: 'P1', endpoint: 'local worktree', scope: ['docs']},
+      quality: {checks: ['review'], verifiers: {review: {reviewer: 'Owner'}},
+        testPaths: [], productionPaths: [], nonCodePaths: ['docs']}}};
+  const save = () => {
+    f.write('plan-input.json', draft);
+    return f.update('plan', 'plan-input.json');
+  };
+  const first = save();
+  f.write('decision.json', {by: 'Owner', reference: 'Plan accepted', sha256: first.source.sha256,
+    roadmapSha256: roadmap.source.sha256, termsSha256: first.termsSha256});
+  f.run('plan-approve', first.path, 'decision.json');
+  draft.record.plan.id = 'P2';
+  draft.record.plan.paperOnly = false;
+  const reused = save();
+  assert.equal(reused.reused, true);
+  assert.equal(reused.href, first.href);
+  assert.equal(f.exists(revisedPath), false);
+  assert.equal(f.view().plan[0].status, 'Approved');
+  draft.record.quality.verifiers.review.reviewer = 'Delivery owner';
+  const changed = save();
+  assert.equal(changed.path, revisedPath);
+  draft.expected = changed.expected;
+  draft.document[0].body = 'Include the UTC end date.  ';
+  assert.equal(save().reused, true);
+  assert.deepEqual(f.view().plan.map(item => item.version), ['P2', 'P1']);
 });
 
 test('JSON checkpoint promotion exports local Markdown and preserves legacy source bytes', t => {
@@ -214,10 +271,18 @@ test('paper-only CSV cards refine through Grind and reopen Groom while the saved
     recovery: {stage: 'groom', rule: 'Date precision', condition: 'Owner confirms UTC precision'}};
   assert.equal(save('grind', {roadmapDraft: blocked}, hold).stage, 'grind');
   assert.throws(() => save('groom', {roadmapDraft: blocked}, hold), /backward/i);
+  f.write('.overdrive/scratch/.gitignore', '*\n');
   const {task} = f.run('checkpoint', 'T1');
-  assert.equal(task.recovery.stage, 'groom');
+  const heldState = ({stage, status, owner, next, blocker, recovery}) => ({stage, status, owner, next, blocker, recovery});
+  const expectedHold = {stage: 'grind', ...hold};
+  assert.deepEqual(heldState(task), expectedHold);
+  assert.deepEqual(heldState(f.run('checkpoint').task), expectedHold);
   const review = f.view();
-  assert.equal(review.currentTask.stage, 'grind');
+  assert.deepEqual(heldState(review.currentTask), expectedHold);
+  const doctor = f.doctor('T1');
+  assert.deepEqual(heldState(doctor.checkpoint.task), expectedHold);
+  assert.equal(doctor.next.owner, hold.owner);
+  assert.equal(doctor.next.message, hold.next);
   assert.equal(review.roadmap.find(item => item.version === 'R2' && item.id === blocked.path).reviewReady, false);
   const region = review.roadmap.find(item => item.version === 'R2').nodes.find(node => node.id === 'T3');
   assert.equal(region.coarseCard, 'T1');
@@ -264,7 +329,7 @@ test('an amended live checkpoint keeps an earlier handoff historical', t => {
   f.write('checks.json', [{...check, source: f.run('proof', check.reference)}]);
   const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
   f.write(handoff, {workflow: path, candidate, checks: 'checks.json'});
-  const amendment = f.accept(f.draft('R2', 1));
+  const amendment = f.accept(f.draft('R2', 1, [f.task('T1', {acceptance: ['Verify reports use UTC']})]));
   f.checkpoint({schemaVersion: 2, workflow: path, candidate, stage: 'handoff', status: 'paused', roadmap: amendment,
     owner: 'Owner', next: 'Approve a plan for R2', blocker: 'R2 changes delivery terms'});
   assert.equal(f.run('handoff', handoff).completed, true);
@@ -483,7 +548,7 @@ test('plan history keeps one current verified approval when a task adopts an ame
 test('an owner selection resolves only the exact set of ambiguous verified revisions', t => {
   const f = fixture(t, {git: false});
   const first = f.draft('PilotA', 1);
-  const second = f.draft('PilotB', 1);
+  const second = f.draft('PilotB', 1, [f.task('T1', {acceptance: ['Verify pilot B']})]);
   f.accept(first);
   f.accept(second);
   const states = () => Object.fromEntries(f.view().roadmap.map(item => [item.version, item.approvalState]));
@@ -493,7 +558,7 @@ test('an owner selection resolves only the exact set of ambiguous verified revis
     reference: 'Confirmed PilotA for current review', candidates: [first.artifact, second.artifact]};
   f.write('.overdrive/evidence/review-approval-selections.json', [selection]);
   assert.deepEqual(states(), {PilotA: 'current', PilotB: 'previous'});
-  const third = f.draft('PilotC', 1);
+  const third = f.draft('PilotC', 1, [f.task('T1', {acceptance: ['Verify pilot C']})]);
   f.accept(third);
   assert.deepEqual(states(), {PilotA: 'conflict', PilotB: 'conflict', PilotC: 'conflict'});
 });
@@ -516,7 +581,7 @@ test('accepted amendment scope binds the checkpoint until the amended plan is ap
   assert.equal(f.run('approval', path).plan, 'P1');
   f.run('activate', path);
   assert.notEqual(f.attemptEdit().hookSpecificOutput?.permissionDecision, 'deny');
-  const road = f.draft('R2', 1);
+  const road = f.draft('R2', 1, [f.task('T1', {acceptance: ['Verify reports use UTC']})]);
   const acceptance = f.accept(road);
   assert.equal(f.run('approval', path).plan, 'P1');
   f.checkpoint({workflow: path, roadmap: acceptance, stage: 'plan'});
@@ -526,6 +591,55 @@ test('accepted amendment scope binds the checkpoint until the amended plan is ap
   f.approve(road, revisedPath);
   f.checkpoint({workflow: revisedPath, roadmap: acceptance});
   assert.equal(f.run('approval', revisedPath).plan, 'P2');
+});
+
+test('a requested CSV scope amendment holds Implementation until the exact replacement plan is approved', t => {
+  const f = fixture(t);
+  const old = f.draft('R1', 1, [f.task('T1', {acceptance: ['Include the UTC end date']})]);
+  const oldAcceptance = f.accept(old);
+  f.approve(old);
+  const originalPlan = f.read(path);
+  const scope = {schemaVersion: 3, stage: 'implementation', workflow: path, roadmap: oldAcceptance};
+  f.checkpoint({...scope, status: 'in-progress'});
+  f.run('activate', path);
+  assert.notEqual(f.attemptEdit().hookSpecificOutput?.permissionDecision, 'deny');
+
+  let checkpointPath = '.overdrive/tasks/T1.md';
+  function save(checkpoint) {
+    f.write('checkpoint.json', {expected: f.run('proof', checkpointPath).sha256, checkpoint});
+    const saved = f.update('checkpoint', 'T1', 'checkpoint.json').checkpoint;
+    checkpointPath = saved.path;
+    return saved;
+  }
+  const hold = {status: 'paused', owner: 'Owner', next: 'Accept the corrected roadmap and approve the new plan',
+    blocker: 'The requested exclusive end date differs from the accepted criterion',
+    recovery: {stage: 'groom', rule: 'CSV end-date semantics', condition: 'Bind the accepted amendment and exact approved plan'}};
+  const paused = save({...scope, ...hold});
+  assert.equal(paused.stage, 'implementation');
+  assert.equal(paused.recovery.stage, 'groom');
+  assert.match(f.attemptEdit().hookSpecificOutput.permissionDecisionReason, /paused/i);
+
+  const corrected = f.draft('R2', 1, [f.task('T1', {acceptance: ['Exclude the UTC end date']})]);
+  const roadmap = f.accept(corrected);
+  const replanning = save({...scope, ...hold, roadmap, recovery: {...hold.recovery, stage: 'plan'}});
+  assert.equal(replanning.stage, 'implementation');
+  assert.equal(replanning.status, 'paused');
+  assert.throws(() => save({...scope, roadmap, status: 'in-progress'}), /resolution/i);
+  assert.match(f.attemptEdit().hookSpecificOutput.permissionDecisionReason, /approved plan for roadmap R2/i);
+
+  f.approve(corrected, revisedPath);
+  const resolution = '.overdrive/evidence/recovery/csv-end-date.json';
+  f.write(resolution, {task: 'T1', checkpointSha256: f.run('proof', checkpointPath).sha256,
+    outcome: 'resolved', by: 'Owner', reference: 'Accepted and approved the exclusive UTC end date'});
+  const resumed = save({...scope, roadmap, workflow: revisedPath, status: 'in-progress',
+    resolution: f.run('proof', resolution)});
+  assert.equal(resumed.stage, 'implementation');
+  assert.equal(f.run('approval', revisedPath).plan, 'P2');
+  assert.equal(f.read(path), originalPlan);
+  assert.equal(f.attemptEdit().hookSpecificOutput.permissionDecision, 'deny');
+  f.run('release', path);
+  f.run('activate', revisedPath);
+  assert.notEqual(f.attemptEdit().hookSpecificOutput?.permissionDecision, 'deny');
 });
 
 test('checkpoint lists ready tasks without saved checkpoints and leaves unresolved dependencies out', t => {

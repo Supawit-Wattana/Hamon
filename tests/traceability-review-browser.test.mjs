@@ -42,7 +42,7 @@ test('the delivery trace keeps requirements and delivery evidence on the selecte
     write(source, ['# Reports', '```overdrive-roadmap', JSON.stringify(model), '```'].join('\n'));
     const sourceProof = proof(cwd, source);
     write('roadmap-input.json', {sourceProof});
-    run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'roadmap-input.json', roadmapArtifact(version));
+    run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap-input.json', roadmapArtifact(version));
     return sourceProof;
   }
   const source = saveRoadmap('R1', criterion);
@@ -84,13 +84,13 @@ test('the delivery trace keeps requirements and delivery evidence on the selecte
       {id: 'code', kind: 'file', title: 'CSV implementation', summary: 'Writes CSV', path: scope[0], component: 'exporter'}],
     edges: [], entryPoints: ['code'], coverage: []};
   write('map.json', map);
-  run('subskills/overdrive-review/scripts/build-architecture.mjs', '--implementation', 'map.json');
+  run('../overdrive-review/scripts/build-architecture.mjs', '--implementation', 'map.json');
   write('state.json', {format_version: '1.0', values: {root_module: {resources: [{address: 'fixture_bucket.reports'}]}}});
   run('scripts/infrastructure-evidence.mjs', '--stack', 'reports', '--revision', 'I0', '--state', 'state.json',
     '--workflow', workflow);
   write(scope[0], 'export const useDates = true;\n');
   write('candidate-map.json', {...map, title: 'CSV candidate', changes: [{path: scope[0], status: 'modified'}]});
-  run('subskills/overdrive-review/scripts/build-architecture.mjs', 'candidate-map.json',
+  run('../overdrive-review/scripts/build-architecture.mjs', 'candidate-map.json',
     '.overdrive/evidence/architecture-review/' + task + '/C1/index.html');
   run('scripts/infrastructure-evidence.mjs', '--stack', 'reports', '--revision', 'I1', '--state', 'state.json',
     '--workflow', workflow);

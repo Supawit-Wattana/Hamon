@@ -4,26 +4,36 @@
 
 Use the active Git worktree root, or the selected project directory before Git exists. Store durable evidence under `.overdrive/evidence/` and use `.overdrive/tasks/<task-id>.json` for live checkpoints. Keep the Mermaid diagram in the roadmap JSON. Preserve legacy Markdown sources referenced by existing proofs.
 
-Use `.overdrive/scratch/` for temporary inputs and commands, with separate subdirectories for concurrent tasks. Run repo commands from the appropriate workdir. Keep scratch, active `.overdrive/guardrail.json`, and the generated [review page](workspace-review.md) out of commits. Preserve frozen snapshots, workflow receipts, and their evidence links under `.overdrive/evidence/`.
+Use `.overdrive/scratch/` for temporary inputs and commands, with separate subdirectories for concurrent tasks. Run repo commands from the appropriate workdir. Keep scratch, active `.overdrive/guardrail.json`, and the generated [review page](../../overdrive-review/references/workspace-review.md) out of commits. Preserve frozen snapshots, workflow receipts, and their evidence links under `.overdrive/evidence/`.
 
 ## Naming
 
-- **Short SHA-256 suffix.** For each ID newly assigned by Overdrive, append `-` and the first 12 uppercase hexadecimal characters of a SHA-256 digest. Hash a stable creation key, such as the parent ID and revision number or an existing source reference. Use a fresh UUID as the key when there is no stable source. Check the full ID for case-insensitive collisions within its scope. If another record uses it, choose a distinct creation key and recompute the suffix. Preserve the assigned spelling across edits, draft rounds, resumes, and migrations. Preserve existing Overdrive IDs and identifiers supplied by external systems.
-- **Task IDs.** Assign an ID during grooming or when adopting a task that has none. Use a filename-safe source ID such as `PAY-42` or a short outcome phrase as the prefix. Uppercase ASCII letters, replace each run of other characters with `-`, and trim leading and trailing hyphens. For a title in another script, use a short romanized phrase. For example, `REPORT-CSV-EXPORT-A3AAACA5B556` uses `REPORT-CSV-EXPORT` as the prefix and `report-csv-export` as the creation key. Keep external references in the task record.
-- **Records and artifacts.** Use the exact task ID in `<task-id>.json` and task-specific snapshot paths. Use a shared basename for the workflow receipt and its matching `-checks.json` and `-handoff.json` receipts. Use the task ID for the initial plan and `<TASK-ID>-<PLAN-ID>` for an amendment. Keep earlier receipts at their saved paths. [Evidence layout](workflow-evidence.md) · [Snapshot paths](workspace-review.md)
+- **New IDs.** Run the package helper from the project or Git worktree root. It prints an ID with the first 12 uppercase hexadecimal characters of a SHA-256 digest. Pass a stable creation key, such as a source reference or the parent ID and revision number. Omit `--key` to use a fresh UUID when there is no stable source. The helper checks the full ID case-insensitively in its scope and hashes a distinct key if the result is occupied. Pass repeatable `--used ID` options for IDs already assigned in the same scope whose records have yet to be saved.
+- **Task IDs.** Use the `task` mode during grooming or adoption when a task has no ID. The helper uppercases ASCII letters and turns runs of other characters into hyphen separators. Use a source reference such as `PAY-42`, a short outcome phrase, or a romanized phrase for a title in another script. Task IDs are scoped to the workspace, including saved cards and checkpoints. Keep external references in the task record.
+- **Version and document IDs.** Use `roadmap` for `version` in the canonical roadmap and `plan` for `record.plan.id` in the workflow request. The helper checks versions within the named roadmap stream or task. For document or topic IDs, use `scoped` and pass every assigned ID in the relevant scope with `--used`.
+- **Existing IDs.** Carry an assigned or externally supplied ID forward with its saved spelling across edits, draft rounds, resumes, and migrations.
+- **Records and artifacts.** Use the exact task ID in `<task-id>.json` and task-specific snapshot paths. Use a shared basename for the workflow receipt and its matching `-checks.json` and `-handoff.json` receipts. Use the task ID for the initial plan and `<TASK-ID>-<PLAN-ID>` for an amendment. Keep earlier receipts at their saved paths. [Evidence layout](workflow-evidence.md) · [Snapshot paths](../../overdrive-review/references/workspace-review.md)
 - **Repository changes.** Follow the project's naming conventions for source files, symbols, tests, and Git refs. Use nearby code as a guide when conventions are implicit. Include planned renames and affected paths in the approved scope.
+
+```sh
+id_helper="<installed-overdrive>/scripts/generate-id.mjs"
+node "$id_helper" task "Report CSV export" --key report-csv-export
+node "$id_helper" roadmap reports R1 --key reports:coarse:1
+node "$id_helper" plan "$task" P1 --key "${task}:plan:1"
+node "$id_helper" scoped CSV-DATE-CASE --key csv-date:invalid-range --used "$previous_case"
+```
 
 ## Draft and approved versions
 
-Start with roadmap prefix `R1` and plan prefix `P1`, each with its SHA-256 suffix, unless the project has a version scheme. While a version awaits approval, keep its full version ID. Publish a new roadmap round or update the draft plan through the CLI and ask for approval of the exact new proof.
+Generate new versions with the [ID helper](#naming). Start with roadmap prefix `R1` and plan prefix `P1` unless the project has a version scheme. While a version awaits approval, keep its full version ID. Save a changed roadmap round or update the draft plan through the CLI. Use the returned proof for any approval still due. When the recorder reuses a revision, use its saved link and decision. [Revision rules](../../overdrive-review/references/workspace-review.md#save-a-changed-revision)
 
-Advance the version ID only when proposing a change to a previously approved version. For example, preserve approved `R1` and `P1`, then draft `R2` and `P2` in separate JSON records when each needs an amendment. Apply the new terms after the human accepts the exact evidence. When a task adopts a roadmap amendment, bind the checkpoint to its acceptance proof. If it needs a new plan, hold the saved stage for Approve. [Approval evidence](workflow-evidence.md#roadmap-review-and-approve)
+Generate a separate roadmap version for the first refinement of a coarse draft, for promotion into delivery, or for an amendment to an accepted version. Generate a new plan version for any amendment to an approved plan. Apply the new terms after the human accepts the exact evidence. When a task adopts a roadmap amendment, bind the checkpoint to its acceptance proof. If it needs a new plan, hold the saved stage for Approve. [Approval evidence](approval-evidence.md#roadmap-review-and-approve)
 
 ## Roadmap order
 
 Review orders each roadmap stream newest first. Standard revisions use the numeric `R<number>` prefix, including legacy revisions without a suffix. Custom IDs use the recorded revision date. Within each revision, present tasks in dependency order. Acceptance of the exact version establishes the governing roadmap for delivery.
 
-For an existing `.overdrive/roadmap.md` history, keep the newest entry first. If reordering a legacy file, move approved sections with markers and contents intact and recheck their [proofs](workflow-evidence.md#roadmap-review-and-approve). Preserve whole-file proofs at their original paths.
+For an existing `.overdrive/roadmap.md` history, keep the newest entry first. If reordering a legacy file, move approved sections with markers and contents intact and recheck their [proofs](approval-evidence.md#roadmap-review-and-approve). Preserve whole-file proofs at their original paths.
 
 ## Context sources
 
@@ -40,7 +50,7 @@ For example, a task record could include these entries.
 
 Refresh the section when relevant context changes during an authorized task update, including pause or handoff. For existing tasks, add it at the next such update. Preserve any source covered by whole-file approval and use the existing revision process when its contents need to change. Route changes to approved requirements or terms through their owning review. [Draft and approved versions](#draft-and-approved-versions)
 
-On a writable `groom`, `plan`, or `resume`, check for a [saved grind handoff](grind.md#save-the-handoff) linked from the task or named by its ID. Reuse evidence for the current version and link relevant findings here.
+On a writable `groom`, `plan`, or `resume`, check for a [saved grind handoff](../../overdrive-grind/references/grind-handoff.md#save-the-handoff) linked from the task or named by its ID. Reuse evidence for the current version and link relevant findings here.
 
 When prior workspace experience can inform the next decision on `groom` or `resume`, [look up the matching learning scope](wrap-up.md#reuse-a-lesson) after reading the task context.
 
@@ -68,7 +78,7 @@ Expected RED and scheduled checks already running are part of their current stag
 
 ## Record a checkpoint
 
-At a gate, stage change, pause, or handoff, use the checkpoint writer. Prepare a JSON request in scratch with `expected` set to the whole task file SHA-256 from `workflow.mjs proof` or `null` for a missing task file, and `checkpoint` set to the full proposed [schema 3 checkpoint](workspace-review.md#task-checkpoints). Carry forward applicable fields from the existing block.
+At a gate, stage change, pause, or handoff, use the checkpoint writer. Prepare a JSON request in scratch with `expected` set to the whole task file SHA-256 from `workflow.mjs proof` or `null` for a missing task file, and `checkpoint` set to the full proposed [schema 3 checkpoint](checkpoint-evidence.md#task-checkpoints). Carry forward applicable fields from the existing block.
 
 ```sh
 node "<installed-overdrive>/scripts/workspace-review.mjs" update checkpoint "$task" .overdrive/scratch/checkpoint.json
@@ -87,3 +97,11 @@ When the human closes or supersedes a task, save `closure` with `kind` (`closed`
 For material issues or unplanned rework, run the [recurrence check](investigation.md#recurring-issues-and-rework) at the next gate, state change, pause, or handoff. Report pending patterns and link the acknowledgment from the task record. Read-only commands can inspect recorded patterns.
 
 For an enabled [guardrail hook](guardrail-hook.md), keep active state aligned with the approved roadmap, plan, and failing-test evidence. Use covered structured editing tools. Apply the same protections across all tools during delivery and review.
+
+## Report the outcome
+
+At a command boundary, give the verified result and its evidence link, the first unresolved condition or decision if present, and one concrete next action with its owner. Link the exact revision or candidate when one governs the result. If the user can take the next action with an Overdrive command, give that command. If no action is pending, say so.
+
+For an existing task, use the current checkpoint's `stage`, `status`, `owner`, `next`, `blocker`, and `recovery` as applicable. Treat `recovery.stage` as the procedure to run while keeping the saved stage. For example, report **Grind / paused**, **Recovery: Groom**, **Next: confirm UTC precision**, and the saved decision owner. Include the condition that clears the hold. Report independent setup blockers separately.
+
+Use the [checkpoint writer](#record-a-checkpoint) only when the selected operation authorizes a state update. Read-only operations report the observed state in chat.

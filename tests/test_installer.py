@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import shutil
@@ -33,12 +34,16 @@ class InstallerTest(unittest.TestCase):
                 if path.is_file() and path.suffix != '.pyc'
                 and path.name != '.DS_Store' and path != root / RECEIPT}
 
+    def bundle_paths(self, directory):
+        return [directory / name for name in ('overdrive', *json.loads((PACKAGE / 'bundle.json').read_text()))]
+
     def make_git_source(self, *, object_format=None):
         source = self.root / 'source'
         options = [] if object_format is None else [f'--object-format={object_format}']
         subprocess.run(['git', 'init', '-q', '-b', 'main', *options, str(source)], check=True)
         skill = source / 'skills' / 'overdrive'
-        shutil.copytree(PACKAGE, skill)
+        for member in self.bundle_paths(PACKAGE.parent):
+            shutil.copytree(member, skill.parent / member.name)
         (skill / 'SKILL.md').write_text('# Overdrive from the Git fixture\n')
         self.commit_source(source)
         return source
@@ -73,7 +78,88 @@ class InstallerTest(unittest.TestCase):
         second = self.install('--local', '--project', project)
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn('Already installed', second.stdout)
-        self.assertEqual(list(destination.parent.iterdir()), [destination])
+        self.assertCountEqual(destination.parent.iterdir(), self.bundle_paths(destination.parent))
+        for source, installed in zip(self.bundle_paths(PACKAGE.parent), self.bundle_paths(destination.parent)):
+            self.assertEqual(self.package_files(installed), self.package_files(source))
+
+    def test_upgrade_moves_a_managed_legacy_package_to_sibling_skills(self):
+        base = self.root / 'skills'
+        source = self.root / 'old' / 'overdrive'
+        nested = source / 'subskills' / 'overdrive-plan'
+        nested.mkdir(parents=True)
+        (source / 'SKILL.md').write_text('# Old entrypoint\n')
+        (nested / 'SKILL.md').write_text('# Old Plan\n')
+        installer.install_package(source, base)
+
+        upgraded = self.install('--local', '--dest', base, '--upgrade')
+        self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
+        self.assertTrue((base / 'overdrive-plan' / 'SKILL.md').is_file())
+        self.assertFalse((base / 'overdrive' / 'subskills').exists())
+        (backup,) = base.parent.glob('.hamon-overdrive-backup-*/overdrive')
+        self.assertEqual((backup / 'subskills/overdrive-plan/SKILL.md').read_text(), '# Old Plan\n')
+
+    def test_upgrade_preserves_an_unmanaged_sibling_and_the_existing_entrypoint(self):
+        base = self.root / 'skills'
+        source = self.root / 'old' / 'overdrive'
+        source.mkdir(parents=True)
+        (source / 'SKILL.md').write_text('# Old entrypoint\n')
+        installer.install_package(source, base)
+        conflict = base / 'overdrive-plan' / 'SKILL.md'
+        conflict.parent.mkdir()
+        conflict.write_text('# Local stage skill\n')
+
+        upgraded = self.install('--local', '--dest', base, '--upgrade')
+        self.assertNotEqual(upgraded.returncode, 0)
+        self.assertIn('overdrive-plan', upgraded.stderr)
+        self.assertEqual(conflict.read_text(), '# Local stage skill\n')
+        self.assertEqual((base / 'overdrive/SKILL.md').read_text(), '# Old entrypoint\n')
+
+    def test_upgrade_relocates_verified_legacy_backups_out_of_skill_discovery(self):
+        base = self.root / 'skills'
+        source = self.root / 'old' / 'overdrive'
+        source.mkdir(parents=True)
+        (source / 'SKILL.md').write_text('# Old entrypoint\n')
+        installer.install_package(source, base)
+        old_backup = base / '.hamon-overdrive-backup-original'
+        shutil.copytree(base / 'overdrive', old_backup / 'overdrive')
+
+        result = self.install('--local', '--dest', base, '--upgrade')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
+        restored = base.parent / old_backup.name / 'overdrive'
+        self.assertEqual((restored / 'SKILL.md').read_text(), '# Old entrypoint\n')
+        self.assertTrue((restored / RECEIPT).is_file())
+
+    def test_upgrade_rolls_back_siblings_published_before_entrypoint_failure(self):
+        base = self.root / 'skills'
+        source = self.root / 'old' / 'overdrive'
+        source.mkdir(parents=True)
+        (source / 'SKILL.md').write_text('# Old entrypoint\n')
+        installer.install_package(source, base)
+        rename = Path.rename
+
+        def deny_publish(path, destination):
+            if path.parent.name.startswith('.hamon-overdrive-stage-') and destination == base / 'overdrive':
+                self.assertTrue((base / 'overdrive-plan' / 'SKILL.md').is_file())
+                raise OSError('simulated entrypoint publishing failure')
+            return rename(path, destination)
+
+        with patch.object(Path, 'rename', deny_publish):
+            with self.assertRaisesRegex(OSError, 'publishing failure'):
+                installer.install_package(PACKAGE, base, upgrade=True)
+        self.assertEqual(list(base.iterdir()), [base / 'overdrive'])
+        self.assertEqual((base / 'overdrive/SKILL.md').read_text(), '# Old entrypoint\n')
+
+    def test_uninstall_preserves_edited_siblings_and_the_rest_of_the_bundle(self):
+        base = self.root / 'skills'
+        self.assertEqual(self.install('--local', '--dest', base).returncode, 0)
+        edited = base / 'overdrive-plan' / 'SKILL.md'
+        edited.write_text('# Local Plan\n')
+        result = self.install('--uninstall', '--dest', base)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('local changes', result.stderr)
+        self.assertEqual(edited.read_text(), '# Local Plan\n')
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
     def test_check_detects_checkout_drift_and_local_edits_without_mutation(self):
@@ -101,7 +187,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('--upgrade', stale.stderr)
         self.assertEqual(self.package_files(package), before)
         self.assertEqual((package / RECEIPT).read_bytes(), identity)
-        self.assertEqual(list(package.parent.iterdir()), [package])
+        self.assertCountEqual(package.parent.iterdir(), self.bundle_paths(package.parent))
 
         (package / 'SKILL.md').write_text('# Local instructions\n')
         changed = self.install('--local', '--check', *args)
@@ -259,7 +345,7 @@ class InstallerTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertRegex(result.stderr, 'local changes|receipt')
                 self.assertEqual(self.package_files(removed_candidate), before)
-                self.assertEqual(list(base.iterdir()), [removed_candidate])
+                self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     def test_uninstall_preserves_an_installation_reached_via_project_symlink(self):
         base = self.root / 'shared'
@@ -303,7 +389,7 @@ class InstallerTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'changed during uninstall'):
                 installer.uninstall_package(base)
         self.assertEqual((skill / 'SKILL.md').read_text(), 'Concurrent local edit.\n')
-        self.assertEqual(list(base.iterdir()), [skill])
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     def test_uninstall_rejects_install_and_upgrade_arguments(self):
         for flags in (['--local'], ['--repo', 'custom'], ['--ref', 'main'], ['--upgrade']):
@@ -345,7 +431,7 @@ class InstallerTest(unittest.TestCase):
         upgraded = self.install('--repo', source, *location, '--upgrade')
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
         self.assertEqual((skill / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
-        (backup,) = base.glob('.hamon-overdrive-backup-*/overdrive')
+        (backup,) = base.parent.glob('.hamon-overdrive-backup-*/overdrive')
         self.assertIn(str(backup), upgraded.stdout)
         self.assertEqual(self.package_files(backup), before)
         self.assertEqual((backup / RECEIPT).read_bytes(), before_receipt)
@@ -353,7 +439,7 @@ class InstallerTest(unittest.TestCase):
 
         repeated = self.install('--repo', source, *location, '--upgrade')
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
-        self.assertEqual(list(base.glob('.hamon-overdrive-backup-*/overdrive')), [backup])
+        self.assertEqual(list(base.parent.glob('.hamon-overdrive-backup-*/overdrive')), [backup])
         self.assertFalse((base / '.hamon-overdrive-install').exists())
 
     def test_upgrade_refuses_local_changes_to_a_managed_install(self):
@@ -387,7 +473,7 @@ class InstallerTest(unittest.TestCase):
                 upgraded = self.install('--local', '--dest', base, '--upgrade')
                 self.assertNotEqual(upgraded.returncode, 0)
                 self.assertIn('local changes', upgraded.stderr)
-                self.assertEqual(list(base.iterdir()), [skill])
+                self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
                 self.assertEqual({path.relative_to(skill): (path.stat().st_mode,
                                   path.read_bytes() if path.is_file() else None)
                                   for path in skill.rglob('*')}, before)
@@ -404,12 +490,14 @@ class InstallerTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('receipt', result.stderr)
         self.assertEqual(receipt.read_text(), 'Not a valid receipt.\n')
-        self.assertEqual(list(base.iterdir()), [skill])
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     def test_upgrade_can_adopt_a_legacy_install_that_matches_the_selected_source(self):
         base = self.root / 'shared'
         skill = base / 'overdrive'
-        shutil.copytree(PACKAGE, skill, ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store'))
+        for member in self.bundle_paths(PACKAGE.parent):
+            shutil.copytree(member, base / member.name,
+                            ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store'))
         before = self.package_files(skill)
 
         adopted = self.install('--local', '--dest', base, '--upgrade')
@@ -417,7 +505,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('Adopted', adopted.stdout)
         self.assertTrue((skill / RECEIPT).is_file())
         self.assertEqual(self.package_files(skill), before)
-        self.assertEqual(list(base.iterdir()), [skill])
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     def test_upgrade_refuses_a_legacy_install_without_a_matching_source(self):
         base = self.root / 'shared'
@@ -456,7 +544,7 @@ class InstallerTest(unittest.TestCase):
         rename = Path.rename
 
         def deny_publish(path, destination):
-            if path.parent.name.startswith('stage-') and destination == skill:
+            if path.parent.name.startswith('.hamon-overdrive-stage-') and destination == skill:
                 self.assertFalse(skill.exists(), 'the previous installation should already be backed up')
                 raise OSError('simulated publishing failure')
             return rename(path, destination)
@@ -466,7 +554,7 @@ class InstallerTest(unittest.TestCase):
                 installer.install_package(source, base, upgrade=True)
         self.assertEqual(self.package_files(skill), before)
         self.assertTrue((skill / RECEIPT).is_file())
-        self.assertEqual(list(base.iterdir()), [skill])
+        self.assertCountEqual(base.iterdir(), self.bundle_paths(base))
 
     @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')
     def test_installs_a_pinned_ref_from_a_git_source(self):
@@ -504,7 +592,7 @@ class InstallerTest(unittest.TestCase):
         upgraded = self.install('--repo', repository, '--upgrade', '--dest', base)
         self.assertEqual(upgraded.returncode, 0, upgraded.stderr)
         self.assertEqual((skill / 'SKILL.md').read_text(), '# New Head\n')
-        (backup,) = base.glob('.hamon-overdrive-backup-*/overdrive')
+        (backup,) = base.parent.glob('.hamon-overdrive-backup-*/overdrive')
         self.assertEqual((backup / 'SKILL.md').read_text(), '# Overdrive from the Git fixture\n')
 
     @unittest.skipUnless(shutil.which('git'), 'Git is required for remote-source installs')

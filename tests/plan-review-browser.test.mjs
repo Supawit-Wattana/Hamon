@@ -36,7 +36,7 @@ function workspace(t) {
   const source = workflow('proof', 'roadmap.md');
   write('roadmap.json', {sourceProof: source});
   const roadPath = '.overdrive/evidence/roadmap-review/reports/R1-draft-1/index.html';
-  run('subskills/overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', roadPath);
+  run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', roadPath);
   write('roadmap-decision.json', {by: 'Owner', reference: 'roadmap/R1', sha256: source.sha256,
     artifactSha256: workflow('proof', roadPath).sha256});
   const {roadmap} = workflow('roadmap-accept', roadPath, 'roadmap-decision.json');

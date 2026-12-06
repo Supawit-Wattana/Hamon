@@ -13,7 +13,7 @@ Omit the ID to see task selection and queue counts. The compact view preserves t
 
 1. Work on the next eligible behavior, test scenario, or decision. Read the exact criterion, scoped file sections, and relevant test evidence. Reserve space for tool results and the handoff summary.
 2. Keep full logs in the existing evidence location. Bring the failed assertion, verifier summary, and source path into context. Expand when a dependency crosses the current scope, sources disagree, or omitted evidence can affect the decision.
-3. Save the verified result, next action, and owner through the existing checkpoint procedure. When starting a fresh session, reload the checkpoint and exact evidence for the next step. Apply the usual [delivery and gate rules](commands.md#inspect-or-resume-a-task).
+3. Save the verified result, next action, and owner through the existing checkpoint procedure. When starting a fresh session, reload the checkpoint and exact evidence for the next step. Apply the usual [delivery and gate rules](resume.md#inspect-or-resume-a-task).
 
 ## Evaluate an improvement
 

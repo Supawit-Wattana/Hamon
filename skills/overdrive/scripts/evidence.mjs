@@ -521,6 +521,10 @@ function planDesignApproval(root, record, reviewed) {
 }
 
 export function termsDigest(record, qualityRoadmapDigest, designApproval) {
+  return sha256(JSON.stringify(planTerms(record, qualityRoadmapDigest, designApproval)));
+}
+
+function planTerms(record, qualityRoadmapDigest, designApproval) {
   if (record.schemaVersion !== undefined && ![2, 3, 4, 5].includes(record.schemaVersion)) {
     throw new Error('Unsupported workflow schemaVersion');
   }
@@ -582,7 +586,7 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
   if (carryForward !== undefined && !Array.isArray(carryForward)) {
     throw new Error('Expected prerequisite task IDs to carry forward');
   }
-  return sha256(JSON.stringify({task: assertText(record.task, 'task ID'),
+  return {task: assertText(record.task, 'task ID'),
     roadmap: assertText(record.roadmap?.id, 'roadmap version'), plan: assertText(record.plan?.id, 'plan version'),
     ...(record.plan.paperOnly === undefined ? {} : {paperOnly: record.plan.paperOnly}),
     scope, endpoint, endpointKind, checks: checks.map(id => assertText(id, 'check ID')).sort(),
@@ -598,7 +602,7 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
     ...(designApproval === undefined ? {} : {designApproval}),
     ...(decisionBy === undefined ? {} : {decisionBy}),
     ...testTerms,
-    ...(current ? {schemaVersion: record.schemaVersion} : {})}));
+    ...(current ? {schemaVersion: record.schemaVersion} : {})};
 }
 
 export function reviewedRoadmap(root, roadmap) {
@@ -677,13 +681,17 @@ function planQualitySchedule(record, reviewed) {
   return {qualityRoadmapDigest: record.roadmap.artifact.sha256, implementationChecks, metrics};
 }
 
-export function reviewedPlanTerms(root, record) {
+export function reviewedPlanTerms(root, record, {compare = false} = {}) {
   if (isJsonPlanSource(record.plan?.source)) reviewedPlanDocument(root, record.task, record.plan);
   const reviewed = reviewedRoadmap(root, record.roadmap);
   const {qualityRoadmapDigest} = planQualitySchedule(record, reviewed);
   const design = planDesignApproval(root, record, reviewed);
-  const sha256 = termsDigest(record, qualityRoadmapDigest, design);
-  return {sha256, designArtifact: design?.artifact};
+  const terms = planTerms(record, qualityRoadmapDigest, design);
+  const result = {sha256: sha256(JSON.stringify(terms)), designArtifact: design?.artifact};
+  if (!compare) return result;
+  // Keep the exact approval hash while comparing the reviewable terms independently of the plan ID.
+  const {plan, paperOnly, ...content} = terms;
+  return {...result, comparison: {...content, paperOnly: paperOnly === true}};
 }
 
 export function reviewedTermsDigest(root, record) {

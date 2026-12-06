@@ -2,6 +2,7 @@ import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
 import { embeddedSnapshot, proof, readRepoFile, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
+import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 export const workflowFolder = '.overdrive/evidence/workflow';
 const taskFolder = '.overdrive/tasks';
@@ -96,6 +97,7 @@ function readRecord(root, id) {
 }
 
 export async function saveTaskCheckpoint(root, id, request, verify, {json = false} = {}) {
+  await requireWritableWorkspace(root);
   if (typeof id !== 'string' || !recordId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
   if (request?.expected !== null && !digest(request?.expected)) throw new Error('Supply the current task file SHA-256 or null');
   const proposed = request?.checkpoint;
