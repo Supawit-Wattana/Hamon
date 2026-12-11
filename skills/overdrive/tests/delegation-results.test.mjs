@@ -315,9 +315,72 @@ test('copied milestone carries published finding links into a quality decision b
  const unpublished=copy();
  await assert.rejects(verifyMilestoneQuality(unpublished,'M1',quality),/source finding/);
  await verifyMilestoneQuality(f.root,'M1',{...quality,delegatedResults:[review.result]});
+ await review.advance('cancel-requested',{decision:{by:'Owner',reason:'Stopped',reference:'cancel'}});
  const published=copy();
  const {recordMilestoneQualityDecision}=await import('../scripts/milestone-quality.mjs');
  const decision=f.input('quality-owner',{by:'Owner',reference:'Reviewed',candidate:f.state().candidate,outcome:'approved'});
+ assert.ok((await recordMilestoneQualityDecision(f.root,'M1',decision)).artifact);
  assert.ok((await recordMilestoneQualityDecision(published,'M1',decision)).artifact);
  assert.deepEqual(repoJson(published,findings.path).findings,[row]);
+});
+
+for(const writer of ['revision','acceptance','quality'])for(const explicit of [false,true])for(const style of ['direct','consolidated'])
+ test('publication verifies '+writer+' '+(explicit?'explicit':'implicit')+' '+style+' finding sources',async t=>{
+ const milestone=writer==='quality';
+ const f=milestone?await milestoneQualityFixture(t,{stage:'review'}):await requirementsFixture(t,{accepted:false});
+ const path='.overdrive/review-notes.txt',note=join(f.root,path);
+ writeFileSync(note,'Review notes');
+ const review=await managedReview(f.root,{work:milestone?{kind:'milestone',milestoneId:'M1'}:{kind:'requirements',revision:f.revision},
+  stage:'review',domain:milestone?'overdrive':'hamon',lens:milestone?'security':'requirements',sources:[{path}],
+  findings:[{id:'dates',lens:milestone?'security':'requirements',summary:'Check date range',blocking:false,evidence:[f.revision]}]});
+ const link=style==='direct'?{id:'dates',sourceResult:review.result}:{id:'combined',sourceFindings:[{id:'dates',result:review.result}]};
+ const links={...(explicit?{delegatedResults:[review.result]}:{}),reviewFindings:[
+  {...link,blocking:false,disposition:'disproved',reference:'Range checked'}]};
+ const {acceptRequirements,requirementsDelegationReceipt}=await import('../scripts/requirements-evidence.mjs');
+ let publish,receipt;
+ if(milestone){
+  const findings=await immutableJson(f.root,'.hamon/evidence/notes-findings.json',{...repoJson(f.root,f.evidence.findings.path),findings:links.reviewFindings});
+  const input=f.input('notes-quality',{...f.evidence,findings,...(explicit?{delegatedResults:[review.result]}:{})});
+  publish=()=>verifyMilestoneQuality(f.root,'M1',input);receipt=saved=>saved.domainReceipt;
+ }else if(writer==='revision'){
+  publish=()=>saveRequirementsRevision(f.root,{...f.model,revision:'R2',supersedes:f.revision,...links});
+  receipt=saved=>requirementsDelegationReceipt(f.root,saved);
+ }else{
+  publish=()=>acceptRequirements(f.root,f.revision,{by:'Owner',reference:'Reviewed',...links});receipt=saved=>saved.acceptance;
+ }
+ writeFileSync(note,'Changed notes');
+ await assert.rejects(publish(),/stale|changed|digest|proof|source/i);
+ writeFileSync(note,'Review notes');
+ const saved=await publish(),domainReceipt=receipt(saved);
+ assert.ok(domainReceipt);await review.advance('incorporated',{domainReceipt});
+ writeFileSync(note,'Later edits');
+ assert.deepEqual(receipt(await publish()),domainReceipt);
+});
+
+test('result reference normalization validates explicit proofs and merges exact implicit aliases',async ()=>{
+ const {consumedResults}=await import('../scripts/requirements-evidence.mjs');
+ const ref={path:'.overdrive/evidence/notes.json',sha256:'a'.repeat(64)},alias={...ref,path:'.hamon/evidence/notes.json'};
+ assert.deepEqual(consumedResults([ref],[alias,ref]),[ref]);
+ for(const explicit of [[ref,alias],[null],[{...ref,begin:0}],[{...ref,sha256:'bad'}],{}])
+  assert.throws(()=>consumedResults(explicit));
+ for(const conflicting of [{...ref,path:'different.json'},{...alias,sha256:'b'.repeat(64)}])
+  assert.throws(()=>consumedResults([ref],[conflicting]));
+});
+
+test('mutable milestone drift cannot establish publication history for a cancelled finding',async t=>{
+ const f=await milestoneQualityFixture(t,{stage:'review',qualityDecisionBy:'Owner'});
+ const review=await managedReview(f.root,{work:{kind:'milestone',milestoneId:'M1'},stage:'review',domain:'overdrive',lens:'security',
+  findings:[{id:'auth',lens:'security',summary:'Check report access',blocking:false,evidence:[f.revision]}]});
+ await review.advance('cancel-requested',{decision:{by:'Owner',reason:'Stopped before Quality',reference:'cancel'}});
+ await verifyMilestoneQuality(f.root,'M1',f.input('publish-original',f.evidence));
+ const original=f.state(),row={id:'auth',sourceResult:review.result,blocking:false,disposition:'disproved',reference:'Checked'};
+ const findings=await immutableJson(f.root,'.hamon/evidence/unpublished-finding.json',{...repoJson(f.root,original.findings.path),findings:[row]});
+ const {recordMilestoneQualityDecision}=await import('../scripts/milestone-quality.mjs');
+ for(const keepOperation of [true,false]){
+  const drifted={...original,findings};
+  if(!keepOperation)delete drifted.lastOperation;
+  writeFileSync(join(f.root,f.stateProof().path),JSON.stringify(drifted));
+  const input=f.input('owner-'+keepOperation,{by:'Owner',reference:'Reviewed',candidate:original.candidate,outcome:'approved'});
+  await assert.rejects(recordMilestoneQualityDecision(f.root,'M1',input),/published|source finding|operation|state/i);
+ }
 });

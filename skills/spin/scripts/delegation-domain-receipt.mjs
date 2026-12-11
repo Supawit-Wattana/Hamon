@@ -1,9 +1,9 @@
 import {realpathSync} from 'node:fs';
 import {isDeepStrictEqual as equal} from 'node:util';
 import {canonicalWorkspacePath} from '../../overdrive/scripts/workspace-paths.mjs';
-import {assertText,sha256,verifyProof,repoJson} from '../../overdrive/scripts/repo-evidence.mjs';
-import {wholeProof,requirementsRevision,verifyRequirementsBinding} from '../../overdrive/scripts/requirements-evidence.mjs';
-import {stableJson} from '../../overdrive/scripts/milestone-store.mjs';
+import {assertText,sha256,verifyProof,repoJson,proof} from '../../overdrive/scripts/repo-evidence.mjs';
+import {wholeProof,findingLinks,consumedResults,requirementsResultRefs,requirementsRevision,verifyRequirementsBinding} from '../../overdrive/scripts/requirements-evidence.mjs';
+import {stableJson,milestoneStatePath} from '../../overdrive/scripts/milestone-store.mjs';
 import {recordId} from '../../overdrive/scripts/milestone-model.mjs';
 import {verifyDelegationResult} from './delegation-packet.mjs';
 import {listAssignments} from './delegation-lifecycle.mjs';
@@ -88,37 +88,49 @@ function retainedReview(root,entry,returned){
  validateTypedResult(root,entry.assignment,result);
  return {ref:returned.result,result};
 }
-function findingLinks(row){
- return [...(row.sourceFindings??[]),...(row.sourceResult?[{id:row.id,result:row.sourceResult}]:[])];
-}
 function checkReviewLineage(findings,applicable,historical=[]){
  if(!Array.isArray(findings))throw new Error('Expected canonical findings list');
  for(const source of applicable)accountForFindings(findings,source.ref,source.result.payload.findings);
+ const newlyLinked=[];
  for(const row of findings){
   for(const link of findingLinks(row)){
    if(historical.some(h=>h.rowId===row.id&&h.id===link.id&&sameProof(h.result,link.result)))continue;
    const source=applicable.find(s=>sameProof(s.ref,link.result));
    if(!source?.result.payload.findings.some(original=>original.id===link.id))throw new Error('Unknown or out-of-scope source finding '+link.id);
+   newlyLinked.push(link.result);
   }
  }
+ return newlyLinked;
 }
-function publishedForeignLinks(root,state,previous,entries,findings){
+function verifyPublishedMilestone(root,previous){
+ const op=previous.lastOperation;
+ if(!op)throw new Error('Missing published milestone operation');
+ const folder='.hamon/evidence/milestone-operations/'+recordId(previous.milestoneId)+'/'+recordId(op.id);
+ const receipt=repoJson(root,folder+'/result.json'),ref=receipt.result?.state;
+ if(receipt.intentSha256!==op.intentSha256||!ref||canonicalWorkspacePath(ref.path)!==folder+'/state.json'||
+    ref.sha256!==proof(root,milestoneStatePath(previous.milestoneId)).sha256||!equal(read(root,ref),previous))
+  throw new Error('Current milestone differs from published operation state');
+}
+function publishedFindingLinks(root,state,previous,entries,findings){
  if(!previous?.findings||!['quality','handoff','done'].includes(previous.stage)||!sameProof(previous.candidate,state.candidate)||
     !sameProof(previous.governing?.plan,state.governing.plan)||!sameProof(previous.taskSet,state.taskSet))return [];
- const worktree=realpathSync(root);
- const foreign=entries.filter(entry=>entry.assignment.worktree!==worktree)
+ const records=entries
   .map(entry=>({entry,returned:entry.events.find(event=>event.state==='returned')}))
   .filter(record=>record.returned);
- if(!foreign.length)return [];
+ const priorFindings=read(root,previous.findings).findings;
+ if(!priorFindings.some(row=>findingLinks(row).length))return [];
+ verifyPublishedMilestone(root,previous);
  const history=[];
- for(const row of read(root,previous.findings).findings){
+ for(const row of priorFindings){
   for(const link of findingLinks(row)){
-   const record=foreign.find(({returned})=>sameProof(returned.result,link.result));
-   if(!record)continue;
+   const record=records.find(({returned})=>sameProof(returned.result,link.result));
+   if(!record)throw new Error('Missing published source finding '+link.id);
    const source=retainedReview(root,record.entry,record.returned);
    const original=source?.result.payload.findings.find(finding=>finding.id===link.id);
    if(!original||source.result.assignmentSha256!==record.entry.assignment.sha256||source.result.assignmentId!==record.entry.assignment.id||
       source.result.workerId!==record.returned.nativeActor?.agentId||!sameProof(source.result.candidate,state.candidate))throw new Error('Invalid published source finding '+link.id);
+   const target=findings.find(finding=>finding.id===row.id);
+   if(!target||!findingLinks(target).some(current=>current.id===link.id&&sameProof(current.result,link.result)))throw new Error('Changed published source finding '+link.id);
    accountForFindings(findings,source.ref,[original]);
    history.push({rowId:row.id,id:link.id,result:link.result});
   }
@@ -131,7 +143,7 @@ export function verifyMilestoneFindingLineage(root,state,previous){
  const applicable=relevantEntries.map(entry=>applicableReview(root,entry))
   .filter(source=>source&&sameProof(source.result.candidate,state.candidate));
  const findings=read(root,state.findings).findings;
- checkReviewLineage(findings,applicable,publishedForeignLinks(root,state,previous,relevantEntries,findings));
+ return checkReviewLineage(findings,applicable,publishedFindingLinks(root,state,previous,relevantEntries,findings));
 }
 export function verifyLegacyFindingLineage(root,checkpoint){
  const entries=listAssignments(root,{domain:'overdrive',role:'reviewer'});
@@ -160,8 +172,8 @@ function milestoneUse(root,operation,state,{a,result,binding}){
  }
  throw new Error('Canonical milestone writer did not consume this role result');
 }
-export function bindMilestoneResults(root,operation,state,input){
- return sources(root,input.delegatedResults).map(source=>{
+export function bindMilestoneResults(root,operation,state,input,implicit=[]){
+ return sources(root,consumedResults(input.delegatedResults,implicit)).map(source=>{
   verifyDelegationResult(root,source.a,source.result);
   milestoneUse(root,operation,state,source);
   return source.binding;
@@ -184,11 +196,11 @@ function requirementsFindings(root,revision,findings){
 }
 export function bindRequirementsResults(root,model){
  requirementsFindings(root,model.supersedes,model.reviewFindings);
- return sources(root,model.delegatedResults??[]).map(source=>{verifyDelegationResult(root,source.a,source.result);requirementsUse(root,model,source);return source.binding;});
+ return sources(root,requirementsResultRefs(model)).map(source=>{verifyDelegationResult(root,source.a,source.result);requirementsUse(root,model,source);return source.binding;});
 }
 export function bindRequirementsAcceptance(root,revision,decision){
  requirementsFindings(root,revision,decision.reviewFindings);
- return sources(root,decision.delegatedResults??[]).map(source=>{
+ return sources(root,requirementsResultRefs(decision)).map(source=>{
   if(source.a.domain!=='hamon'||source.a.role!=='reviewer'||!sameProof(source.a.scope.revision,revision))throw new Error('Review belongs to another requirements acceptance');
   verifyDelegationResult(root,source.a,source.result);
   accountForFindings(decision.reviewFindings??[],source.binding.result,source.result.payload.findings);
@@ -208,7 +220,7 @@ export function validateIncorporation(root,a,resultRef,domainRef,verified){
   const model=requirementsRevision(root,receipt.revision);
   if(path!==canonicalWorkspacePath(receipt.revision.path).replace(/requirements\.json$/,'delegation.json')||receipt.kind!=='requirements-delegation'||
     !receipt.delegations.some(row=>equal(row,source.binding)))throw new Error('Canonical requirements receipt differs from verified native result');
-  if(!model.delegatedResults?.some(ref=>sameProof(ref,resultRef)))throw new Error('Missing verified result in canonical requirements revision');
+  if(!requirementsResultRefs(model).some(ref=>sameProof(ref,resultRef)))throw new Error('Missing verified result in canonical requirements revision');
   requirementsUse(root,model,source);return domainRef;
  }
  if(a.domain==='overdrive'&&path.startsWith('.hamon/evidence/milestone-operations/'+a.scope.milestoneId+'/')&&path.endsWith('/result.json')){
@@ -216,7 +228,7 @@ export function validateIncorporation(root,a,resultRef,domainRef,verified){
   const prepared=repoJson(root,base+'/prepared.json');
   if(path!==base+'/result.json'||canonicalWorkspacePath(receipt.result.state.path)!==base+'/state.json'||receipt.intentSha256!==op.intentSha256||
      !prepared.request||prepared.request.operation!==op.operation||prepared.request.input.requestId!==op.id||
-     sha256(stableJson(prepared.request))!==op.intentSha256||!prepared.request.input.delegatedResults?.some(ref=>sameProof(ref,resultRef))||
+     sha256(stableJson(prepared.request))!==op.intentSha256||!consumedResults(prepared.request.input.delegatedResults,op.operation==='quality'?read(root,state.findings).findings.flatMap(findingLinks).map(link=>link.result):[]).some(ref=>sameProof(ref,resultRef))||
      !equal(receipt.result,prepared.result)||receipt.intentSha256!==prepared.intentSha256||!sameProof(prepared.nextState,receipt.result.state)||
      !receipt.result.delegations?.some(row=>equal(row,source.binding)))throw new Error('Canonical operation receipt does not bind verified result');
   milestoneUse(root,op.operation,state,source);return domainRef;
