@@ -17,6 +17,10 @@ Use the same scope flags for both calls. Input changes and concurrent mapping ch
 5. **Verify.** After required reload/trust, inspect the actual target session. When authorized, perform a bounded read-only native probe and inspect the matching executor/profile/worktree, instruction loading and result. Verify write guardrail coverage separately. Report installed, configured, available and verified independently. Synthetic fixtures establish contract/packaging compatibility, not native success.
 6. **Use/recover.** Prepare [shared assignments](delegation.md) within the current command authority. Reinspect after route, profile, worker definition, backend, bundle or worktree changes. A missing capability affects the relevant assignment or required gate; other authorized work continues. Keep configured and observed models separate.
 
+## Execution evidence
+
+Mappings describe configuration. [Controlled execution](delegation-contracts.md) binds a selected mapping to an explicitly trusted collector, current definition/instruction proofs, actual child identity and measured permissions/hooks. Collector registration uses the existing scoped setup authority and keeps its private key outside the worker workspace. Record unsupported or unknown dimensions rather than promoting a parent-session probe to child verification. Each new worker/route/definition/bundle context needs applicable fresh evidence; native model/configuration changes keep their existing boundaries.
+
 ## Mapping input
 
 ```json

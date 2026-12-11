@@ -1,3 +1,4 @@
+import {hostname} from 'node:os';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync,writeFileSync,readdirSync,mkdirSync} from 'node:fs';
@@ -44,7 +45,7 @@ test('response proof property order does not break a valid chain',async t=>{
 test('an interrupted writer with a confirmed dead PID does not permanently block resume',async t=>{
  const f=await requirementsFixture(t);const ref=await openExchange(f.root,request(f));
  const pid=Number(execFileSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'}));
- const lock=join(f.root,'.overdrive/scratch/.spin-EX-111111111111.lock');mkdirSync(lock);writeFileSync(join(lock,'owner.json'),JSON.stringify({pid}));
+ const lock=join(f.root,'.overdrive/scratch/.spin-EX-111111111111.lock');mkdirSync(lock);writeFileSync(join(lock,'owner.json'),JSON.stringify({host:hostname(),pid,nonce:'dead-owner'}));
  await respondExchange(f.root,'EX-111111111111',answer(f,ref));assert.equal(readExchange(f.root,'EX-111111111111').status,'responded');
 });
 
@@ -60,7 +61,7 @@ test('simultaneous dead-owner retries cannot remove a replacement lock or fork r
  const f=await requirementsFixture(t);const ref=await openExchange(f.root,request(f));
  const {spawn}=await import('node:child_process');const {pathToFileURL}=await import('node:url');
  const pid=Number(execFileSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'}));
- const lock=join(f.root,'.overdrive/scratch/.spin-EX-111111111111.lock');mkdirSync(lock);writeFileSync(join(lock,'owner.json'),JSON.stringify({pid}));
+ const lock=join(f.root,'.overdrive/scratch/.spin-EX-111111111111.lock');mkdirSync(lock);writeFileSync(join(lock,'owner.json'),JSON.stringify({host:hostname(),pid,nonce:'dead-owner'}));
  const module=pathToFileURL(join(import.meta.dirname,'../../overdrive/scripts/spin-evidence.mjs')).href;
  const script=`import fs from 'node:fs/promises';import {syncBuiltinESMExports} from 'node:module';
  const [root,lock,index,ref]=process.argv.slice(1);const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));

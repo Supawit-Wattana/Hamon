@@ -19,15 +19,34 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-      - name: Installer, policy, and viewer tests
+      - name: Prepare isolated workbench
         run: |
+          python3 - <<'PYWB'
+          import os, pathlib, shutil
+          wb = pathlib.Path(os.environ["RUNNER_TEMP"]) / "hamon-workbench"
+          shutil.copytree(os.environ["GITHUB_WORKSPACE"], wb / "repository",
+                          ignore=shutil.ignore_patterns(".git", ".codegraph", "node_modules", "__pycache__"))
+          for name in ("tmp", "cache"):
+              (wb / name).mkdir()
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"HAMON_WORKBENCH={wb}\nTMPDIR={wb}/tmp\nTMP={wb}/tmp\nTEMP={wb}/tmp\nXDG_CACHE_HOME={wb}/cache\nPYTHONDONTWRITEBYTECODE=1\n")
+          PYWB
+      - name: Installer, policy, and all skill/domain contracts
+        run: |
+          cd "$HAMON_WORKBENCH/repository"
           python3 -B -m unittest discover -s tests -p 'test_*.py'
           python3 -B -m unittest discover -s skills/overdrive/tests -p 'test_*.py' -v
-          node --test skills/overdrive/tests/*.test.mjs skills/overdrive-*/tests/*.test.mjs
+          python3 - <<'PYNODE'
+          import pathlib, subprocess
+          root = pathlib.Path(".")
+          files = list(root.glob("skills/*/tests/*.test.mjs"))
+          files += [p for p in root.glob("tests/*.test.mjs") if "browser" not in p.name and p.name != "central-review-performance.test.mjs"]
+          subprocess.run(["node", "--test", *map(str, files)], check=True)
+          PYNODE
       - name: Fresh install and six adapter replays
-        run: node --test tests/harness_compatibility.test.mjs
+        run: cd "$HAMON_WORKBENCH/repository" && node --test tests/harness_compatibility.test.mjs
       - name: Check the offline routing evaluator
-        run: node --test tests/routing-evaluation.test.mjs
+        run: cd "$HAMON_WORKBENCH/repository" && node --test tests/routing-evaluation.test.mjs
 
   review-browser:
     name: Offline review UI
@@ -40,17 +59,32 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      - name: Prepare isolated workbench
+        run: |
+          python3 - <<'PYWB'
+          import os, pathlib, shutil
+          wb = pathlib.Path(os.environ["RUNNER_TEMP"]) / "hamon-workbench"
+          shutil.copytree(os.environ["GITHUB_WORKSPACE"], wb / "repository",
+                          ignore=shutil.ignore_patterns(".git", ".codegraph", "node_modules", "__pycache__"))
+          for name in ("tmp", "cache"):
+              (wb / name).mkdir()
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"HAMON_WORKBENCH={wb}\nTMPDIR={wb}/tmp\nTMP={wb}/tmp\nTEMP={wb}/tmp\nXDG_CACHE_HOME={wb}/cache\nPYTHONDONTWRITEBYTECODE=1\n")
+          PYWB
       - name: Install Playwright and Chromium
         run: |
-          npm install --prefix "$RUNNER_TEMP/overdrive-browser" --no-package-lock --no-audit --no-fund playwright@1.62.1
-          "$RUNNER_TEMP/overdrive-browser/node_modules/.bin/playwright" install --with-deps chromium
+          export PLAYWRIGHT_BROWSERS_PATH="$HAMON_WORKBENCH/browser/cache"
+          npm install --prefix "$HAMON_WORKBENCH/browser" --no-package-lock --no-audit --no-fund playwright@1.62.1
+          "$HAMON_WORKBENCH/browser/node_modules/.bin/playwright" install --with-deps chromium
       - name: Check roadmap, theme, and saved IaC evidence in the browser
         run: |
-          export OVERDRIVE_PLAYWRIGHT_PATH="$RUNNER_TEMP/overdrive-browser/node_modules/playwright"
+          cd "$HAMON_WORKBENCH/repository"
+          export PLAYWRIGHT_BROWSERS_PATH="$HAMON_WORKBENCH/browser/cache"
+          export OVERDRIVE_PLAYWRIGHT_PATH="$HAMON_WORKBENCH/browser/node_modules/playwright"
           node --test tests/*review-browser.test.mjs
 
   native:
-    name: Native harnesses
+    name: Native child evidence
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -60,22 +94,59 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
+      - name: Prepare isolated workbench
+        run: |
+          python3 - <<'PYWB'
+          import os, pathlib, shutil
+          wb = pathlib.Path(os.environ["RUNNER_TEMP"]) / "hamon-workbench"
+          shutil.copytree(os.environ["GITHUB_WORKSPACE"], wb / "repository",
+                          ignore=shutil.ignore_patterns(".git", ".codegraph", "node_modules", "__pycache__"))
+          for name in ("tmp", "cache"):
+              (wb / name).mkdir()
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"HAMON_WORKBENCH={wb}\nTMPDIR={wb}/tmp\nTMP={wb}/tmp\nTEMP={wb}/tmp\nXDG_CACHE_HOME={wb}/cache\nPYTHONDONTWRITEBYTECODE=1\n")
+          PYWB
       - name: Install pinned runtimes
         run: |
-          npm install --prefix "$RUNNER_TEMP/hamon-harnesses" --install-strategy=nested --no-audit --no-fund \
+          npm install --prefix "$HAMON_WORKBENCH/harnesses" --install-strategy=nested --no-audit --no-fund \
             @openai/codex@0.164.0 @anthropic-ai/claude-code@2.1.308 @earendil-works/pi-coding-agent@0.84.4 \
             @oh-my-pi/pi-coding-agent@19.3.0 @oven/bun-linux-x64@1.4.4
       - name: Check skill discovery, bundled map rendering, and native mutations
         run: |
-          export OVERDRIVE_CODEX_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/.bin/codex"
+          cd "$HAMON_WORKBENCH/repository"
+          export OVERDRIVE_CODEX_BIN="$HAMON_WORKBENCH/harnesses/node_modules/.bin/codex"
           export OVERDRIVE_CODEX_NATIVE_PATCH=1
-          export OVERDRIVE_CLAUDE_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/.bin/claude"
+          export OVERDRIVE_CLAUDE_BIN="$HAMON_WORKBENCH/harnesses/node_modules/.bin/claude"
           export OVERDRIVE_CLAUDE_NATIVE_WRITE=1
-          export OVERDRIVE_PI_PACKAGE="$RUNNER_TEMP/hamon-harnesses/node_modules/@earendil-works/pi-coding-agent"
-          export OVERDRIVE_OMP_PACKAGE="$RUNNER_TEMP/hamon-harnesses/node_modules/@oh-my-pi/pi-coding-agent"
-          export OVERDRIVE_BUN_BIN="$RUNNER_TEMP/hamon-harnesses/node_modules/@oven/bun-linux-x64/bin/bun"
+          export OVERDRIVE_PI_PACKAGE="$HAMON_WORKBENCH/harnesses/node_modules/@earendil-works/pi-coding-agent"
+          export OVERDRIVE_OMP_PACKAGE="$HAMON_WORKBENCH/harnesses/node_modules/@oh-my-pi/pi-coding-agent"
+          export OVERDRIVE_BUN_BIN="$HAMON_WORKBENCH/harnesses/node_modules/@oven/bun-linux-x64/bin/bun"
           node --test tests/harness_compatibility.test.mjs
           case_dir=$(mktemp -d)
           trap 'rm -rf -- "$case_dir"' EXIT
           python3 -B install.py --local --project "$case_dir"
           node --test "$case_dir/.agents/skills/overdrive/tests/pi-guardrail-native.test.mjs"
+      - name: Qualify actual child dispatch separately from direct tools
+        run: |
+          cd "$HAMON_WORKBENCH/repository"
+          python3 - <<'PYCONFIG'
+          import json, os, pathlib
+          wb = pathlib.Path(os.environ["HAMON_WORKBENCH"])
+          packages = wb / "harnesses/node_modules"
+          required = {
+              "codex": ["launch", "identity", "instructions", "permissions", "result", "terminal"],
+              "claude-code": ["launch", "identity", "instructions", "permissions", "result", "terminal"],
+              "pi": ["launch", "instructions", "permissions", "result", "terminal"],
+              "oh-my-pi": ["launch", "identity", "instructions", "permissions", "result"],
+          }
+          config = {"requiredObserved": required,
+                    "versions": {"codex": "0.164.0", "claude-code": "2.1.308", "pi": "0.84.4", "oh-my-pi": "19.3.0"},
+                    "codex": {"codexBin": str(packages / ".bin/codex")},
+                    "claude-code": {"claudeBin": str(packages / ".bin/claude")},
+                    "pi": {"piBin": str(packages / ".bin/pi"), "piPackage": str(packages / "@earendil-works/pi-coding-agent")},
+                    "oh-my-pi": {"ompPackage": str(packages / "@oh-my-pi/pi-coding-agent"),
+                                  "bunBin": str(packages / "@oven/bun-linux-x64/bin/bun")}}
+          (wb / "native-config.json").write_text(json.dumps(config))
+          PYCONFIG
+          node tests/qualify-native-children.mjs "$HAMON_WORKBENCH/native-children" "$HAMON_WORKBENCH/native-config.json"
+          # Raw evidence remains in the isolated runner workbench; no artifact upload.

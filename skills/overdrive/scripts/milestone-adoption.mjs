@@ -1,5 +1,5 @@
-import {sameWorkspaceValue as same,workspaceLockFolder,assertStorageWritable} from './workspace-paths.mjs';
-import {mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';
+import {sameWorkspaceValue as same} from './workspace-paths.mjs';
+import {withWorkspaceLock} from './workspace-lock.mjs';
 import {currentTaskCheckpoint} from './task-checkpoint.mjs';
 import {taskCommunicationState} from './communication-state.mjs';
 import {readMilestoneRecord,stableBytes} from './milestone-store.mjs';
@@ -7,7 +7,7 @@ import {governingMilestonePlan,milestonePlanFolder} from './milestone-plan.mjs';
 import {recordId,text,wholeProof} from './milestone-model.mjs';
 import {repoJson,proof,verifyProof,readRepoFile,sha256} from './repo-evidence.mjs';
 import {verifyRequirementsBinding,immutableBytes} from './requirements-evidence.mjs';
-import {withRevisionLock} from './review-revisions.mjs';import {directories} from './render-review.mjs';import {requireWritableWorkspace} from './workspace-layout.mjs';
+import {withRevisionLock} from './review-revisions.mjs';import {requireWritableWorkspace} from './workspace-layout.mjs';
 const folder='.hamon/evidence/milestone-adoptions';
 function optional(root,path){try{return repoJson(root,path);}catch(e){if(e.code==='ENOENT')return;throw e;}}
 export function readLegacyAdoption(root,legacyTask){
@@ -22,9 +22,8 @@ export function readLegacyAdoption(root,legacyTask){
 }
 export async function adoptLegacyTask(root,legacyTask,input){
  await requireWritableWorkspace(root,{unitKind:'milestone'});recordId(legacyTask);recordId(input.milestoneId);recordId(input.requestId);text(input.reference,'explicit transfer decision');
- const scratch=await directories(root,workspaceLockFolder(root),true),lock=join(scratch,'.'+legacyTask.toLowerCase()+'.checkpoint-lock');
- return withRevisionLock(root,'milestone-adoption',async()=>{
-  await mkdir(lock);try{assertStorageWritable(root);
+ const key='.'+legacyTask.toLowerCase()+'.checkpoint-lock';
+ return withRevisionLock(root,'milestone-adoption',()=>withWorkspaceLock(root,key,async()=>{
    const old=currentTaskCheckpoint(root,legacyTask);if(!old||!old.stage||old.stage==='done'||old.closure)throw new Error('Choose one unfinished legacy task');
    const original=proof(root,old.path);if(original.sha256!==input.expectedLegacy)throw new Error('Legacy checkpoint changed');
    const sourcePath=folder+'/legacy/'+legacyTask+'.json',targetPath=folder+'/milestones/'+input.milestoneId+'.json',source=optional(root,sourcePath),target=optional(root,targetPath);
@@ -50,6 +49,6 @@ export async function adoptLegacyTask(root,legacyTask,input){
    const data={schemaVersion:1,kind:'legacy-milestone-adoption',legacyTask,milestoneId:input.milestoneId,expectedLegacy:input.expectedLegacy,expectedMilestone:input.expectedMilestone,governing:current.state.governing,context,by:input.by,reference:input.reference,requestId:input.requestId};
    const bytes=stableBytes(data);const artifact=await immutableBytes(root,sourcePath,bytes);await immutableBytes(root,targetPath,bytes);
    return {artifact,milestoneId:input.milestoneId,reused:Boolean(existing),href:'.hamon/review/index.html#plan?revision='+encodeURIComponent(approved.source.path)};
-  }finally{await rm(lock,{recursive:true});}
- });
+ },{busy:'Another checkpoint update is in progress for '+legacyTask,
+   error:message=>Object.assign(new Error(message),{code:'EEXIST'})}));
 }

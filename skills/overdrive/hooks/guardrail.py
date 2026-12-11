@@ -308,7 +308,38 @@ def check_red(root, state, approved=None):
             raise Blocked(f'Refresh failing-test evidence because {relative} is missing or changed')
 
 
-def check_worktree(cwd, raw_paths, *, patch=False, proposal=None):
+def check_delegated_writer(root, state, actor):
+    path = workspace_path(root, Path('.overdrive/runtime/delegated-writer.json'))
+    if path.resolve() != path:
+        raise Blocked('Delegated writer ownership must be a direct worktree file')
+    if not path.exists():
+        histories = workspace_path(root, Path('.overdrive/evidence/delegation'))
+        if histories.exists() or histories.is_symlink():
+            workflow_check(root, ['milestone', 'verify-writer', json.dumps({'active': state, 'edit': {'nativeActor': actor}})],
+                           None, 'Verify delegated writer ownership')
+        if isinstance(actor, dict) and all(text(actor.get(key)) for key in ('harness', 'sessionId', 'agentId')):
+            key = [actor['harness'], actor['sessionId'], actor['agentId']]
+            digest = hashlib.sha256(json.dumps(key, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
+            identity = workspace_path(root, Path('.overdrive/multi-agent/writer-identities', digest + '.json'))
+            if identity.resolve() != identity or identity.exists():
+                raise Blocked('Delegated writer requires an active lease for its registered child identity')
+        return
+    owner = json.loads(path.read_text(encoding='utf-8'))
+    if (owner.get('schemaVersion') != 1 or owner.get('kind') != 'hamon-delegated-writer'
+            or owner.get('state') != 'active' or not text(owner.get('token'))
+            or not text(owner.get('attemptId')) or not SHA256.fullmatch(owner.get('assignmentSha256', ''))):
+        raise Blocked('Delegated writer ownership is inactive or incomplete')
+    if (not state or state.get('unitKind') != 'milestone'
+            or any(owner.get(key) is None or owner[key] != state.get(key)
+                   for key in ('milestoneId', 'taskId', 'epoch'))):
+        raise Blocked('Delegated writer task or epoch differs from the active milestone')
+    if (not isinstance(actor, dict) or not all(text(actor.get(key)) for key in ('harness', 'agentId', 'sessionId'))
+            or owner.get('nativeActor') != actor):
+        raise Blocked('Delegated writer requires the active native child identity')
+    return owner['token']
+
+
+def check_worktree(cwd, raw_paths, *, patch=False, proposal=None, actor=None):
     if not text(cwd) or not Path(cwd).is_absolute():
         raise Blocked('A structured edit needs its absolute working directory')
     cwd = Path(cwd).resolve()
@@ -318,6 +349,7 @@ def check_worktree(cwd, raw_paths, *, patch=False, proposal=None):
     root = Path(os.fsdecode(result.stdout).rstrip('\n')).resolve()
     policy = required_policy(root)
     state = state_for(root)
+    writer_token = check_delegated_writer(root, state, actor)
     if state is None and policy is None:
         return
     if patch:
@@ -328,7 +360,7 @@ def check_worktree(cwd, raw_paths, *, patch=False, proposal=None):
     paths = {repo_path(root, cwd, path) for path in raw_paths}
     additions = proposed_additions(root, cwd, paths, proposal)
     if state and state.get('unitKind') == 'milestone':
-        workflow_check(root, ['milestone', 'verify-edit', json.dumps({'active': state, 'edit': {'paths': sorted(paths), 'testAdditions': additions}})],
+        workflow_check(root, ['milestone', 'verify-edit', json.dumps({'active': state, 'edit': {'paths': sorted(paths), 'testAdditions': additions, 'expectedWriterToken': writer_token, 'nativeActor': actor}})],
                        None, 'Verify active milestone task')
         return
     preexisting = {repo_path(root, root, path).casefold()
@@ -360,7 +392,7 @@ def check(event, mode):
         tests, production = classify_paths(set(event['paths']), event['policy'], preexisting)
         return {'tests': sorted(tests), 'production': sorted(production)}
     if mode == '--paths':
-        check_worktree(event.get('cwd'), event.get('paths'), proposal=event.get('proposal'))
+        check_worktree(event.get('cwd'), event.get('paths'), proposal=event.get('proposal'), actor=event.get('nativeActor'))
         return
     if event.get('hook_event_name') != 'PreToolUse':
         return
@@ -368,10 +400,12 @@ def check(event, mode):
     arguments = event.get('tool_input')
     if not isinstance(arguments, dict):
         arguments = {}
+    actor = {'harness': 'claude-code' if mode == '--claude' else 'codex',
+             'agentId': event.get('agent_id'), 'sessionId': event.get('session_id')}
     if mode == '--claude' and tool in CLAUDE_PATH_FIELDS:
-        check_worktree(event.get('cwd'), [arguments.get(CLAUDE_PATH_FIELDS[tool])], proposal={'tool': tool, 'input': arguments})
+        check_worktree(event.get('cwd'), [arguments.get(CLAUDE_PATH_FIELDS[tool])], proposal={'tool': tool, 'input': arguments}, actor=actor)
     elif mode == '--codex' and tool == 'apply_patch':
-        check_worktree(event.get('cwd'), arguments.get('command'), patch=True)
+        check_worktree(event.get('cwd'), arguments.get('command'), patch=True, actor=actor)
 
 
 def main():

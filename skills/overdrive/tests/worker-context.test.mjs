@@ -47,6 +47,14 @@ function fixture(t) {
   return {root, write, checkpoint, request, grant, save, policy};
 }
 
+function completionResponse(message, finishReason) {
+  return new Response(JSON.stringify({
+    id: 'chatcmpl-fixture', object: 'chat.completion', created: 1780000000, model: 'review-model-2026',
+    choices: [{index: 0, message: {role: 'assistant', refusal: null, ...message}, finish_reason: finishReason, logprobs: null}],
+    usage: {prompt_tokens: 41, completion_tokens: 9, total_tokens: 50},
+  }), {headers: {'Content-Type': 'application/json'}});
+}
+
 test('local task context points to scoped CSV files and the current checkpoint', async t => {
   const {root, request} = fixture(t);
   const input = {...request, maxInputBytes: 800,
@@ -79,11 +87,50 @@ test('cloud sends the reviewed CSV text only to the approved route and returns m
     const body = JSON.parse(init.body);
     assert.deepEqual(body, {model: request.route.model, messages: [{role: 'user', content: JSON.stringify(payload)}]});
     assert.doesNotMatch(init.body, /private|customer|docs\/export|tests\/export|candidate|928AB4095AD8/);
-    return new Response(JSON.stringify({model: 'review-model-2026', choices: [{message: {content: 'Add a leap-day case.'}}]}));
+    return completionResponse({content: 'Add a leap-day case.'}, 'stop');
   };
   const result = await sendContext(root, requestPath, preview, fetcher, {OVERDRIVE_FIXTURE_KEY: 'fixture'});
-  assert.deepEqual(result, {receipt: {...receipt, observedModel: 'review-model-2026'}, response: 'Add a leap-day case.'});
+  assert.deepEqual(result, {receipt: {...receipt, observedModel: 'review-model-2026', finishReason: 'stop'}, outcome: 'completed', response: 'Add a leap-day case.'});
   assert.doesNotMatch(JSON.stringify(result.receipt), /Add a leap-day case|Both dates are inclusive|Bearer/);
+});
+
+for (const {message, reason, outcome, response = null} of [
+  {message: {content: 'Partial advisory'}, reason: 'length', outcome: 'truncated', response: 'Partial advisory'},
+  {message: {content: null, refusal: 'Unable to help with this request.'}, reason: 'stop', outcome: 'refused'},
+  {message: {content: 'Filtered fragment'}, reason: 'content_filter', outcome: 'filtered'},
+  {message: {content: 'Unconfirmed text'}, reason: null, outcome: 'interrupted'},
+  {message: {content: 'Unconfirmed text'}, outcome: 'interrupted'},
+  {message: {content: 'Unrecognized termination'}, reason: 'unknown', outcome: 'unsupported'},
+  {message: {content: ' '}, reason: 'stop', outcome: 'unsupported'},
+  {message: {role: 'tool', tool_call_id: 'call_fixture', content: 'Tool output'}, reason: 'stop', outcome: 'unsupported'},
+  {message: {content: 'Unconfirmed text', refusal: {reason: 'denied'}}, reason: 'stop', outcome: 'unsupported'},
+  {
+    message: {content: null, tool_calls: [{id: 'call_fixture', type: 'function', function: {name: 'example', arguments: '{}'}}]},
+    reason: 'tool_calls', outcome: 'unsupported',
+  },
+]) {
+  test('cloud classifies ' + outcome + ' output with finish reason ' + String(reason), async t => {
+    const {root, request, policy} = fixture(t);
+    policy();
+    const {preview} = prepareContext(root, request);
+    const result = await sendContext(root, request, preview,
+      () => completionResponse(message, reason), {OVERDRIVE_FIXTURE_KEY: 'fixture'});
+    assert.equal(result.outcome, outcome);
+    assert.equal(result.receipt.finishReason, reason ?? null);
+    assert.equal(result.response, response);
+  });
+}
+
+test('cloud classifies an interrupted connection without an observed model or termination reason', async t => {
+  const {root, request, policy} = fixture(t);
+  policy();
+  const {preview} = prepareContext(root, request);
+  const result = await sendContext(root, request, preview,
+    async () => { throw new TypeError('fetch failed'); }, {OVERDRIVE_FIXTURE_KEY: 'fixture'});
+  assert.equal(result.outcome, 'interrupted');
+  assert.equal(result.receipt.observedModel, null);
+  assert.equal(result.receipt.finishReason, null);
+  assert.equal(result.response, null);
 });
 
 test('cloud preparation rejects unapproved routes, source access, and input budgets', t => {

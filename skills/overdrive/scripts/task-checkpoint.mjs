@@ -1,6 +1,7 @@
-import {storageRelative, workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, legacyWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
+import {withWorkspaceLock} from './workspace-lock.mjs';
+import {storageRelative, canonicalWorkspacePath, legacyWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
 import {inspectExchanges} from './spin-evidence.mjs';
-import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import {chmod, link, rename, writeFile} from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
 import { embeddedSnapshot, proof, readRepoFile, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
@@ -109,15 +110,7 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
   const proposed = request?.checkpoint;
   if (![3, 4].includes(proposed?.schemaVersion)) throw new Error('New checkpoint writes require schemaVersion 3 (legacy) or 4');
   await directories(root, taskFolder, true);
-  const scratch = await directories(root, workspaceLockFolder(root), true);
-  const lock = join(scratch, '.' + id.toLowerCase() + '.checkpoint-lock');
-  try { await mkdir(lock); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error('Another checkpoint update is in progress for ' + id);
-  }
-  try {
-    assertStorageWritable(root);
+  return withWorkspaceLock(root,'.'+id.toLowerCase()+'.checkpoint-lock',async lock=>{
     const {readLegacyAdoption}=await import('./milestone-adoption.mjs');if(readLegacyAdoption(root,id))throw new Error('Legacy work was transferred to a milestone; resume its governing plan');
     const original = readRecord(root, id);
     const useJson = json || canonicalWorkspacePath(original?.path)?.endsWith('.json');
@@ -182,9 +175,7 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
     if (replacing) await rename(staged, filename);
     else await link(staged, filename);
     return {...next, checkpointSha256: sha256(updated), ...report};
-  } finally {
-    await rm(lock, {recursive: true});
-  }
+  },{busy:'Another checkpoint update is in progress for '+id});
 }
 
 export function currentTaskCheckpoint(root, id) {

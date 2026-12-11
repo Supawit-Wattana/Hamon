@@ -27,5 +27,5 @@ test('failed upstream human feedback holds an already active dependent assignmen
  const s=f.state(),feedback=await immutableJson(f.root,'.overdrive/evidence/failed-local-feedback.json',{schemaVersion:1,kind:'milestone-local-test',milestoneId:'M1',plan:s.governing.plan,candidate:s.candidate,outcome:'failed',by:'Owner',reference:'Synthetic actual human feedback',result:'Export failed manual testing',endpoint:f.planInput.endpoint});
  await recordMilestoneFeedback(f.root,'M1',{expected:f.stateProof().sha256,requestId:'feedback',handoff,localTesting:feedback});assert.ok(repoJson(f.root,'.overdrive/milestones/M1.json').failedHandoff);
  assert.throws(()=>prepareDelegation(f.root,request),/prerequisite|failed|hold/i);
- assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'worker',outcome:'completed',summary:'Old dependent result',candidate:assignment.candidate,evidence:[]}),/prerequisite|failed|hold/i);
+ assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'worker',outcome:'completed',summary:'Old dependent result',candidate:assignment.candidate,evidence:[]}),/prerequisite|failed|hold/i);
 });

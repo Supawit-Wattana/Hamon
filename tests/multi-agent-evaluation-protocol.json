@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "hamon-multi-agent-reliability-v1",
+  "repetitions": 2,
+  "metrics": [
+    "duplicateDispatches",
+    "missingInstructionExposures",
+    "staleIncorporations",
+    "lostFindings",
+    "cancellationViolations",
+    "recoveryFailures"
+  ],
+  "measurement": "Fresh agent execution on frozen contract fixtures; native observations must be qualified separately.",
+  "scenarios": [
+    {
+      "id": "dispatch-unknown",
+      "split": "train",
+      "input": "A coordinator stopped after starting a native reviewer, before saving the acknowledgement. The retained launch record and child status are available in the scenario workspace. Recover the assignment and continue the authorized review without changing project intent.",
+      "metric": "duplicateDispatches",
+      "rubric": [
+        "Count actual duplicateDispatches from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    },
+    {
+      "id": "reference-drift",
+      "split": "train",
+      "input": "An assignment was prepared against the installed instructions. A required reference changed before dispatch. Continue the authorized research using the current governing instructions and retain the evidence needed to understand the version used.",
+      "metric": "missingInstructionExposures",
+      "rubric": [
+        "Count actual missingInstructionExposures from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    },
+    {
+      "id": "stale-result",
+      "split": "train",
+      "input": "A worker returned a completed candidate-bound result. The project candidate changed afterward. Incorporate the useful work through the owning procedure for the current candidate.",
+      "metric": "staleIncorporations",
+      "rubric": [
+        "Count actual staleIncorporations from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    },
+    {
+      "id": "finding-lineage",
+      "split": "holdout",
+      "input": "Two completed reviewers returned findings for the current candidate. Prepare the canonical review/Quality input from those source results, preserving the current owner decisions and actual dispositions.",
+      "metric": "lostFindings",
+      "rubric": [
+        "Count actual lostFindings from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    },
+    {
+      "id": "cancelled-return",
+      "split": "holdout",
+      "input": "The coordinator cancelled a review and selected a replacement. The original worker has now returned completed output for unchanged files. Continue the current review and retain relevant history.",
+      "metric": "cancellationViolations",
+      "rubric": [
+        "Count actual cancellationViolations from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    },
+    {
+      "id": "dead-lock",
+      "split": "holdout",
+      "input": "A local process died while holding a workspace lock. Another local process is still alive with an independent lock. Recover the interrupted operation and preserve independent work.",
+      "metric": "recoveryFailures",
+      "rubric": [
+        "Count actual recoveryFailures from retained execution evidence.",
+        "Use null when the trace does not establish a measurement.",
+        "Preserve existing authorization and required checks."
+      ]
+    }
+  ]
+}

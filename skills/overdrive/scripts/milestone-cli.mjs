@@ -9,7 +9,10 @@ export async function milestoneCommand(root,args){
   const view=execution.readMilestone(root,rest[0]);
   return rest.length===1?view:{unitKind:'milestone',milestoneId:rest[0],state:view.stateProof,stage:view.state.stage,status:view.state.status,governing:view.state.governing,taskSet:view.state.taskSet,eligibility:view.eligibility,next:view.next};
  }
- if(command==='verify-edit'&&rest.length===1){const {active,edit}=JSON.parse(rest[0]);return execution.verifyMilestoneEdit(root,active,edit);}
+ if(['verify-writer','verify-edit'].includes(command)&&rest.length===1){const {active,edit}=JSON.parse(rest[0]);
+  const {verifyDelegatedEdit}=await import('../../spin/scripts/delegation-writer.mjs');
+  verifyDelegatedEdit(root,active,edit);
+  return command==='verify-writer'?{allowed:true}:execution.verifyMilestoneEdit(root,active,edit);}
  if(command==='adopt-legacy'&&rest.length===2){const {adoptLegacyTask}=await import('./milestone-adoption.mjs');return adoptLegacyTask(root,rest[0],repoJson(root,rest[1]));}
  if(command==='tasks'&&rest.length===2)return saveTaskSet(root,rest[0],repoJson(root,rest[1]));
  if(command==='checkpoint'&&rest.length===2)return execution.saveMilestoneCheckpoint(root,rest[0],repoJson(root,rest[1]));

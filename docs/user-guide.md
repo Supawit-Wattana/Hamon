@@ -198,7 +198,7 @@ Use specialist workers for this milestone. Keep one implementation writer,
 then review the exact candidate for correctness, security and test coverage.
 ```
 
-The coordinator can use Explorer, Researcher, Author/Planner, Implementer, Reviewer and Verifier roles. Reviewer selects the needed lenses; Overdrive Plan remains responsible for test design. Spin handles shared coordination and onboarding. Worker completion returns a result for verification; it does not supply your approval or manual-test feedback.
+The coordinator can use Explorer, Researcher, Author/Planner, Implementer, Reviewer and Verifier roles. Reviewer selects the needed lenses; Overdrive Plan remains responsible for test design. Spin handles shared coordination and onboarding. Assignments retain dispatch, recovery and source-result records. The coordinator verifies the actual child, instruction versions, write ownership and typed results before incorporation. Worker completion does not supply your approval or manual-test feedback. Unknown native capabilities hold only the dependent assignment; direct execution remains available.
 
 Start onboarding with `$spin wizard setup --agent <harness>` (also available through Hamon or Overdrive). The bundle supports Codex, Claude Code, Pi, oh-my-pi, Hermes and oh-my-hermes. Wizard inspects the actual profile and maps roles to existing native workers; Pi needs its specific delegation backend identified. Setup reports installed, configured, available and verified separately. Native configuration, model changes and probe/worker dispatch retain their applicable authorization.
 

@@ -1,4 +1,5 @@
-import {workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
+import {withWorkspaceLock} from './workspace-lock.mjs';
+import {canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
 import {activeMilestoneTasks,milestoneRecords} from './milestone-ownership.mjs';
 import {readLegacyAdoption} from './milestone-adoption.mjs';
 import {blockingDecisionForTask,legacyRoadmapHold} from './decision-triage.mjs';
@@ -7,7 +8,7 @@ import {taskCommunicationState} from './communication-state.mjs';
 import {verifyRequirementsBinding} from './requirements-evidence.mjs';
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import {existsSync, linkSync, lstatSync, mkdtempSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
 import { dirname, join } from 'node:path';
 import {directories} from './render-review.mjs';
 import { fileURLToPath } from 'node:url';
@@ -547,6 +548,8 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
     if (record.schemaVersion >= 4 || next.findings) {
       verifyFindings(root, next.findings, context);
     }
+    const {verifyLegacyFindingLineage}=await import('../../spin/scripts/delegation-domain-receipt.mjs');
+    verifyLegacyFindingLineage(root,next);
   }
   return auditFields(auditWarnings);
 }
@@ -586,17 +589,7 @@ async function guardrailState(root, path, record, action) {
     candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   }
   const destination = workspaceJoin(root, statePath);
-  const scratch = await directories(root, workspaceLockFolder(root), true);
-  if (!lstatSync(scratch).isDirectory()) throw new Error('Overdrive scratch must be a worktree-local directory');
-  const lock = join(scratch, 'guardrail-lock');
-  try {
-    mkdirSync(lock);
-  } catch (error) {
-    if (error.code === 'EEXIST') throw new Error('Another guardrail state update is active');
-    throw error;
-  }
-  try {
-    assertStorageWritable(root);
+  return withWorkspaceLock(root,'guardrail-lock',async lock=>{
     await directories(root, dirname(statePath), true);
     if(action==='activate'&&activeMilestoneTasks(root).length)throw new Error('A milestone execution task owns this worktree');
     const current = optional(root, statePath, repoJson);
@@ -630,9 +623,7 @@ async function guardrailState(root, path, record, action) {
     writeFileSync(staged, JSON.stringify(state, null, 2) + '\n', {mode: 0o600});
     linkSync(staged, destination);
     return {...state, ...auditFields(auditWarnings)};
-  } finally {
-    rmSync(lock, {recursive: true});
-  }
+  },{busy:'Another guardrail state update is active'});
 }
 
 function workspaceGit() {

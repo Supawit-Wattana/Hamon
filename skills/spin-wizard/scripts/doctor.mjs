@@ -19,9 +19,10 @@ const essentialFiles = [
   '../spin-review/scripts/workspace-review.mjs', '../spin-review/scripts/review-page.mjs',
   '../spin-workspace-setup/scripts/workspace.mjs', '../spin/scripts/operations.mjs',
   '../hamon/scripts/operations.mjs', 'scripts/operations.mjs',
-  'SKILL.md', 'bundle.json', 'references/commands.md', 'scripts/workflow.mjs', 'scripts/workspace.mjs', 'scripts/workspace-layout.mjs', 'scripts/workspace-paths.mjs', 'scripts/workspace-paths.json', 'scripts/workspace-migrate.mjs',
+  'SKILL.md', 'bundle.json', 'references/commands.md', 'scripts/workflow.mjs', 'scripts/workspace.mjs', 'scripts/workspace-layout.mjs', 'scripts/workspace-paths.mjs', 'scripts/workspace-paths.json', 'scripts/workspace-lock.mjs', 'scripts/workspace-migrate.mjs',
   'scripts/workspace-review.mjs', 'scripts/review-records.mjs', 'scripts/handoff-report.mjs', 'scripts/wizard-hooks.mjs', 'scripts/wizard-agents.mjs',
   'scripts/wizard-instructions.mjs', 'scripts/worker-context.mjs', 'hooks/guardrail.py',
+  '../spin/scripts/delegation-packet.mjs', '../spin/scripts/delegation-instructions.mjs', '../spin/scripts/delegation-results.mjs', '../spin/scripts/delegation-lifecycle.mjs', '../spin/scripts/delegation-capabilities.mjs', '../spin/scripts/delegation-collector.mjs', '../spin/scripts/delegation-writer.mjs', '../spin/scripts/delegation-domain-receipt.mjs',
   'scripts/requirements-evidence.mjs', 'scripts/requirements-intake.mjs', 'scripts/spin-evidence.mjs', 'scripts/communication-state.mjs',
 ];
 const skillName = /^(?:hamon(?:-(?:discover|specify|review))?|spin(?:-(?:migrate|wizard|workspace-setup|review))?|overdrive-(?:grind|groom|implement|plan|review))$/;

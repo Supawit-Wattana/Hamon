@@ -1,3 +1,4 @@
+import {hostname} from 'node:os';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {existsSync,readFileSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
@@ -49,7 +50,7 @@ test('conditional Design UI approval uses the existing exact source and reviewer
 });
 test('a confirmed dead request lock is recovered without replacing canonical records',async t=>{
  const f=await fixture(t);const pid=Number(execFileSync(process.execPath,['-e','process.stdout.write(String(process.pid))'],{encoding:'utf8'}));
- const lock=join(f.root,'.overdrive/scratch/.central-review-lock-'+sha256('request/'+f.request.requestId));mkdirSync(lock,{recursive:true});writeFileSync(join(lock,'owner.json'),JSON.stringify({pid,nonce:'dead-owner'}));
+ const lock=join(f.root,'.overdrive/scratch/.central-review-lock-'+sha256('request/'+f.request.requestId));mkdirSync(lock,{recursive:true});writeFileSync(join(lock,'owner.json'),JSON.stringify({host:hostname(),pid,nonce:'dead-owner'}));
  assert.equal((await f.submitReviewDecision(f.root,f.request)).status,'recorded');
 });
 test('simultaneous explicit retries do not create competing acceptance receipts',async t=>{

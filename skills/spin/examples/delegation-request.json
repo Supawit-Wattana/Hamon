@@ -3,13 +3,43 @@
   "domain": "overdrive",
   "role": "implementer",
   "action": "write",
-  "work": {"kind": "milestone", "milestoneId": "M1", "taskId": "T1", "epoch": 2},
+  "work": {
+    "kind": "milestone",
+    "milestoneId": "M1",
+    "taskId": "T1",
+    "epoch": 2
+  },
   "stage": "implementation",
-  "route": {"mode": "local", "harness": "codex", "profile": "default", "provider": "<observed provider>", "model": "<observed model>"},
+  "route": {
+    "mode": "local",
+    "harness": "codex",
+    "profile": "default",
+    "provider": "<observed provider>",
+    "model": "<observed model>"
+  },
   "maxInputBytes": 16000,
   "assignment": "Implement the approved inclusive date filter using the task's actual RED/GREEN procedure.",
-  "skills": ["overdrive-implement"],
-  "paths": ["src/date-filter.mjs", "tests/date-filter.test.mjs"],
-  "sources": [{"path": "src/date-filter.mjs"}, {"path": "tests/date-filter.test.mjs"}],
-  "stop": "Return the exact candidate and observed results before milestone Quality."
+  "skills": [
+    "overdrive-implement"
+  ],
+  "paths": [
+    "src/date-filter.mjs",
+    "tests/date-filter.test.mjs"
+  ],
+  "sources": [
+    {
+      "path": "src/date-filter.mjs"
+    },
+    {
+      "path": "tests/date-filter.test.mjs"
+    }
+  ],
+  "stop": "Return the exact candidate and observed results before milestone Quality.",
+  "executor": {
+    "scope": "<mapping scope>",
+    "worker": "<selected native worker>",
+    "context": "fresh",
+    "backend": "<observed backend>",
+    "version": "<observed version>"
+  }
 }
