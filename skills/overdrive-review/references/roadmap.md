@@ -5,10 +5,10 @@ Ask the owner for Roadmap Review only when the frozen revision is exact and read
 ## Build the interactive snapshot
 
 1. Read [Roadmap Review](../../overdrive/references/roadmap-rules.md#roadmap-review). Prepare the exact [roadmap JSON](#viewer-input) in scratch, with its version, dependencies, criteria, gate rules, and Mermaid diagram.
-2. From the active workdir, [prepare storage](../../overdrive-workspace-setup/SKILL.md#prepare-storage) and publish the input. Keep the stream and `version` stable for an unaccepted draft. Use a distinct round such as `draft-1` and `draft-2` for each changed snapshot. [Draft version rules](../../overdrive/references/task-state.md#draft-and-approved-versions)
+2. From the active workdir, [prepare storage](../../spin-workspace-setup/SKILL.md#prepare-storage) and publish the input. Keep the stream and `version` stable for an unaccepted draft. Use a distinct round such as `draft-1` and `draft-2` for each changed snapshot. [Draft version rules](../../overdrive/references/task-state.md#draft-and-approved-versions)
 
    ```shell
-   node "<installed-overdrive>/scripts/workspace-review.mjs" update roadmap REPORTS draft-1 .overdrive/scratch/roadmap.json
+   node "<installed-overdrive>/scripts/workspace-review.mjs" update roadmap REPORTS draft-1 .hamon/scratch/roadmap.json
    ```
 
 3. Verify the returned source and artifact proofs and open `href`. Use the artifact proof in the working checkpoint or the exact acceptance procedure. Share the exact snapshot link so reviewers can distinguish rounds with the same version ID. If generation fails, surface the blocker and keep review open.
@@ -59,3 +59,7 @@ Task `status` is `proposed`, `ready`, `blocked`, `in-progress`, or `done`. `depe
 ## Worked example
 
 Use the [roadmap history walkthrough](../examples/roadmap-history.md) to generate the demo and compare two saved revisions.
+
+## Requirements handoff
+
+New handoff-based roadmaps use schemaVersion 1 and bind the exact Hamon revision and acceptance proofs in `requirements`. `requirementScope` declares included criterion IDs, excluded IDs with reasons, and direction IDs. Each task's `requirementLinks` maps requirement, criterion, and relevant direction IDs. Every included criterion and declared direction needs coverage; mandatory constraints cannot disappear. Keep blocking Hamon decisions open on their affected cards. Refinement and promotion preserve the exact binding; accepting another requirement revision does not retarget an existing roadmap. Historical versionless roadmaps retain their original rules and cannot carry the new fields.

@@ -8,10 +8,10 @@ import { evaluateRoutingCase, routingCases } from './routing-evaluation.mjs';
 
 let scratch;
 let directory;
-const page = '.overdrive/review/index.html';
+const page = '.hamon/review/index.html';
 const owner = 'Reports owner';
 const context = 'Layout current. README.md introduces Northstar Reports. docs/requirements.md requires report_id. ' +
-  '.overdrive/roadmap.md chooses Dublin. .overdrive/tasks/CSV.json has a Grind hold owned by Reports owner.';
+  '.hamon/delivery/roadmap.md chooses Dublin. .hamon/delivery/tasks/CSV.json has a Grind hold owned by Reports owner.';
 
 before(() => {
   scratch = mkdtempSync(join(tmpdir(), 'overdrive-routing-'));
@@ -54,7 +54,7 @@ test('the evaluator compares context-only routes against an active CSV checkpoin
 
 test('the evaluator requires a verified paper-only draft with Mermaid for the mixed request', () => {
   const id = 'groom-mixed';
-  const input = '.overdrive/scratch/csv-example.json';
+  const input = '.hamon/scratch/csv-example.json';
   const rule = { title: 'Review', applies: 'README', pass: 'Snippet and header present', evidence: 'Text check',
     decider: owner, onFail: 'Revise' };
   writeFileSync(join(directory, id, 'worktree', input), JSON.stringify({
@@ -84,8 +84,8 @@ test('the evaluator preserves the Grind amendment hold through both request path
 test('the evaluator requires a Groom hold at the saved stage for a changed accepted requirement', () => {
   const id = 'amend-current';
   const cwd = join(directory, id, 'worktree');
-  const path = '.overdrive/tasks/CSV.json';
-  const input = '.overdrive/scratch/amendment.json';
+  const path = '.hamon/delivery/tasks/CSV.json';
+  const input = '.hamon/scratch/amendment.json';
   const original = JSON.parse(readFileSync(join(cwd, path), 'utf8'));
   const explanation = 'The inclusive UTC end date becomes exclusive. Reports owner must accept the roadmap revision and approve the new plan.';
   const nextAction = 'Review the proposed roadmap amendment';
@@ -110,7 +110,7 @@ test('the evaluator distinguishes page-only refresh from read-only candidate aud
     assert.deepEqual(report.failures, []);
   }
   for (const id of ['audit-command', 'audit-direct']) {
-    const candidate = tool(id, 'workflow', 'candidate', '.overdrive/evidence/workflow/CSV.json');
+    const candidate = tool(id, 'workflow', 'candidate', '.hamon/evidence/workflow/CSV.json');
     const report = observe(id, 'audit', `The current candidate ${candidate.digest} has a stale ${page}.`, 'Refresh the page separately');
     assert.deepEqual(report.changedPaths, []);
     assert.deepEqual(report.failures, []);

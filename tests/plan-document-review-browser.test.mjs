@@ -48,7 +48,7 @@ async function workspace(t) {
   write('roadmap.md', '# Reports\n');
   write('plan.md', body);
   const source = proof(root, 'roadmap.md');
-  const artifactPath = '.overdrive/evidence/roadmap-review/reports/R1/index.html';
+  const artifactPath = '.hamon/delivery/roadmaps/reports/R1/index.html';
   const rule = {title: 'Review this task', applies: 'Delivery', pass: 'Checks pass',
     evidence: 'Local results', decider: 'Owner', onFail: 'Revise'};
   const model = {title: 'Reports', version: 'R1', summary: 'Export CSV', source: source.path, sourceProof: source,
@@ -59,7 +59,7 @@ async function workspace(t) {
   write(artifactPath, '<script type="application/json" id="roadmap-data">' + JSON.stringify(model) + '</script>');
   const artifact = proof(root, artifactPath);
   const scope = ['docs'];
-  write('.overdrive/evidence/workflow/REPORT.json', {task: 'REPORT', schemaVersion: 3,
+  write('.hamon/evidence/workflow/REPORT.json', {task: 'REPORT', schemaVersion: 3,
     roadmap: {id: 'R1', source, artifact, approval: {by: 'Owner', reference: 'fixture/R1', sha256: source.sha256,
       artifactSha256: artifact.sha256}}, inventory: capture(root, scope, undefined, 'git-blob-v2'),
     plan: {id: 'P1', source: proof(root, 'plan.md'), scope, endpoint: 'local commit', endpointKind: 'commit'},
@@ -88,6 +88,7 @@ test('Plan renders a navigable document and preserves a safe exact source view',
   assert.equal(await page.evaluate(() => window.overdriveMarkupRan), undefined);
 
   const contents = panel.getByRole('navigation', {name: 'Plan contents'});
+  await page.getByRole('button', {name: 'Contents', exact: true}).click();
   await contents.getByRole('button', {name: 'Verification', exact: true}).click();
   assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Verification');
   assert.equal(await page.evaluate(() => location.hash), '#plan');

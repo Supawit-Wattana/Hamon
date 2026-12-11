@@ -5,20 +5,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { capture, git, proof, termsDigest } from '../scripts/evidence.mjs';
+import { capture, embeddedSnapshot, git, proof, termsDigest } from '../scripts/evidence.mjs';
 import { checkedCandidate } from '../scripts/workflow.mjs';
 import { refreshWorkspaceReview } from '../scripts/workspace-review.mjs';
 
-const roadPath = '.overdrive/evidence/roadmap-review/project/R1/index.html';
-const mapPath = '.overdrive/evidence/architecture-review/T1/M1/index.html';
-const taskPath = '.overdrive/tasks/T1.md';
-const workflow = '.overdrive/evidence/workflow/T1.json';
+const roadPath = '.hamon/delivery/roadmaps/project/R1/index.html';
+const mapPath = '.hamon/evidence/architecture-review/T1/M1/index.html';
+const taskPath = '.hamon/delivery/tasks/T1.md';
+const workflow = '.hamon/evidence/workflow/T1.json';
 const workflowScript = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const reviewScript = fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url));
-const checks = '.overdrive/evidence/workflow/T1-checks.json';
+const checks = '.hamon/evidence/workflow/T1-checks.json';
 const rule = {title: 'Gate', applies: 'Delivery', pass: 'Requirements met', evidence: 'Results', decider: 'Human', onFail: 'Revise'};
 const roadmap = {title: 'Test roadmap', summary: 'Prepare launch', version: 'R1', state: 'proposed',
-  source: '.overdrive/roadmap.md', scope: {in: ['Feature'], out: []}, git: {state: 'agreed', endpoint: 'worktree'},
+  source: '.hamon/delivery/roadmap.md', scope: {in: ['Feature'], out: []}, git: {state: 'agreed', endpoint: 'worktree'},
   tasks: [{id: 'T1', title: 'Launch feature', summary: 'Prepare the feature', status: 'ready', owner: 'Team',
     priority: 'Normal', dependencies: [], acceptance: ['Feature works']}],
   layers: [['T1']], decisions: [], gates: {approve: [rule], quality: [rule]}};
@@ -73,7 +73,7 @@ function approvedCandidate(f) {
 
 function savedCheck(f, id, candidate, outcome = 'passed', command = id + ' tests') {
   const receipt = {id, candidate, outcome, reference: 'run/' + id};
-  const path = '.overdrive/evidence/' + id + '.json';
+  const path = '.hamon/evidence/' + id + '.json';
   f.write(path, {...receipt, command, exitCode: outcome === 'passed' ? 0 : 1, result: 'Observed ' + outcome});
   return {...receipt, source: proof(f.root, path)};
 }
@@ -87,29 +87,29 @@ test('refresh CLI publishes saved evidence and returns JSON for the selected wor
   const receipt = JSON.parse(execFileSync(process.execPath,
     [reviewScript, 'refresh', '--workdir', target.root, '--json'], {cwd: other.root}));
 
-  assert.equal(receipt.path, join(target.root, '.overdrive/review/index.html'));
+  assert.equal(receipt.path, join(target.root, '.hamon/review/index.html'));
   assert.equal(receipt.warningCount, 1);
   assert.ok(receipt.warnings[0].includes(roadPath));
   assert.ok(readFileSync(receipt.path, 'utf8').includes(receipt.warnings[0]));
   assert.equal(readFileSync(join(target.root, roadPath), 'utf8'), 'Malformed roadmap snapshot');
-  assert.equal(existsSync(join(other.root, '.overdrive')), false);
+  assert.equal(existsSync(join(other.root, '.hamon')), false);
 });
 
 test('refresh CLI refuses to initialize an empty workspace', t => {
   const f = fixture(t);
   assert.throws(() => execFileSync(process.execPath, [reviewScript, 'refresh'], {cwd: f.root, stdio: 'pipe'}),
-    error => error.status === 1 && /No existing \.overdrive workspace/.test(String(error.stderr)));
-  assert.equal(existsSync(join(f.root, '.overdrive')), false);
+    error => error.status === 1 && /No existing \.hamon workspace/.test(String(error.stderr)));
+  assert.equal(existsSync(join(f.root, '.hamon')), false);
 });
 
-test('candidate inspection is read-only and refresh writes only the generated page', t => {
+test('candidate inspection is read-only and refresh writes only derived review files', t => {
   const f = fixture(t);
   git(f.root, '-c', 'user.name=Hamon', '-c', 'user.email=hamon@example.invalid', 'commit', '--allow-empty', '-qm', 'Fixture');
   const {current} = approvedCandidate(f);
   git(f.root, 'add', 'app.js');
   const sourcePaths = [roadmap.source, roadPath, mapPath, taskPath, workflow, 'app.js', '.git/index'];
   const snapshot = () => ({
-    paths: readdirSync(join(f.root, '.overdrive'), {recursive: true}).filter(path =>
+    paths: readdirSync(join(f.root, '.hamon'), {recursive: true}).filter(path =>
       path !== 'review' && !path.startsWith('review/')).sort(),
     sources: sourcePaths.map(path => readFileSync(join(f.root, path))),
     refs: git(f.root, 'show-ref').toString(),
@@ -121,11 +121,14 @@ test('candidate inspection is read-only and refresh writes only the generated pa
   assert.equal(status(f).task.candidate, current.digest);
   assert.equal(status(f).task.stage, 'quality');
   assert.deepEqual(snapshot(), before);
-  assert.equal(existsSync(join(f.root, '.overdrive/review')), false);
+  assert.equal(existsSync(join(f.root, '.hamon/review')), false);
 
   const receipt = JSON.parse(execFileSync(process.execPath, [reviewScript, 'refresh', '--json'], {cwd: f.root}));
-  assert.equal(receipt.path, join(f.root, '.overdrive/review/index.html'));
-  assert.deepEqual(readdirSync(dirname(receipt.path)), ['index.html']);
+  assert.equal(receipt.path, join(f.root, '.hamon/review/index.html'));
+  assert.deepEqual(readdirSync(dirname(receipt.path)).sort(), ['index.html', 'layouts']);
+  const presentation = embeddedSnapshot(readFileSync(receipt.path), 'review-presentation');
+  assert.ok(presentation.layouts['roadmap:' + roadPath]);
+  assert.ok(presentation.layouts['architecture:' + mapPath]);
   assert.deepEqual(snapshot(), before);
   assert.equal(status(f).task.stage, 'quality');
 });
@@ -139,7 +142,7 @@ test('reports a verified handoff ahead of its checkpoint and an out-of-date revi
   await f.refresh();
   assert.equal(status(f).reviewSync.state, 'current');
 
-  const handoff = '.overdrive/evidence/workflow/T1-handoff.json';
+  const handoff = '.hamon/evidence/workflow/T1-handoff.json';
   f.write(handoff, {workflow, checks, candidate: '0'.repeat(64)});
   assert.ok(!status(f).syncIssues?.some(issue => issue.kind === 'checkpoint'));
   f.write(handoff, {workflow, checks, candidate: current.digest});
@@ -164,7 +167,7 @@ test('detects a changed underlying check proof even when the checkpoint and chec
   const {current} = approvedCandidate(f);
   f.write(checks, ['unit', 'smoke'].map(id => savedCheck(f, id, current.digest)));
   await f.refresh();
-  const evidence = '.overdrive/evidence/unit.json';
+  const evidence = '.hamon/evidence/unit.json';
   f.write(evidence, {result: 'Overwritten observation'});
   const interrupted = status(f);
   assert.equal(interrupted.reviewSync.state, 'stale');
@@ -194,9 +197,10 @@ test('quarantines malformed historical snapshots without losing either review hi
 
 test('projects the current structured task checkpoint before a roadmap or architecture snapshot exists', async t => {
   const f = fixture(t);
-  checkpoint(f, {stage: 'implementation', status: 'blocked', owner: 'Mina', next: 'Restore fixture', blocker: 'Fixture is down'});
-  f.write('.overdrive/tasks/T2.md', '# Only prose\nQuality passed');
-  const {currentTask} = await f.refresh();
+  checkpoint(f, {stage: 'implementation', status: 'blocked', owner: 'Mina', next: 'Restore fixture', blocker: 'Fixture is down',
+    workflow, privateNotes: 'A field outside the supported checkpoint contract'});
+  f.write('.hamon/delivery/tasks/T2.md', '# Only prose\nQuality passed');
+  const {currentTask, checkpointInputs} = await f.refresh();
   assert.equal(currentTask.id, 'T1');
   assert.equal(currentTask.path, taskPath);
   assert.equal(currentTask.stage, 'implementation');
@@ -205,17 +209,23 @@ test('projects the current structured task checkpoint before a roadmap or archit
   assert.equal(currentTask.next, 'Restore fixture');
   assert.equal(currentTask.blocker, 'Fixture is down');
   assert.equal(currentTask.revision, undefined);
+  assert.deepEqual(currentTask.record, {
+    schemaVersion: 1, id: 'T1', path: taskPath, stage: 'implementation', status: 'blocked',
+    owner: 'Mina', next: 'Restore fixture', blocker: 'Fixture is down', workflow,
+    inputDigest: checkpointInputs.T1,
+  });
+  assert.match(currentTask.record.inputDigest,/^[0-9a-f]{64}$/);
 });
 
 test('does not guess between active checkpoints or interpret prose as a persisted decision', async t => {
   const f = fixture(t);
   checkpoint(f, {});
-  checkpoint(f, {}, '.overdrive/tasks/T2.md');
-  f.write('.overdrive/tasks/T3.md', '# Prose only\nQuality approved');
+  checkpoint(f, {}, '.hamon/delivery/tasks/T2.md');
+  f.write('.hamon/delivery/tasks/T3.md', '# Prose only\nQuality approved');
   const {currentTask, warnings} = await f.refresh();
   assert.equal(currentTask, null);
   assert.ok(warnings.some(warning => warning.includes('T1') && warning.includes('T2')));
-  f.write('.overdrive/guardrail.json', {task: 'T2'});
+  f.write('.hamon/runtime/guardrail.json', {task: 'T2'});
   assert.equal((await f.refresh()).currentTask.id, 'T2');
 });
 
@@ -246,7 +256,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   assert.equal(snapshot.qualityDecision, undefined);
   assert.deepEqual(snapshot.testCases.map(item => item.status), ['Passed', 'Passed']);
 
-  const path = '.overdrive/evidence/workflow/T1-quality-decision.json';
+  const path = '.hamon/evidence/workflow/T1-quality-decision.json';
   const decision = {task: 'T1', workflow, candidate: current.digest, termsSha256: record.plan.approval.termsSha256,
     planSha256: record.plan.source.sha256, outcome: 'approved', by: 'Mina', reference: 'review/quality'};
   f.write(path, {...decision, termsSha256: 'b'.repeat(64)});
@@ -269,7 +279,7 @@ test('separates verified checks, an explicit human Quality decision, and the Git
   assert.deepEqual(snapshot.qualityDecision, {outcome: 'approved', by: 'Mina', reference: 'review/quality'});
   assert.equal(snapshot.handoff, undefined);
 
-  f.write('.overdrive/evidence/workflow/T1-handoff.json', {workflow, checks, candidate: current.digest});
+  f.write('.hamon/evidence/workflow/T1-handoff.json', {workflow, checks, candidate: current.digest});
   [snapshot] = (await f.refresh()).architecture;
   assert.equal(snapshot.qualityStatus, 'Approved');
   assert.equal(snapshot.handoff, 'local worktree');

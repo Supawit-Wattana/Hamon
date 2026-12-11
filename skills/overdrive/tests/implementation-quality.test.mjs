@@ -10,7 +10,7 @@ import { reviewedTermsDigest } from '../scripts/evidence.mjs';
 const workflow = fileURLToPath(new URL('../scripts/workflow.mjs', import.meta.url));
 const roadmap = fileURLToPath(new URL('../../overdrive-review/scripts/build-roadmap.mjs', import.meta.url));
 const refresh = fileURLToPath(new URL('../scripts/workspace-review.mjs', import.meta.url));
-const reviewPage = '.overdrive/review/index.html';
+const reviewPage = '.hamon/review/index.html';
 const baseRule = {title: 'Verify delivery', applies: 'Before delivery', pass: '1/1 approvals or checks',
   evidence: 'Saved result', decider: 'Owner', onFail: 'Return to implementation'};
 
@@ -145,7 +145,7 @@ test('passing local checks cannot waive protected tests or RED at implementation
 test('a current human request for changes blocks Quality and an otherwise valid handoff', t => {
   const f = fixture(t);
   f.approve();
-  const workflowPath = '.overdrive/evidence/workflow/T1.json';
+  const workflowPath = '.hamon/evidence/workflow/T1.json';
   f.write(workflowPath, f.record);
   const {digest: candidate} = f.run('candidate', workflowPath);
   const local = {id: 'csv-scenarios', candidate, outcome: 'passed', reference: 'local.json'};
@@ -169,7 +169,7 @@ test('a current human request for changes blocks Quality and an otherwise valid 
   const currentRejection = saveDecision('changes-requested', 'rejection.json');
   const checkpoint = {schemaVersion: 1, stage: 'quality', status: 'blocked',
     workflow: workflowPath, candidate, qualityDecision: currentRejection};
-  f.write('.overdrive/tasks/T1.md', '```overdrive-checkpoint\n' + JSON.stringify(checkpoint) + '\n```\n');
+  f.write('.hamon/delivery/tasks/T1.md', '```overdrive-checkpoint\n' + JSON.stringify(checkpoint) + '\n```\n');
   f.write('handoff.json', {...receipt, qualityDecision: archivedApproval});
   assert.throws(() => f.run('quality', workflowPath, checks), /changes requested/i);
   assert.throws(() => f.run('handoff', 'handoff.json'), /changes requested/i);
@@ -177,22 +177,22 @@ test('a current human request for changes blocks Quality and an otherwise valid 
     by: 'Owner', reference: 'Fixture human decision'});
 });
 
-test('new delivery requires exact Plan, Blueprint and candidate Review UI evidence before handoff', t => {
+test('delivery verifies current source evidence while Review UI projections remain nonblocking', t => {
   const f = fixture(t);
   f.record.schemaVersion = 5;
-  f.record.roadmap.artifact = f.freeze(f.rules, '.overdrive/evidence/roadmap-review/reports/R1/index.html');
+  f.record.roadmap.artifact = f.freeze(f.rules, '.hamon/delivery/roadmaps/reports/R1/index.html');
   f.record.roadmap.approval.artifactSha256 = f.record.roadmap.artifact.sha256;
   f.record.quality.productionPaths = [];
   f.record.quality.nonCodePaths = ['src'];
   f.record.quality.decisionBy = 'Owner';
   f.approve();
-  const workflowPath = '.overdrive/evidence/workflow/T1.json';
-  const checks = '.overdrive/evidence/workflow/T1-checks.json';
+  const workflowPath = '.hamon/evidence/workflow/T1.json';
+  const checks = '.hamon/evidence/workflow/T1-checks.json';
   const arch = fileURLToPath(new URL('../../overdrive-review/scripts/build-architecture.mjs', import.meta.url));
   f.write(workflowPath, f.record);
-  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Plan/i);
-  f.write('.overdrive/guardrail-policy.json', {required: true, test_patterns: ['tests/**'], production_patterns: ['src/**']});
-  assert.throws(() => f.run('activate', workflowPath), /Review UI.*Plan/i);
+  assert.equal(f.run('approval', workflowPath).task, 'T1');
+  f.write('.hamon/config/guardrail-policy.json', {required: true, test_patterns: ['tests/**'], production_patterns: ['src/**']});
+  assert.equal(f.run('activate', workflowPath).task, 'T1');
   f.node(refresh);
   assert.equal(f.run('approval', workflowPath).implementationMap, false);
   assert.equal(f.run('activate', workflowPath).task, 'T1');
@@ -202,7 +202,7 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.record.plan.approval.sha256 = f.record.plan.source.sha256;
   f.approve();
   f.write(workflowPath, f.record);
-  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Plan/i);
+  assert.equal(f.run('approval', workflowPath).task, 'T1');
   f.node(refresh);
   const planPage = f.read(reviewPage);
   assert.throws(() => f.run('implementation-exit', workflowPath), /implementation map/i);
@@ -213,12 +213,12 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
         title: 'Export function', summary: 'Serialize export rows'},
     ], edges: [], entryPoints: ['export'], coverage: ['Export']};
   f.write('map.json', model);
-  const mapPath = / at .*?(\.overdrive\/evidence\/architecture-review\/[^\n]+\/index\.html)/.exec(
+  const mapPath = / at .*?(\.hamon\/evidence\/architecture-review\/[^\n]+\/index\.html)/.exec(
     f.node(arch, '--implementation', 'map.json'))[1];
   f.record.architecture = {implementation: f.run('proof', mapPath)};
   f.write(workflowPath, f.record);
   f.write(reviewPage, planPage);
-  assert.throws(() => f.run('approval', workflowPath), /Review UI.*Blueprint/i);
+  assert.equal(f.run('approval', workflowPath).implementationMap, true);
   f.node(refresh);
   assert.equal(f.run('approval', workflowPath).implementationMap, true);
   f.write('tests/new.mjs', '// new coverage fixture\n');
@@ -231,14 +231,14 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.write(checks, [local, review].map(item => ({...item, source: f.run('proof', item.reference)})));
   assert.equal(f.run('implementation-exit', workflowPath, checks).ready, true);
   assert.throws(() => f.run('quality', workflowPath, checks), /candidate architecture review/i);
-  const taskFile = '.overdrive/tasks/T1.md';
+  const taskFile = '.hamon/delivery/tasks/T1.md';
   const reviewing = {schemaVersion: 3, stage: 'review', status: 'in-progress', workflow: workflowPath, candidate, checks};
   f.write(taskFile, '```overdrive-checkpoint\n' + JSON.stringify({...reviewing, stage: 'implementation'}) + '\n```\n');
   f.write('transition.json', {expected: f.run('proof', taskFile).sha256, checkpoint: reviewing});
   const enterReview = () => f.run('save-checkpoint', 'T1', 'transition.json');
   assert.throws(enterReview, /candidate architecture review/i);
   const blueprintPage = f.read(reviewPage);
-  const candidatePath = '.overdrive/evidence/architecture-review/T1/candidate/index.html';
+  const candidatePath = '.hamon/evidence/architecture-review/T1/candidate/index.html';
   f.write('map.json', {...model, changes: [{path: 'tests/new.mjs', status: 'added'}],
     nodes: [...model.nodes, {id: 'test', kind: 'file', component: 'export', path: 'tests/new.mjs',
       title: 'Export regression', summary: 'Exercise the public entry point'}]});
@@ -246,17 +246,18 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   f.record.architecture.candidate = f.run('proof', candidatePath);
   f.write(workflowPath, f.record);
   f.write(reviewPage, blueprintPage);
-  assert.throws(enterReview, /Review UI.*candidate/i);
+  assert.equal(enterReview().stage, 'review');
+  f.write('transition.json', {expected: f.run('proof', taskFile).sha256, checkpoint: reviewing});
   f.node(refresh);
   assert.equal(enterReview().stage, 'review');
   assert.throws(() => f.run('quality', workflowPath, checks), /missing.*findings/i);
-  const findingsPath = '.overdrive/evidence/workflow/T1-findings.json';
+  const findingsPath = '.hamon/evidence/workflow/T1-findings.json';
   f.write(findingsPath, {task: 'T1', workflow: workflowPath, candidate,
     planSha256: f.record.plan.source.sha256, termsSha256: f.record.plan.approval.termsSha256, findings: []});
   const findings = f.run('proof', findingsPath);
   const checkpoint = {schemaVersion: 2, stage: 'quality', status: 'in-progress',
     workflow: workflowPath, candidate, checks, findings};
-  const saveCheckpoint = value => f.write('.overdrive/tasks/T1.md',
+  const saveCheckpoint = value => f.write('.hamon/delivery/tasks/T1.md',
     '```overdrive-checkpoint\n' + JSON.stringify(value) + '\n```\n');
   saveCheckpoint(checkpoint);
   const progress = f.run('checkpoint', 'T1').progress;
@@ -264,18 +265,18 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   assert.equal(progress.implementationExit.state, 'verified');
   assert.equal(progress.candidateReview.state, 'verified');
   assert.throws(() => f.run('quality', workflowPath, checks), /missing.*Quality decision/i);
-  const decisionPath = '.overdrive/evidence/workflow/T1-decision.json';
+  const decisionPath = '.hamon/evidence/workflow/T1-decision.json';
   f.write(decisionPath, {task: 'T1', workflow: workflowPath, candidate,
     planSha256: f.record.plan.source.sha256, termsSha256: f.record.plan.approval.termsSha256,
     outcome: 'approved', by: 'Owner', reference: 'Fixture approval of the candidate'});
   const qualityDecision = f.run('proof', decisionPath);
   saveCheckpoint({...checkpoint, qualityDecision});
   f.write(reviewPage, blueprintPage);
-  assert.throws(() => f.run('quality', workflowPath, checks), /Review UI.*candidate/i);
+  assert.equal(f.run('quality', workflowPath, checks).ready, true);
   f.node(refresh);
   assert.equal(f.run('quality', workflowPath, checks).ready, true);
   saveCheckpoint({...checkpoint, qualityDecision, next: 'Resume with the exact review'});
-  assert.throws(() => f.run('quality', workflowPath, checks), /Review UI.*stale.*candidate checkpoint/i);
+  assert.equal(f.run('quality', workflowPath, checks).ready, true);
   f.node(refresh);
   assert.equal(f.run('quality', workflowPath, checks).ready, true);
   const handoff = {workflow: workflowPath, checks, candidate};
@@ -283,7 +284,7 @@ test('new delivery requires exact Plan, Blueprint and candidate Review UI eviden
   assert.throws(() => f.run('handoff', 'handoff.json'), /missing.*findings/i);
   f.write('handoff.json', {...handoff, findings});
   assert.throws(() => f.run('handoff', 'handoff.json'), /missing.*Quality decision/i);
-  const handoffPath = '.overdrive/evidence/workflow/T1-handoff.json';
+  const handoffPath = '.hamon/evidence/workflow/T1-handoff.json';
   f.write(handoffPath, {...handoff, findings, qualityDecision});
   saveCheckpoint({...checkpoint, qualityDecision, stage: 'done', status: 'done', handoff: handoffPath});
   f.write(reviewPage, '<h1>Archived worktree</h1>');

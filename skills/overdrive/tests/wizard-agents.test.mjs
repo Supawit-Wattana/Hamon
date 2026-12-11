@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const script = fileURLToPath(new URL('../scripts/wizard-agents.mjs', import.meta.url));
 
 function fixture(t) {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'overdrive-wizard-')));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'spin-wizard-')));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const project = join(dir, 'project');
   const home = join(dir, 'home');

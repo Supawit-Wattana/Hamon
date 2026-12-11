@@ -1,10 +1,16 @@
 [
-  "overdrive-grind",
+  "hamon",
+  "hamon-discover",
+  "hamon-specify",
+  "hamon-review",
   "overdrive-groom",
-  "overdrive-implement",
-  "overdrive-migrate",
+  "overdrive-grind",
   "overdrive-plan",
+  "overdrive-implement",
   "overdrive-review",
-  "overdrive-wizard",
-  "overdrive-workspace-setup"
+  "spin",
+  "spin-workspace-setup",
+  "spin-wizard",
+  "spin-migrate",
+  "spin-review"
 ]

@@ -1,3 +1,4 @@
+import {storageRelative, canonicalWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkApprovals, checkRoadmapApproval, gitBase, qualitySchedule, reviewedPlanDocument, reviewedPlanTerms } from './evidence.mjs';
@@ -57,6 +58,7 @@ function prerequisiteDetails(record, task) {
 }
 
 function planView(root, path, record, ambiguous, warnings) {
+  path = storageRelative(root, path);
   const {task, plan, roadmap, quality} = record;
   let issue = ambiguous ? 'Multiple workflow receipts claim this task and plan version.' : undefined;
   const verified = (message, read) => {
@@ -98,15 +100,15 @@ function planView(root, path, record, ambiguous, warnings) {
   const checks = plannedChecks(record, reviewed?.rules ?? []);
   const planSha256 = digest(plan.source?.sha256);
   const roadmapVersion = text(roadmap?.id);
-  const receipt = lstatSync(join(root, path), {throwIfNoEntry: false});
+  const receipt = lstatSync(workspaceJoin(root, path), {throwIfNoEntry: false});
   const time = receipt?.isFile() ? receipt.mtime.toISOString() : undefined;
-  return {id: path, group: task, task, plan: plan.id, version: plan.id,
+  return {requirements: plan.requirements, id: path, group: task, task, plan: plan.id, version: plan.id,
     time,
     label: text(reviewed?.task.title) ?? task, note: [task, roadmapVersion && 'Roadmap ' + roadmapVersion].filter(Boolean).join(' · '),
     status, kind: status === 'Approved' ? 'positive' : 'attention', nodes: [],
     ...(plan.paperOnly === true || reviewed?.paperOnly ? {paperOnly: true} : {}),
     ...(body === undefined ? {} : {body}), approval, issue,
-    governingRoadmap: reviewed ? roadmap.artifact.path : undefined, roadmapVersion,
+    governingRoadmap: reviewed ? storageRelative(root, roadmap.artifact.path) : undefined, roadmapVersion,
     designArtifact, hasDesignProof: Boolean(plan.design),
     source: [text(plan.source?.path), planSha256].filter(Boolean).join(' · ') || undefined,
     artifact: path, termsSha256, planSha256,
@@ -169,8 +171,8 @@ export function planReviews(root, records, warnings, checkpoints = new Map()) {
     versions.sort((a, b) => revisionOrder.compare(b.version, a.version) || b.id.localeCompare(a.id));
     const checkpoint = checkpoints.get(versions[0].task);
     const active = checkpoint?.workflow ?? versions[0].id;
-    for (const snapshot of versions) Object.assign(snapshot, planReadiness(root, records.get(snapshot.id),
-      snapshot, checkpoint, snapshot.id === active, currentBase));
+    for (const snapshot of versions) Object.assign(snapshot, planReadiness(root, records.get(canonicalWorkspacePath(snapshot.id)),
+      snapshot, checkpoint, canonicalWorkspacePath(snapshot.id) === canonicalWorkspacePath(active), currentBase));
   }
   return byTask.sort(([a], [b]) => (b.time ?? '').localeCompare(a.time ?? '') ||
     revisionOrder.compare(a.task, b.task) || a.task.localeCompare(b.task)).flat();

@@ -37,7 +37,7 @@ test('doctor describes a fresh worktree and suggests init without creating proje
   assert.deepEqual(report.skill.missingOrInvalid, []);
   assert.equal(report.registration.enforcement, 'unverified');
   assert.equal(report.instructions.status, 'missing-file');
-  assert.equal(report.next.command, '$overdrive init');
+  assert.equal(report.next.command, '$spin init');
   for (const path of ['.overdrive', '.codex', 'AGENTS.md']) assert.ok(!existsSync(join(root, path)));
 });
 
@@ -49,7 +49,7 @@ test('doctor inspects a directory before Git exists and never assumes a live har
   assert.equal(report.agent, null);
   assert.equal(report.registration, null);
   assert.equal(report.checkpoint, null);
-  assert.equal(report.next.command, '$overdrive init');
+  assert.equal(report.next.command, '$spin init');
 });
 
 test('doctor reports the saved task owner and pause before suggesting further work', t => {

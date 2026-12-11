@@ -19,6 +19,12 @@ DEFAULT_REPOSITORY = 'https://github.com/Supawit-Wattana/hamon.git'
 PACKAGE = Path('skills/overdrive')
 IGNORE = shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store')
 RECEIPT = '.hamon-install.json'
+SUPPORTED_SIBLINGS = frozenset([
+    'overdrive-grind', 'overdrive-groom', 'overdrive-implement', 'overdrive-migrate',
+    'overdrive-plan', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup',
+    'hamon', 'hamon-discover', 'hamon-specify', 'hamon-review',
+    'spin', 'spin-workspace-setup', 'spin-wizard', 'spin-migrate', 'spin-review',
+])
 PROJECT_CONFIG = {
     'codex': '.agents',
     'claude-code': '.claude',
@@ -28,6 +34,21 @@ PROJECT_CONFIG = {
     'oh-my-hermes': '.hermes',
 }
 AGENT_ALIASES = {'claude': 'claude-code', 'omp': 'oh-my-pi', 'hermes-agent': 'hermes'}
+
+
+def source_ignore(package):
+    if package.name != 'spin-review':
+        return IGNORE
+    frontend = package / 'ui'
+    build_outputs = {'node_modules', 'dist', '.vite', '.vite-temp', '.cache'}
+
+    def ignore(root, names):
+        ignored = IGNORE(root, names)
+        if Path(root) == frontend:
+            ignored.update(build_outputs.intersection(names))
+        return ignored
+
+    return ignore
 
 
 def parse_args():
@@ -118,10 +139,11 @@ def fingerprint(package, *, installed=False):
     if not installed and path_exists(package / RECEIPT):
         raise RuntimeError(f'The source package contains the reserved installer receipt: {package / RECEIPT}')
 
+    ignore = source_ignore(package)
     entries = {}
     for root, directories, names in os.walk(package, onerror=raise_walk_error):
         directory = Path(root)
-        ignored = () if installed else IGNORE(root, directories + names)
+        ignored = () if installed else ignore(root, directories + names)
         entries[directory.relative_to(package).as_posix()] = ['directory', stat.S_IMODE(directory.stat().st_mode)]
         directories[:] = [name for name in directories if name not in ignored]
         for name in directories:
@@ -154,7 +176,7 @@ def path_exists(path):
 
 
 def stage_name(name):
-    return isinstance(name, str) and re.fullmatch(r'overdrive-[a-z0-9]+(?:-[a-z0-9]+)*', name)
+    return isinstance(name, str) and name in SUPPORTED_SIBLINGS
 
 
 def bundle_names(source):
@@ -372,7 +394,8 @@ def install_package(source, directory, *, upgrade=False):
         with tempfile.TemporaryDirectory(prefix='.hamon-overdrive-stage-', dir=directory.parent) as temporary:
             staged = Path(temporary)
             for name in expected:
-                shutil.copytree(source.parent / name, staged / name, symlinks=True, ignore=IGNORE)
+                skill = source.parent / name
+                shutil.copytree(skill, staged / name, symlinks=True, ignore=source_ignore(skill))
             if not matches_bundle(staged, expected):
                 raise RuntimeError('The source package changed during installation. Run the installer again.')
             write_receipt(staged / PACKAGE.name / RECEIPT, expected)

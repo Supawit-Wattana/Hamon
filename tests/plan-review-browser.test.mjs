@@ -10,7 +10,7 @@ import { reviewedTermsDigest } from '../skills/overdrive/scripts/evidence.mjs';
 
 const skill = new URL('../skills/overdrive/', import.meta.url);
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
-const draft = '.overdrive/evidence/workflow/REPORT-P2.json';
+const draft = '.hamon/evidence/workflow/REPORT-P2.json';
 
 function workspace(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'overdrive-plan-browser-'));
@@ -35,12 +35,12 @@ function workspace(t) {
   write('roadmap.md', '# Export filtered rows\n\n```overdrive-roadmap\n' + JSON.stringify(model) + '\n```\n');
   const source = workflow('proof', 'roadmap.md');
   write('roadmap.json', {sourceProof: source});
-  const roadPath = '.overdrive/evidence/roadmap-review/reports/R1-draft-1/index.html';
+  const roadPath = '.hamon/delivery/roadmaps/reports/R1-draft-1/index.html';
   run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', roadPath);
   write('roadmap-decision.json', {by: 'Owner', reference: 'roadmap/R1', sha256: source.sha256,
     artifactSha256: workflow('proof', roadPath).sha256});
   const {roadmap} = workflow('roadmap-accept', roadPath, 'roadmap-decision.json');
-  const task = '.overdrive/tasks/REPORT.md';
+  const task = '.hamon/delivery/tasks/REPORT.md';
   write(task, '# CSV export\nOutside evidence must stay private\n' +
     '<!-- plan:P1:start -->\n## Behavior\nExport one filtered report.\n<!-- plan:P1:end -->\n' +
     '<!-- plan:P2:start -->\n## Behavior\nExport every filtered report.\n' +
@@ -48,7 +48,7 @@ function workspace(t) {
   write('scope.json', ['docs/report.md']);
   const inventory = workflow('capture', 'scope.json');
   for (const id of ['P1', 'P2']) {
-    const path = id === 'P1' ? '.overdrive/evidence/workflow/REPORT.json' : draft;
+    const path = id === 'P1' ? '.hamon/evidence/workflow/REPORT.json' : draft;
     const planSource = workflow('proof', task, '<!-- plan:' + id + ':start -->', '<!-- plan:' + id + ':end -->');
     const record = {schemaVersion: 3, task: 'REPORT', roadmap, inventory,
       plan: {id, source: planSource, scope: ['docs/report.md'], endpoint: 'local commit', endpointKind: 'commit'},
@@ -62,9 +62,9 @@ function workspace(t) {
     }
   }
   run('scripts/workspace-review.mjs');
-  return {url: pathToFileURL(join(cwd, '.overdrive/review/index.html')).href, pauseApprovedPlan() {
+  return {url: pathToFileURL(join(cwd, '.hamon/review/index.html')).href, pauseApprovedPlan() {
     const checkpoint = {schemaVersion: 2, stage: 'plan', status: 'paused', owner: 'Owner', next: 'Review promotion',
-      blocker: 'Owner is reviewing promotion', workflow: '.overdrive/evidence/workflow/REPORT.json'};
+      blocker: 'Owner is reviewing promotion', workflow: '.hamon/evidence/workflow/REPORT.json'};
     appendFileSync(join(cwd, task), '\n```overdrive-checkpoint\n' + JSON.stringify(checkpoint) + '\n```\n');
     run('scripts/workspace-review.mjs');
     return checkpoint.workflow;
@@ -84,7 +84,7 @@ test('Plan review exposes the exact draft, planned checks and approval history i
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(url);
-  assert.equal(await page.getByRole('button', {name: 'Plan', exact: true}).count(), 1);
+  assert.equal(await page.getByRole('button', {name: 'Delivery', exact: true}).count(), 1);
   await page.getByRole('button', {name: /Review plan for CSV export/}).click();
   assert.equal(await part('title').innerText(), 'Plan review');
   assert.equal(await part('snapshot-heading').innerText(), 'P2');
@@ -103,6 +103,7 @@ test('Plan review exposes the exact draft, planned checks and approval history i
   await inspector('gates').click();
   assert.match(await part('inspector').innerText(), /R1.*Review delivery/s);
   await inspector('evidence').click();
+  await part('inspector').getByText('Source and proofs', {exact: true}).click();
   assert.match(await part('inspector').innerText(), /Plan digest.*Terms digest/s);
 
   await page.getByRole('button', {name: 'Compare', exact: true}).click();

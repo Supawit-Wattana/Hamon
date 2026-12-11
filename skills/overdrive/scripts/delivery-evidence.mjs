@@ -1,3 +1,5 @@
+import {canonicalWorkspacePath} from './workspace-paths.mjs';
+import {validArchitecture} from './review-models.mjs';
 import { assertText, embeddedSnapshot, inScope, repoPath, verifyProof } from './evidence.mjs';
 
 function checkWholeFile(root, proof, label) {
@@ -9,7 +11,7 @@ function checkWholeFile(root, proof, label) {
 
 export function verifyQualityDecision(root, proof, {record, workflow, candidate}) {
   const saved = JSON.parse(checkWholeFile(root, proof, 'Quality decision'));
-  if (saved?.task !== record.task || saved.workflow !== workflow || saved.candidate !== candidate ||
+  if (saved?.task !== record.task || canonicalWorkspacePath(saved.workflow) !== canonicalWorkspacePath(workflow) || saved.candidate !== candidate ||
       saved.planSha256 !== record.plan.source.sha256 || saved.termsSha256 !== record.plan.approval.termsSha256 ||
       !['approved', 'changes-requested'].includes(saved.outcome)) {
     throw new Error('Quality decision does not match this candidate or approved plan');
@@ -23,14 +25,18 @@ export function verifyQualityDecision(root, proof, {record, workflow, candidate}
 
 export function verifyFindings(root, proof, {record, workflow, candidate}) {
   const saved = JSON.parse(checkWholeFile(root, proof, 'candidate findings'));
-  if (saved?.task !== record.task || saved.workflow !== workflow || saved.candidate !== candidate ||
+  if (saved?.task !== record.task || canonicalWorkspacePath(saved.workflow) !== canonicalWorkspacePath(workflow) || saved.candidate !== candidate ||
       saved.planSha256 !== record.plan.source.sha256 || saved.termsSha256 !== record.plan.approval.termsSha256) {
     throw new Error('Findings proof does not match this candidate or approved plan');
   }
-  if (!Array.isArray(saved.findings)) throw new Error('Expected a list of candidate findings');
+  return verifyFindingList(saved.findings);
+}
+
+export function verifyFindingList(findings){
+  if (!Array.isArray(findings)) throw new Error('Expected a list of candidate findings');
   const ids = new Set();
   const unresolved = [];
-  for (const finding of saved.findings) {
+  for (const finding of findings) {
     const id = assertText(finding?.id, 'finding ID');
     if (ids.has(id)) throw new Error('Duplicate finding ID: ' + id);
     ids.add(id);
@@ -44,7 +50,7 @@ export function verifyFindings(root, proof, {record, workflow, candidate}) {
     }
   }
   if (unresolved.length) throw new Error('Unresolved blocking findings: ' + unresolved.join(', '));
-  return saved.findings;
+  return findings;
 }
 
 export function verifyArchitecture(root, record, workflow, phase, current) {
@@ -52,13 +58,14 @@ export function verifyArchitecture(root, record, workflow, phase, current) {
   const label = implementation ? 'pre-edit implementation map' : 'candidate architecture review';
   const proof = record.architecture?.[phase];
   const bytes = checkWholeFile(root, proof, label);
-  const expectedFolder = '.overdrive/evidence/architecture-review/' + record.task + '/';
-  if (!repoPath(proof.path).startsWith(expectedFolder) || !proof.path.endsWith('/index.html')) {
+  const expectedFolder = '.hamon/evidence/architecture-review/' + record.task + '/';
+  if (!canonicalWorkspacePath(repoPath(proof.path)).startsWith(expectedFolder) || !canonicalWorkspacePath(proof.path).endsWith('/index.html')) {
     throw new Error('Expected a frozen ' + label + ' for this task');
   }
   const map = embeddedSnapshot(bytes, 'architecture-data');
+  if (!validArchitecture(map)) throw new Error('Invalid architecture model: component graph and coverage are required');
   const identity = map.candidate;
-  if (map.task !== record.task || map.plan !== record.plan.id || map.workflow !== workflow ||
+  if (map.task !== record.task || map.plan !== record.plan.id || canonicalWorkspacePath(map.workflow) !== canonicalWorkspacePath(workflow) ||
       (map.phase === 'implementation') !== implementation || identity?.base !== record.inventory.base ||
       identity.approvedTerms !== record.plan.approval.termsSha256) {
     throw new Error('Saved ' + label + ' does not match the approved task');
@@ -68,10 +75,10 @@ export function verifyArchitecture(root, record, workflow, phase, current) {
     return;
   }
   if (!Array.isArray(identity.files)) throw new Error('Implementation map lacks its starting file inventory');
-  const starting = new Map(record.inventory.files.map(file => [file.path, file]));
+  const starting = new Map(record.inventory.files.map(file => [canonicalWorkspacePath(file.path), file]));
   for (const file of identity.files) {
     if (!inScope(repoPath(file.path), record.inventory.scope)) continue;
-    const before = starting.get(file.path);
+    const before = starting.get(canonicalWorkspacePath(file.path));
     if (before ? file.status === 'planned' || file.sha256 !== before.sha256 || file.mode !== before.mode :
       file.status !== 'planned' || file.sha256 !== null || file.mode !== null) {
       throw new Error('Implementation map differs from the approved starting inventory: ' + file.path);

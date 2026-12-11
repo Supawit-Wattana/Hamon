@@ -1,3 +1,4 @@
+import {workspaceJoin} from './workspace-paths.mjs';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ const block = [
   begin,
   '## Hamon Overdrive',
   '',
-  'For delivery work in this repository, load the installed `overdrive` skill. Read the current `.overdrive` checkpoint for existing work. Keep context-only exploration read-only.',
+  'For delivery work in this repository, load the installed `overdrive` skill. Read the current `.hamon` checkpoint for existing work. Keep context-only exploration read-only.',
   '',
   '- Follow the accepted roadmap and its declared gate rules. Pass the Approve gate on the exact plan before implementation.',
   '- Design and write tests first. Record the expected failure before production edits. Correct an existing test only when it conflicts with an approved requirement and record the correction.',
@@ -76,7 +77,7 @@ async function apply(root, path) {
   requireEditable(path, before);
   if (before.status === 'present') return before;
 
-  const lock = join(root, '.hamon-overdrive-instructions');
+  const lock = workspaceJoin(root, '.hamon-overdrive-instructions');
   try {
     await mkdir(lock);
   } catch (error) {
@@ -112,7 +113,7 @@ async function main() {
     throw new Error('Usage: wizard-instructions.mjs inspect|apply');
   }
   const root = worktree();
-  const path = join(root, 'AGENTS.md');
+  const path = workspaceJoin(root, 'AGENTS.md');
   const {status, reason} = action === 'apply' ? await apply(root, path) : await inspect(path);
   console.log(JSON.stringify({path, status, ...(reason && {reason})}));
 }

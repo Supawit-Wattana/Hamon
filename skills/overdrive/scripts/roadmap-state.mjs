@@ -1,15 +1,22 @@
+import {canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
+import {blockingDecisionForTask,legacyRoadmapHold,promotedDecisionTasks} from './decision-triage.mjs';
+import {validRoadmap} from './review-models.mjs';
+import {verifyRoadmapRequirements} from './requirements-intake.mjs';
 import { join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
-import { checkRoadmapApproval, embeddedSnapshot, proof, repoJson, repoPath, reviewedRoadmap, roadmapSourceModel,
+
+import { checkRoadmapApproval, designReviewers, qualitySchedule, embeddedSnapshot, proof, repoJson, repoPath, reviewedRoadmap, roadmapSourceModel,
   roadmapTaskBlocker, verifyProof } from './evidence.mjs';
 import { directories, directFile, evidenceEntries, writeReview } from './render-review.mjs';
-import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
+import { frozenReviewItem, inspectReviewItems } from './review-page.mjs';
 import { workflowFolder } from './task-checkpoint.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
+import {roadmapUnits} from './milestone-model.mjs';
+import {verifyMilestoneProgression,milestoneBlocker} from './milestone-roadmap.mjs';
 
-export const roadmapFolder = '.overdrive/evidence/roadmap-review';
+export const roadmapFolder = '.hamon/delivery/roadmaps';
 
 export function roadmapGroup(path) {
+  path=canonicalWorkspacePath(path);
   const parts = repoPath(path).split('/');
   if (parts.length !== 6 || parts.at(-1) !== 'index.html' || !path.startsWith(roadmapFolder + '/')) {
     throw new Error('Expected a frozen roadmap snapshot path');
@@ -25,7 +32,7 @@ export function readRoadmapDraft(root, artifact) {
     throw new Error('A working roadmap requires an exact canonical source and frozen snapshot');
   }
   const model = reviewedRoadmap(root, roadmap);
-  return {group, version: roadmap.id, nodes: model.tasks, model, roadmap};
+  return {group, version: roadmap.id, nodes: roadmapUnits(model).map(u=>u.value), model, roadmap};
 }
 
 function acceptancePath(roadmap) {
@@ -34,19 +41,23 @@ function acceptancePath(roadmap) {
 }
 
 export function sameRoadmap(left, right) {
-  return left?.id === right?.id && left?.artifact?.path === right?.artifact?.path &&
+  return left?.id === right?.id && canonicalWorkspacePath(left?.artifact?.path) === canonicalWorkspacePath(right?.artifact?.path) &&
     left?.artifact?.sha256 === right?.artifact?.sha256 && left?.source?.sha256 === right?.source?.sha256;
 }
 
 function acceptedRoadmap(root, roadmap) {
   const group = roadmapGroup(roadmap.artifact.path);
   const model = checkRoadmapApproval(root, roadmap);
-  if (!Array.isArray(model.tasks) || model.tasks.some(task => typeof task?.id !== 'string' ||
-      !Array.isArray(task.dependencies)) || new Set(model.tasks.map(task => task.id)).size !== model.tasks.length) {
+  if (!validRoadmap(model)) throw new Error('Invalid roadmap model');
+  qualitySchedule(model);
+  designReviewers(model);
+  const units=roadmapUnits(model).map(u=>u.value);
+  if (!Array.isArray(units) || units.some(task => typeof task?.id !== 'string' ||
+      !Array.isArray(task.dependencies)) || new Set(units.map(task => task.id)).size !== units.length) {
     throw new Error('Invalid roadmap tasks');
   }
   return {id: roadmap.artifact.path, group, version: roadmap.id, revisionDate: model.revisionDate,
-    nodes: model.tasks, roadmap, model};
+    nodes: units, roadmap, model};
 }
 
 function readRoadmapAcceptance(root, reference) {
@@ -54,15 +65,18 @@ function readRoadmapAcceptance(root, reference) {
     throw new Error('Expected a whole-file roadmap acceptance proof');
   }
   const roadmap = JSON.parse(verifyProof(root, reference));
-  if (reference.path !== acceptancePath(roadmap)) throw new Error('Unexpected roadmap acceptance path');
+  if (canonicalWorkspacePath(reference.path) !== acceptancePath(roadmap)) throw new Error('Unexpected roadmap acceptance path');
   return acceptedRoadmap(root, roadmap);
 }
 
 export function verifyRoadmapProgression(root, accepted) {
+  if(accepted.model.kind==='milestone-roadmap')return verifyMilestoneProgression(root,accepted);
   const {model, roadmap} = accepted;
+  verifyRoadmapRequirements(root, model);
+  const stream = accepted.group;
   const priorPaperOnly = reference => {
     const prior = reference?.path?.endsWith('/index.html') ? readRoadmapDraft(root, reference) : readRoadmapAcceptance(root, reference);
-    if (prior.group !== roadmapGroup(roadmap.artifact.path) || prior.version === roadmap.id || prior.model.paperOnly !== true) {
+    if (prior.group !== (stream ?? roadmapGroup(roadmap.artifact.path)) || prior.version === roadmap.id || prior.model.paperOnly !== true) {
       throw new Error('Roadmap refinement or promotion requires an earlier frozen paper-only revision in the same stream');
     }
     return prior;
@@ -73,6 +87,7 @@ export function verifyRoadmapProgression(root, accepted) {
       throw new Error('Refinement belongs to an exact paper-only roadmap revision');
     }
     const coarse = priorPaperOnly(from);
+    if (!isDeepStrictEqual(model.requirements, coarse.model.requirements)) throw new Error("Refinement must preserve its requirements binding");
     const parents = new Set(coarse.nodes.map(task => task.id));
     const fine = new Set(model.tasks.map(task => task.id));
     for (const card of cards) {
@@ -86,7 +101,7 @@ export function verifyRoadmapProgression(root, accepted) {
     if (parents.size) throw new Error('Refinement must map every coarse card');
     if (fine.size) throw new Error('Refinement must map each exact card to a coarse card');
     for (const task of model.tasks) {
-      const waiting = model.decisions.some(decision => decision.tasks.includes(task.id));
+      const waiting = Boolean(blockingDecisionForTask(model, task.id));
       if (task.status !== 'proposed' || (!waiting && (!task.acceptance.length ||
           !Number.isSafeInteger(task.estimateMinutes) || task.estimateMinutes < 1 || task.estimateMinutes > 60))) {
         throw new Error('Exact paper-only card ' + task.id + ' needs proposed status, verifiable criteria, and an estimate of 1–60 minutes when its decisions are settled');
@@ -98,11 +113,11 @@ export function verifyRoadmapProgression(root, accepted) {
     const refined = priorPaperOnly(model.promotes);
     if (!refined.model.refinement || !refined.nodes.length) throw new Error('Promotion requires an exact refined paper-only roadmap');
     verifyRoadmapProgression(root, refined);
-    if (refined.model.decisions.some(decision => decision.tasks.length)) {
+    if (legacyRoadmapHold(refined.model)) {
       throw new Error('An open roadmap decision affects card readiness. Return to Groom, then Grind a new paper-only revision');
     }
-    const tasks = refined.nodes.map(task => ({...task, status: 'ready'}));
-    if (!isDeepStrictEqual(model.tasks, tasks) || ['scope', 'gates', 'decisions'].some(field =>
+    const tasks = promotedDecisionTasks(refined.model);
+    if (!isDeepStrictEqual(model.tasks, tasks) || ['scope', 'gates', 'decisions', 'schemaVersion', 'requirements', 'requirementScope'].some(field =>
       !isDeepStrictEqual(model[field], refined.model[field])) || model.git.endpoint !== refined.model.git.endpoint) {
       throw new Error('Delivery must preserve the exact refined cards, scope, gates, decisions, and Git endpoint');
     }
@@ -110,8 +125,9 @@ export function verifyRoadmapProgression(root, accepted) {
 }
 
 export function roadmapReviewBlocker(model) {
+  if(model.kind==='milestone-roadmap'){if(model.paperOnly&&!model.refinement)return 'Refine the milestone roadmap';return model.milestones.some(m=>!milestoneBlocker(model,m.id))?undefined:'No milestone is ready for its next stage';}
   if (model.paperOnly && !model.refinement) return 'Refine the coarse paper-only roadmap in Grind before requesting roadmap review';
-  if (model.decisions.some(decision => decision.tasks?.length)) {
+  if (legacyRoadmapHold(model)) {
     return 'Resolve open decisions affecting card readiness before requesting roadmap review';
   }
   if (!model.tasks.length || (!model.paperOnly && !model.tasks.some(task => !roadmapTaskBlocker(model, task)))) {
@@ -147,7 +163,7 @@ export async function readAcceptedRoadmaps(root, records, warnings) {
       const path = folder + '/' + file.name;
       try {
         const item = verifyRoadmapAcceptance(root, proof(root, path));
-        accepted.set(item.id, item);
+        accepted.set(canonicalWorkspacePath(item.id), item);
         standalone.add(acceptancePath(item.roadmap));
       } catch {
         warnings.push('Unverified roadmap acceptance: ' + path);
@@ -156,12 +172,12 @@ export async function readAcceptedRoadmaps(root, records, warnings) {
   }
   for (const record of records.values()) {
     const road = record?.roadmap;
-    if (!road?.artifact?.path || accepted.has(road.artifact.path)) continue;
+    if (!road?.artifact?.path || accepted.has(canonicalWorkspacePath(road.artifact.path))) continue;
     try {
       if (standalone.has(acceptancePath(road))) continue;
       const item = acceptedRoadmap(root, road);
       verifyRoadmapProgression(root, item);
-      accepted.set(item.id, item);
+      accepted.set(canonicalWorkspacePath(item.id), item);
     } catch { /* Legacy workflow evidence may refer to an unverifiable draft. */ }
   }
   return accepted;
@@ -172,6 +188,7 @@ export async function saveRoadmapAcceptance(root, artifactPath, approval) {
   roadmapGroup(artifactPath);
   const artifact = proof(root, artifactPath);
   const model = embeddedSnapshot(verifyProof(root, artifact), 'roadmap-data');
+  if(model.kind==='milestone-roadmap')await requireWritableWorkspace(root,{unitKind:'milestone'});
   const {by, reference, sha256, artifactSha256} = approval;
   const roadmap = {id: model.version, source: model.sourceProof, artifact, approval: {by, reference, sha256, artifactSha256}};
   verifyRoadmapProgression(root, acceptedRoadmap(root, roadmap));
@@ -180,17 +197,18 @@ export async function saveRoadmapAcceptance(root, artifactPath, approval) {
   if ([...accepted.values()].some(item => acceptancePath(item.roadmap) === path && !sameRoadmap(item.roadmap, roadmap))) {
     throw new Error('This roadmap version is already accepted. Propose an amendment with a new version.');
   }
-  const filename = join(root, path);
+  const filename = workspaceJoin(root, path);
+  let auditWarnings = [];
   if (!await directFile(filename)) {
     const blocker = roadmapReviewBlocker(model);
     if (blocker) throw new Error(blocker);
     if (!roadmapSourceModel(root, roadmap.source)) {
       throw new Error('New acceptance requires a canonical JSON roadmap source or an overdrive-roadmap block');
     }
-    requireReviewItems(root, frozenReviewItem('roadmap', 'Roadmap round', artifact));
+    auditWarnings = inspectReviewItems(root, frozenReviewItem('roadmap', 'Roadmap round', artifact)).auditWarnings;
   }
   await writeReview(filename, JSON.stringify(roadmap, null, 2) + '\n');
-  return {roadmap, acceptance: proof(root, path)};
+  return {roadmap, acceptance: proof(root, path), ...(auditWarnings.length ? {auditWarnings} : {})};
 }
 
 export function roadmapOrder(revisions) {
@@ -213,8 +231,8 @@ export function governingRoadmap(root, accepted, records, {task, acceptance, wor
     }
   }
   if (workflow) {
-    const record = records.get(workflow);
-    const bound = accepted.get(record?.roadmap?.artifact?.path);
+    const record = records.get(canonicalWorkspacePath(workflow));
+    const bound = accepted.get(canonicalWorkspacePath(record?.roadmap?.artifact?.path));
     if (task === record?.task && bound && sameRoadmap(record.roadmap, bound.roadmap)) return bound;
     warnings.push('The task has no verified governing roadmap in ' + workflow + '.');
     return undefined;

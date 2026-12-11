@@ -1,8 +1,10 @@
+import {canonicalWorkspacePath} from './workspace-paths.mjs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { assertText, candidate, capture, git, GIT_INVENTORY_FORMAT, inScope, qualityMetricComparators,
   repoPath, sha256, verifyProof } from './evidence.mjs';
 import { assertionValue } from './test-evidence-contract.mjs';
+import {legacyTestAddition} from './test-additions.mjs';
 
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const digestPattern = /^[0-9a-f]{64}$/;
@@ -38,7 +40,7 @@ function verifyHostedRevision(root, record, current, revision, label) {
   if (inspected.digest !== current.digest) throw mismatch();
 }
 
-function verifyNamedTests(results, targets, label) {
+export function verifyNamedTests(results, targets, label) {
   for (const [kind, {ids, minimumPassed}] of Object.entries(targets)) {
     const approved = new Set(ids);
     const outcomes = results?.[kind];
@@ -61,7 +63,7 @@ function verifyNamedTests(results, targets, label) {
   }
 }
 
-function verifyMetric(observation, approved, label) {
+export function verifyMetric(observation, approved, label) {
   const {value, unit} = observation ?? {};
   if (!Number.isFinite(value)) throw new Error(label + ' requires a finite numeric metric value');
   if (unit !== approved.unit) throw new Error(label + ' metric unit must be ' + approved.unit);
@@ -150,7 +152,7 @@ export function verifyRedResult(root, red, base, options = {}) {
     const known = contract?.assertions && Object.hasOwn(contract.assertions, assertionId);
     const assertion = known ? contract.assertions[assertionId] : undefined;
     if (!assertion || typeof assertionId !== 'string' || red.command !== contract.command ||
-        failure?.kind !== 'assertion' || failure.id !== assertionId || failure.path !== assertion.path ||
+        failure?.kind !== 'assertion' || failure.id !== assertionId || canonicalWorkspacePath(failure.path) !== assertion.path ||
         !Object.hasOwn(hashes, assertion.path) || !assertionValue(failure.actual) ||
         failure.expected !== assertion.expected || failure.actual === assertion.expected) {
       throw new Error('Expected a failed approved assertion in ' + label);
@@ -185,7 +187,7 @@ function verifyCorrection(root, record, current, path, correction) {
   if (correction?.plan !== record.plan.id) throw new Error('Missing current ' + label);
   for (const key of ['requirement', 'conflict']) assertText(correction[key], key + ' in ' + label);
   const data = snapshot(root, correction.source, label);
-  if (data.path !== path || data.candidate !== current.digest || data.planSha256 !== record.plan.source.sha256 ||
+  if (canonicalWorkspacePath(data.path) !== path || data.candidate !== current.digest || data.planSha256 !== record.plan.source.sha256 ||
       data.termsSha256 !== record.plan.approval.termsSha256 ||
       ['plan', 'requirement', 'conflict'].some(key => data[key] !== correction[key])) {
     throw new Error('Evidence snapshot does not match ' + label);
@@ -210,8 +212,8 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   const knownProduction = record.quality.productionPaths ?? [];
   const preexisting = (evidence?.preexisting_tests ?? []).map(repoPath);
   const testsClassified = policy || preexisting.length || record.quality.testPaths !== undefined;
-  const changed = new Map(current.files.map(file => [file.path, file]));
-  const before = new Map(record.inventory.files.map(file => [file.path, file]));
+  const changed = new Map(current.files.map(file => [canonicalWorkspacePath(file.path), file]));
+  const before = new Map(record.inventory.files.map(file => [canonicalWorkspacePath(file.path), file]));
   const witnesses = Object.entries(red?.test_sha256 ?? {});
   const paths = [...new Set([...changed.keys(), ...witnesses.map(([path]) => path)])].map(repoPath);
   const classified = policyPaths(root, policy, paths, preexisting);
@@ -229,6 +231,7 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   for (const {path, status, sha256: hash, mode, blob} of changedTests) {
     const starting = before.get(path);
     if ((normalized ? starting?.blob === blob : starting?.sha256 === hash) && starting?.mode === mode) continue;
+    if (legacyTestAddition(root, record, current, path)) continue;
     if (status !== 'added' || starting || baselineTests.has(path)) {
       verifyCorrection(root, record, current, path, corrections?.[path]);
     }
@@ -246,9 +249,9 @@ export function verifyTestIntegrity(root, record, current, policy = null, eviden
   verifyRedResult(root, red, current.base, {normalized, strict: record.schemaVersion >= 3, contract: record.quality.red});
   const unchanged = witnesses.map(([path]) => path).filter(path => !changed.has(path));
   const committed = current.commit && unchanged.length ?
-    new Map(capture(root, unchanged, current.commit, format).files.map(file => [file.path, file])) : new Map();
+    new Map(capture(root, unchanged, current.commit, format).files.map(file => [canonicalWorkspacePath(file.path), file])) : new Map();
   const rawWitnesses = normalized && !current.commit ? new Map(capture(root,
-    witnesses.map(([path]) => path), undefined, format).files.map(file => [file.path, file])) : null;
+    witnesses.map(([path]) => path), undefined, format).files.map(file => [canonicalWorkspacePath(file.path), file])) : null;
   for (const [path, digest] of witnesses) {
     if (!inScope(path, record.inventory.scope) || isProduction(path) || (testsClassified && !isTest(path))) {
       throw new Error('Failing-test evidence needs valid test hashes within the approved scope: ' + path);

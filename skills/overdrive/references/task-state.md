@@ -1,10 +1,26 @@
 # Overdrive task state
 
+Legacy task reference. For milestone records, use [milestone delivery](milestone-workflow.md). Choose the route by record type.
+
 ## Workdir storage
 
-Use the active Git worktree root, or the selected project directory before Git exists. Store durable evidence under `.overdrive/evidence/` and use `.overdrive/tasks/<task-id>.json` for live checkpoints. Keep the Mermaid diagram in the roadmap JSON. Preserve legacy Markdown sources referenced by existing proofs.
+Use the active Git worktree root, or the selected project directory before Git exists. New workspaces use `.hamon/workspace.json` schema version 4 and these domain folders:
 
-Use `.overdrive/scratch/` for temporary inputs and commands, with separate subdirectories for concurrent tasks. Run repo commands from the appropriate workdir. Keep scratch, active `.overdrive/guardrail.json`, and the generated [review page](../../overdrive-review/references/workspace-review.md) out of commits. Preserve frozen snapshots, workflow receipts, and their evidence links under `.overdrive/evidence/`.
+| Path under `.hamon/` | Records |
+|---|---|
+| `requirements/` | Requirement revisions and acceptance. |
+| `delivery/{tasks,milestones,roadmaps,plans,milestone-plans}/` | Task checkpoints, milestone state and delivery plans. |
+| `coordination/{exchanges,assignments,workers}/` | Spin exchanges, delegation receipts and worker bindings. |
+| `evidence/` | Shared retained observations, candidates, workflow receipts and frozen evidence. |
+| `config/` | Guardrail and context policies. |
+| `runtime/` and `runtime/locks/` | Active guardrail state and writer locks. |
+| `review/` | Generated Review pages and layouts. |
+| `scratch/` | Temporary inputs and commands. |
+| `migrations/` | Migration manifests, retained originals and recovery records. |
+
+Keep durable domain records, config, evidence and migration records trackable. Keep runtime, generated Review and scratch out of commits. Use separate scratch subdirectories for concurrent tasks and run repository commands from the appropriate workdir. Keep the Mermaid diagram in the roadmap JSON.
+
+A legacy-only `.overdrive/` workspace stays usable through its compatible layout until explicit [Spin migration](../../spin-migrate/references/recipes/upgrade-workspace.md). Use the selected physical root for new writes. The shared [boundary-aware mapping table](../scripts/workspace-paths.json) resolves canonical inputs before migration and historical paths after migration. Preserve immutable evidence bytes, proof digests, terms and retry payloads; aliases relocate metadata references without changing source/test assertions or free text. Both roots, symlink roots and an interrupted migration are conflicts. The `.hamon-migration.json` journal blocks normal writers until the same migration command completes recovery.
 
 ## Naming
 
@@ -67,10 +83,10 @@ For an existing checkpoint, keep the saved stage or advance through `groom → g
 | Plan → Implementation | The exact plan is approved, the Git base and prerequisites verify, and any required guardrail is active for that plan in the worktree. |
 | Implementation → Review | Implementation-exit checks pass on the current candidate. Its required frozen Architecture revision is verified and available in Review. |
 | Review → Quality | The current candidate's findings and reviewer decisions are recorded as required. Resolve blocking findings and requests for changes before advancing. |
-| Quality → Handoff | All required Quality checks pass for a worktree endpoint. A Git endpoint requires pre-commit evidence and authorization for the next Git action. Hosted checks that need the authorized commit can remain pending. The JSON checkpoint writer must generate the local Markdown report before saving Handoff. |
+| Quality → Handoff | All required Quality checks pass for a worktree endpoint. A Git endpoint requires pre-commit evidence and authorization for the next Git action. Hosted checks that need the authorized commit can remain pending. Attempt the generated local Markdown report as an audit operation; its absence does not block an otherwise verified Handoff. |
 | Handoff → Done | Final Quality and endpoint evidence verify for the candidate and commit saved at Handoff. Save any replacement candidate at Handoff and reverify it before completion. |
 
-If a required result or prerequisite is missing, stale, failed, or awaiting a human decision at the boundary, keep the saved `stage`. Use `paused` for a human decision and `blocked` for an unmet prerequisite or failed check. Record the attempted next stage, the failed rule or missing evidence, the unblock condition, and the next action and owner. Ask the workspace owner what to do, with the smallest viable recovery and its effect on the task. Ask a designated reviewer for the approval they own. Preserve the existing evidence and work while waiting for the answer. On resume, recheck the blocker and repeat the question only if a new decision is needed.
+Apply [open-decision triage](open-decisions.md) before treating an unanswered question as a hold; medium/low decisions cannot pause the flow, while required authority and results remain independently enforced. If a required result or prerequisite is missing, stale, failed, or awaiting a human decision at the boundary, keep the saved `stage`. Use `paused` for a human decision and `blocked` for an unmet prerequisite or failed check. Record the attempted next stage, the failed rule or missing evidence, the unblock condition, and the next action and owner. Use authorized in-scope technical correction or approved test-environment restoration without asking for approval again. Ask the workspace owner or designated reviewer when the next action needs their actual decision or changed approved terms, with the smallest viable recovery and its effect on the affected work. Apply [verification-result classification and scoped recovery](verification-flow.md#scope-recovery-to-the-dependency); continue independent authorized work. Preserve the existing evidence and work while waiting for the answer. On resume, recheck the blocker and repeat the question only if a new decision is needed.
 
 Use the declared failure route to choose the recovery. Run in-scope test-first fixes or revalidate earlier evidence as recovery work at the saved stage. Use Approve for changed plan terms and Roadmap Review for changed requirements, roadmap scope, or gate rules. Reopening a review or rerunning an earlier check leaves the saved stage in place. Bind newly approved evidence and reverify the applicable checks before continuing. A direction to continue only authorizes the agreed action within the applicable gate rules.
 
@@ -81,12 +97,12 @@ Expected RED and scheduled checks already running are part of their current stag
 At a gate, stage change, pause, or handoff, use the checkpoint writer. Prepare a JSON request in scratch with `expected` set to the whole task file SHA-256 from `workflow.mjs proof` or `null` for a missing task file, and `checkpoint` set to the full proposed [schema 3 checkpoint](checkpoint-evidence.md#task-checkpoints). Carry forward applicable fields from the existing block.
 
 ```sh
-node "<installed-overdrive>/scripts/workspace-review.mjs" update checkpoint "$task" .overdrive/scratch/checkpoint.json
+node "<installed-overdrive>/scripts/workspace-review.mjs" update checkpoint "$task" .hamon/scratch/checkpoint.json
 ```
 
-The writer checks the prior file under a lock, verifies the evidence required to advance, and refreshes the shared page. When updating a legacy Markdown checkpoint, use its current digest as `expected`. The CLI writes JSON and links the original file without altering its bytes. Use the returned JSON path and digest on subsequent writes. Save candidate evidence and refresh Review at the current stage before a boundary that requires it. Bind amendments at the saved stage. On a binding change the writer clears the old live candidate and its associated receipts from the checkpoint. Preserve the original receipts in history.
+The writer checks the prior file under a lock, verifies the evidence required to advance, and refreshes the shared page. When updating a legacy Markdown checkpoint, use its current digest as `expected`. The CLI writes JSON and links the original file without altering its bytes. Use the returned JSON path and digest on subsequent writes. Save and verify required candidate evidence at the current stage before its dependent boundary. Attempt the Review refresh as an audit operation; report a missing or stale page without blocking the transition. Bind amendments at the saved stage. On a binding change the writer clears the old live candidate and its associated receipts from the checkpoint. Preserve the original receipts in history.
 
-For a hold, set `recovery` with `stage`, `rule`, and `condition`. Before clearing the hold, save a whole-file `resolution` proof under `.overdrive/evidence/` for a JSON observation with `task`, `checkpointSha256` (the held task file's current SHA-256), `outcome: "resolved"`, `by`, and `reference`. For a pause, use the saved decision owner. Clear the hold at the saved stage and verify the next promotion separately.
+For a hold, set `recovery` with `stage`, `rule`, and `condition`. Before clearing the hold, save a whole-file `resolution` proof under `.hamon/evidence/` for a JSON observation with `task`, `checkpointSha256` (the held task file's current SHA-256), `outcome: "resolved"`, `by`, and `reference`. For a pause, use the saved decision owner. Clear the hold at the saved stage and verify the next promotion separately.
 
 Record the intent, governing roadmap and plan, approval references, stage, status, worktree or branch, and candidate. Link consequential test results, reviews, findings, decisions, or experiments. On pause, record the blocker and unblock condition. Include the next action and owner, and the final Git reference at handoff. Refer to shared rules and proofs by path. Preserve relevant uncommitted changes and keep new evidence concise.
 

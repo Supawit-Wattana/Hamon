@@ -1,9 +1,10 @@
+import {canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
 import { execFile } from 'node:child_process';
 import { constants, existsSync, realpathSync } from 'node:fs';
 import { chmod, link, lstat, mkdir, open, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual, parseArgs, promisify } from 'node:util';
+import {parseArgs, promisify} from 'node:util';
 import { sha256, worktree } from './evidence.mjs';
 import { directories } from './render-review.mjs';
 import { executionScope, harnessName } from './wizard-scope.mjs';
@@ -89,7 +90,7 @@ async function jsonPlan(root, agent, settings) {
   if (!(await stat(guardrail).catch(missing))?.isFile()) throw new Error('Missing installed guardrail at ' + guardrail);
   const bundled = JSON.parse(await readFile(join(hookDir, preset), 'utf8')).hooks.PreToolUse[0];
   const [handler] = bundled.hooks;
-  const defaultDir = await realpath(join(root, '.agents', 'skills', 'overdrive')).catch(missing);
+  const defaultDir = await realpath(workspaceJoin(root, '.agents', 'skills', 'overdrive')).catch(missing);
   const usesDefault = defaultDir === await realpath(packageDir);
   const desired = agent === 'codex'
     ? {...handler, command: usesDefault && process.platform !== 'win32' ? handler.command : 'python3 ' + quoteCommand(guardrail)}
@@ -176,11 +177,11 @@ async function apply(root, agent, scope, settings, preview) {
   const {target} = preview;
   if (!target || !preview.changes?.length) return preview.status;
   const parent = await parentOf(target, true);
-  const lock = join(parent, '.' + target.name + '.overdrive-lock');
+  const lock = join(parent, '.' + target.name + '.hamon-lock');
   await mkdir(lock);
   try {
     const current = await plan(root, agent, scope, settings);
-    if (current.path !== preview.path || current.version !== preview.version ||
+    if (canonicalWorkspacePath(current.path) !== preview.path || current.version !== preview.version ||
         current.mode !== preview.mode || !isDeepStrictEqual(current.changes, preview.changes)) {
       throw new Error('Registration changed since preview. Preview again.');
     }

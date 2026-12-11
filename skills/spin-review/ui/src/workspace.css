@@ -1,0 +1,369 @@
+#overdrive-review .review-workspace:not([hidden]),
+#overdrive-review .review-workspace-section,
+#overdrive-review .spin-decision-queue,
+#overdrive-review .spin-workspace-changes {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#overdrive-review .review-workspace-section,
+#overdrive-review .spin-workspace-changes {
+  gap: 8px;
+}
+
+#overdrive-review .review-workspace .review-page-header {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+#overdrive-review .review-workspace .spin-action-card {
+  display: flex;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  gap: 8px 16px;
+}
+
+#overdrive-review .review-workspace :is(.review-row + .review-row, .review-secondary[open] > .review-row:nth-child(2)) {
+  border-block-start: 1px solid var(--ov-line);
+}
+
+#overdrive-review .review-workspace .review-row-actions {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+#overdrive-review .review-workspace :is(.review-row-actions, .review-filters) .ov-button {
+  white-space: normal;
+  text-align: start;
+}
+
+#overdrive-review .review-workspace .review-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+#overdrive-review .review-workspace .review-row-reason {
+  white-space: pre-line;
+  color: var(--ov-ink);
+  font-size: 13px;
+}
+
+#overdrive-review .review-current-task .review-row-main h3 {
+  font-size: 16px;
+}
+
+#overdrive-review .review-current-task dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+#overdrive-review .review-current-task dl > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+#overdrive-review .review-current-task dt {
+  color: var(--ov-muted);
+  font-size: 12px;
+}
+
+#overdrive-review .review-current-task dd {
+  white-space: pre-line;
+}
+
+#overdrive-review .review-workspace .review-current-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+}
+
+#overdrive-review .review-current-body {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+#overdrive-review .review-current-task .review-current-facts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 16px;
+  font-size: 13px;
+}
+
+#overdrive-review .review-current-facts > [data-fact="Next action"] {
+  grid-column: 1 / -1;
+  order: 1;
+}
+
+#overdrive-review .review-work-holds {
+  font-size: 12px;
+}
+
+#overdrive-review .review-work-holds > summary {
+  width: fit-content;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+#overdrive-review .review-work-holds[open] > dl {
+  margin-top: 4px;
+}
+
+#overdrive-review .review-queue-scroll {
+  max-block-size: clamp(16rem, 36vh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+
+#overdrive-review .review-list-page {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+#overdrive-review .review-reading.spin-exchange-detail {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#overdrive-review .spin-exchange-detail .exchange-request-grid,
+#overdrive-review .spin-exchange-detail .exchange-context-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px 20px;
+}
+
+#overdrive-review .spin-exchange-detail .exchange-context-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--ov-line);
+  padding-top: 10px;
+}
+
+#overdrive-review .spin-exchange-detail :is(.exchange-request-grid, .exchange-context-grid) dl > div {
+  grid-template-columns: minmax(5rem, 35%) minmax(0, 1fr);
+}
+
+#overdrive-review .spin-task-record {
+  min-width: 0;
+}
+
+#overdrive-review .spin-task-record > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+#overdrive-review .spin-task-record > section {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+#overdrive-review .review-workspace .review-open-row {
+  flex-wrap: wrap;
+}
+
+#overdrive-review .review-workspace .ov-open-group h3 {
+  padding: 8px 12px;
+}
+
+#overdrive-review .review-open-row h4 {
+  margin: 0;
+  font-size: 13px;
+}
+
+#overdrive-review .review-filters {
+  align-items: end;
+}
+
+#overdrive-review .review-filters label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ov-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#overdrive-review .review-filters :is(input, select) {
+  min-block-size: 32px;
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+#overdrive-review .review-filters input {
+  border: 1px solid var(--ov-input);
+  background: var(--ov-panel);
+  color: var(--ov-ink);
+  padding: 4px 8px;
+  border-radius: var(--ov-radius-sm);
+}
+
+#overdrive-review .review-filters > [role="status"] {
+  align-self: center;
+}
+
+#overdrive-review .ov-communication > details > summary,
+#overdrive-review .review-secondary > summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+#overdrive-review :is(.ov-communication, .review-workspace) details > summary.review-row::-webkit-details-marker {
+  display: none;
+}
+
+#overdrive-review :is(.ov-communication, .review-secondary) details > summary.review-row:focus-visible,
+#overdrive-review .review-secondary > summary:focus-visible {
+  outline-offset: -2px;
+}
+
+#overdrive-review details > summary.review-row::before {
+  content: '';
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-block-start: 1px solid var(--ov-muted);
+  border-inline-end: 1px solid var(--ov-muted);
+  transform: rotate(45deg);
+}
+
+#overdrive-review details[open] > summary.review-row::before {
+  transform: rotate(135deg);
+}
+
+#overdrive-review .review-secondary > summary {
+  min-block-size: 40px;
+  font-weight: 600;
+}
+
+#overdrive-review .ov-communication > details > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+#overdrive-review .review-reading {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border-top: 1px solid var(--ov-line);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+#overdrive-review .review-reading :is(section, dl) {
+  display: grid;
+  gap: 4px;
+}
+
+#overdrive-review .review-reading :is(h4, h5) {
+  margin: 0;
+  font-size: 13px;
+}
+
+#overdrive-review .review-reading dl > div {
+  display: grid;
+  grid-template-columns: clamp(6rem, 23vw, 10rem) minmax(0, 1fr);
+  gap: 8px;
+}
+
+#overdrive-review .review-reading dt {
+  color: var(--ov-muted);
+}
+
+#overdrive-review .review-reading dd {
+  white-space: pre-line;
+}
+
+#overdrive-review .review-reading ul {
+  padding-inline-start: 1.2rem;
+}
+
+#overdrive-review .review-reading li + li {
+  margin-top: 4px;
+}
+
+#overdrive-review .review-reading a {
+  justify-self: start;
+}
+
+#overdrive-review .spin-proof {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#overdrive-review .spin-workspace-changes > .ov-panel {
+  min-width: 0;
+}
+
+#overdrive-review .spin-workspace-changes .ov-file-diff .ov-pair {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  #overdrive-review .review-workspace .review-current-task,
+  #overdrive-review .review-current-task .review-current-facts,
+  #overdrive-review .spin-exchange-detail .exchange-request-grid,
+  #overdrive-review .spin-exchange-detail .exchange-context-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #overdrive-review .review-workspace .review-row,
+  #overdrive-review .review-workspace .spin-action-card {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  #overdrive-review .review-filters label {
+    flex: 1 1 8rem;
+  }
+
+  #overdrive-review .review-filters label:first-child {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  #overdrive-review .ov-communication > details > summary {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  #overdrive-review .ov-communication > details > summary > .ov-badge {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  #overdrive-review .review-reading dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  #overdrive-review .review-filters :is(input, select),
+  #overdrive-review .review-secondary > summary,
+  #overdrive-review .review-evidence > summary {
+    min-block-size: 44px;
+  }
+}

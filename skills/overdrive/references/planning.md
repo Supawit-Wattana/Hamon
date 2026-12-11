@@ -1,6 +1,6 @@
 # Plan one task
 
-
+Legacy task reference. For milestone records, use [milestone delivery](milestone-workflow.md). Choose the route by record type.
 
 ## Plan and Approve gate
 

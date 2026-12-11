@@ -1,0 +1,11 @@
+#overdrive-review {
+ --review-space-1:4px;--review-space-2:8px;--review-space-3:12px;--review-space-4:16px;
+ --ov-radius:8px;--ov-radius-md:6px;--ov-radius-sm:4px;--ov-radius-xl:8px;
+ --ov-shadow:none;font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:13px;line-height:1.5;
+}
+#overdrive-review :is(input,select,textarea,button){font-family:inherit}
+#overdrive-review :is(button,.ov-button,select,input:not([type=checkbox]):not([type=radio])){min-height:32px}
+#overdrive-review :is(button,a,summary,input,select,textarea):focus-visible {outline:2px solid var(--ov-focus);outline-offset:3px}
+#overdrive-review .ov-time {font-size:12px}
+#overdrive-review .ov-badge {font-size:12px;line-height:1.4}
+@media(pointer:coarse){#overdrive-review :is(button,.ov-button,summary,select,input:not([type=checkbox]):not([type=radio])){min-height:44px}}

@@ -1,82 +1,22 @@
+import {canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual} from './workspace-paths.mjs';
+import {decisionTriage,blockingDecisionForTask} from './decision-triage.mjs';
+import {milestoneRuleView} from './milestone-model.mjs';
+import {verifyRoadmapRequirements, verifyTaskRequirements} from './requirements-intake.mjs';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+
 import { roadmapTestTargets, testEvidenceTerms } from './test-evidence-contract.mjs';
 
-export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-export const reviewJson = data => JSON.stringify(data).replaceAll('<', '\\u003c');
+import {assertText, repoPath, directPath, readRepoFile, repoJson, proof, sourceDigest, verifyProof, sha256, reviewJson} from './repo-evidence.mjs';
+export {assertText, repoPath, directPath, readRepoFile, repoJson, proof, sourceDigest, verifyProof, sha256, reviewJson} from './repo-evidence.mjs';
 export const GIT_INVENTORY_FORMAT = 'git-blob-v2';
 const digestPattern = /^[0-9a-f]{64}$/;
 const gitObject = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export function assertText(value, label) {
-  if (typeof value !== 'string' || !value.trim()) throw new Error('Missing ' + label);
-  return value;
-}
-
-export function repoPath(path) {
-  assertText(path, 'repository-relative path');
-  if (/[\\\0\r\n]/.test(path) || path.split('/').some(part =>
-    !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) {
-    throw new Error('Invalid repository-relative path: ' + path);
-  }
-  return path;
-}
-
-function directPath(root, path, allowLink = false) {
-  let current = root;
-  const parts = repoPath(path).split('/');
-  for (const [index, part] of parts.entries()) {
-    current = join(current, part);
-    const stats = lstatSync(current);
-    if (index < parts.length - 1 ? !stats.isDirectory() :
-      !stats.isFile() && !(allowLink && stats.isSymbolicLink())) {
-      throw new Error('Expected a direct worktree file: ' + path);
-    }
-  }
-  return current;
-}
-
-export const readRepoFile = (root, path) => readFileSync(directPath(root, path));
-export const repoJson = (root, path) => JSON.parse(readRepoFile(root, path));
-
-function sectionBytes(bytes, begin, end) {
-  if (begin === undefined && end === undefined) return bytes;
-  function marker(value) {
-    const needle = Buffer.from(assertText(value, 'section marker'));
-    const at = bytes.indexOf(needle);
-    if (at < 0 || bytes.indexOf(needle, at + needle.length) >= 0) {
-      throw new Error('Section markers must occur exactly once');
-    }
-    return {at, size: needle.length};
-  }
-  const first = marker(begin);
-  const last = marker(end);
-  if (last.at <= first.at + first.size) throw new Error('Invalid source section range');
-  return bytes.subarray(first.at + first.size, last.at);
-}
-
-export function proof(root, path, begin, end) {
-  return {path, ...(begin === undefined ? {} : {begin, end}),
-    sha256: sourceDigest(readRepoFile(root, path), begin, end)};
-}
-
-export const sourceDigest = (bytes, begin, end) => sha256(sectionBytes(bytes, begin, end));
-
-export function verifyProof(root, reference) {
-  if (!digestPattern.test(reference?.sha256 ?? '')) throw new Error('Missing source revision digest');
-  const bytes = sectionBytes(readRepoFile(root, reference.path), reference.begin, reference.end);
-  if (sha256(bytes) !== reference.sha256) {
-    throw new Error('Stale source revision: ' + reference.path);
-  }
-  return bytes;
-}
-
 export function roadmapSourceModel(root, source) {
   const markdown = verifyProof(root, source).toString('utf8');
-  if (/^\.overdrive\/evidence\/roadmap-review\/[^/]+\/[^/]+\/roadmap\.json$/.test(source.path)) {
+  if (/^\.hamon\/delivery\/roadmaps\/[^/]+\/[^/]+\/roadmap\.json$/.test(canonicalWorkspacePath(source.path))) {
     wholeFileProof(source, 'JSON roadmap source');
     return canonicalRoadmap(JSON.parse(markdown));
   }
@@ -105,13 +45,13 @@ export function planDocumentSections(sections) {
 }
 
 function isJsonPlanSource(source) {
-  return source?.path?.startsWith('.overdrive/evidence/plan-source/');
+  return canonicalWorkspacePath(source?.path)?.startsWith('.hamon/delivery/plans/');
 }
 
 export function reviewedPlanDocument(root, task, plan) {
   const {source} = plan;
-  const path = source?.path;
-  if (path?.toLowerCase().startsWith('.overdrive/tasks/') && path !== '.overdrive/tasks/' + task + '.md') {
+  const path = canonicalWorkspacePath(source?.path);
+  if (path?.toLowerCase().startsWith('.hamon/delivery/tasks/') && path !== '.hamon/delivery/tasks/' + task + '.md') {
     throw new Error('The plan source belongs to another task');
   }
   const body = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(verifyProof(root, source));
@@ -271,15 +211,15 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
   if ([...adopted].some(path => !inScope(path, scope))) throw new Error('Adopted preexisting path is outside the approved scope');
   const before = new Map();
   for (const file of inventory.files) {
-    if (!inScope(repoPath(file.path), scope) || before.has(file.path) ||
+    if (!inScope(repoPath(file.path), scope) || before.has(canonicalWorkspacePath(file.path)) ||
         !['100644', '100755', '120000'].includes(file.mode) || !digestPattern.test(file.sha256) ||
         (format && !gitObject.test(file.blob ?? ''))) {
       throw new Error('Invalid starting inventory entry: ' + file.path);
     }
-    before.set(file.path, file);
+    before.set(canonicalWorkspacePath(file.path), file);
   }
   const original = view === 'worktree' && !adopted.size ? null : new Map(
-    (base === null ? [] : capture(root, scope, base, format).files).map(file => [file.path, file])
+    (base === null ? [] : capture(root, scope, base, format).files).map(file => [canonicalWorkspacePath(file.path), file])
   );
   for (const path of adopted) {
     if (original.has(path)) before.set(path, original.get(path));
@@ -301,7 +241,7 @@ export function candidate(root, inventory, view = 'worktree', {revision, adoptPr
     if (overlap.length) throw new Error(view + ' includes preexisting changes without explicit adoption: ' + overlap.join(', '));
     items = gitFiles(root, scope, fields(git(root, ...entryCommand)), view, format);
   }
-  const after = new Map(items.map(file => [file.path, file]));
+  const after = new Map(items.map(file => [canonicalWorkspacePath(file.path), file]));
   const files = [];
   const paths = view === 'worktree' ? [...before.keys(), ...after.keys()] : gitChanges;
   for (const path of [...new Set(paths)].sort()) {
@@ -351,6 +291,7 @@ export const qualityMetricComparators = Object.freeze({
 });
 
 export function qualitySchedule(roadmap) {
+  if(roadmap?.kind==='milestone-roadmap')return qualitySchedule(milestoneRuleView(roadmap));
   const rules = roadmap?.gates?.quality;
   if (!Array.isArray(rules) || !rules.some(rule =>
     rule?.enforceAt !== undefined || rule?.guardrail !== undefined || rule?.testTargets !== undefined ||
@@ -401,6 +342,7 @@ export function qualitySchedule(roadmap) {
 }
 
 export function designReviewers(roadmap) {
+  if(roadmap?.kind==='milestone-roadmap')return designReviewers(milestoneRuleView(roadmap));
   const rules = (roadmap.gates?.approve ?? []).filter(rule => rule?.designApproval !== undefined);
   const reviewers = new Map();
   if (!rules.length) return reviewers;
@@ -433,6 +375,69 @@ export function frozenDesign(data, task, revision) {
     throw new Error('Design revision does not match its frozen digest');
   }
   return snapshot;
+}
+
+const designArtifactPath = /^\.hamon\/evidence\/design-review\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.json$/;
+const designDecisionId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function architectureDecisions(root, design) {
+  const records = design.architectureDecisions;
+  if (records === undefined) return;
+  if (!Array.isArray(records) || !records.length) throw new Error('Expected at least one architecture decision');
+  const ids = new Set();
+  const replaced = new Set();
+  const nodes = new Map((design.system?.nodes ?? []).map(node => [node.id, node]));
+  return records.map(record => {
+    const {id, title, owner, context, choice, rationale, tradeoff, components, verification, revisit, alternatives, supersedes} = record ?? {};
+    if (typeof id !== 'string' || !designDecisionId.test(id) || ids.has(id.toLowerCase())) {
+      throw new Error('Architecture decisions need distinct filename-safe IDs');
+    }
+    ids.add(id.toLowerCase());
+    const text = Object.fromEntries(Object.entries({title, owner, context, choice, rationale, tradeoff})
+      .map(([key, value]) => [key, assertText(value, 'architecture decision ' + key)]));
+    if (!Array.isArray(components) || !components.length || new Set(components).size !== components.length ||
+        components.some(node => !nodes.has(node))) {
+      throw new Error('Architecture decision components must name distinct System Design nodes: ' + id);
+    }
+    if (!Array.isArray(verification) || !verification.length) {
+      throw new Error('Architecture decision needs a saved System Design check: ' + id);
+    }
+    const checks = verification.map(({node, check} = {}) => {
+      if (!components.includes(node) || !nodes.get(node).checks?.includes(check)) {
+        throw new Error('Architecture decision verification must name a saved System Design check on an affected component: ' + id);
+      }
+      return {node, check};
+    });
+    if (new Set(checks.map(({node, check}) => JSON.stringify([node, check]))).size !== checks.length) {
+      throw new Error('Duplicate architecture decision verification: ' + id);
+    }
+    let options;
+    if (alternatives !== undefined) {
+      if (!Array.isArray(alternatives) || !alternatives.length) throw new Error('Expected architecture decision alternatives: ' + id);
+      options = alternatives.map(option => ({choice: assertText(option?.choice, 'alternative choice'),
+        reason: assertText(option?.reason, 'reason for the alternative')}));
+    }
+    let previous;
+    if (supersedes !== undefined) {
+      const priorId = supersedes?.id;
+      const artifact = wholeFileProof(supersedes?.artifact, 'superseded architecture decision');
+      const task = designArtifactPath.exec(canonicalWorkspacePath(artifact.path))?.[1];
+      const key = canonicalWorkspacePath(artifact.path) + '#' + priorId;
+      if (!task || typeof priorId !== 'string' || !designDecisionId.test(priorId) || replaced.has(key) ||
+          records.some(item => typeof item?.id === 'string' && item.id.toLowerCase() === priorId.toLowerCase())) {
+        throw new Error('Supersede a distinct decision from an earlier frozen Design revision: ' + id);
+      }
+      const prior = readTaskDesign(root, artifact, task);
+      if (!prior.design.architectureDecisions?.some(item => item.id === priorId)) {
+        throw new Error('Superseded architecture decision is missing from its frozen Design revision: ' + priorId);
+      }
+      replaced.add(key);
+      previous = {id: priorId, artifact};
+    }
+    return {id, ...text, components, verification: checks,
+      ...(revisit === undefined ? {} : {revisit: assertText(revisit, 'architecture decision revisit condition')}),
+      ...(options === undefined ? {} : {alternatives: options}), ...(previous === undefined ? {} : {supersedes: previous})};
+  });
 }
 
 export function designDecision(data, designSha256) {
@@ -485,7 +490,7 @@ export function designTraces(design, roadmap, taskId, quality) {
 
 export function readTaskDesign(root, reference, taskId) {
   const artifact = wholeFileProof(reference, 'Design artifact');
-  const match = /^\.overdrive\/evidence\/design-review\/([A-Za-z0-9][A-Za-z0-9._-]*)\/([A-Za-z0-9][A-Za-z0-9._-]*)\.json$/.exec(artifact.path);
+  const match = designArtifactPath.exec(canonicalWorkspacePath(artifact.path));
   if (match?.[1] !== taskId) throw new Error('Design artifact must belong to task ' + taskId);
   const [, task, revision] = match;
   const {design} = frozenDesign(JSON.parse(verifyProof(root, artifact)), task, revision);
@@ -502,16 +507,17 @@ function planDesignApproval(root, record, reviewed) {
   const task = record.task;
   const {artifact, design, revision} = readTaskDesign(root, record.plan.design.artifact, task);
   // Earlier advisory attachments were not part of the approved terms.
-  if (reviewer === undefined && design?.traceability === undefined) return;
-  if (design?.roadmapArtifact !== record.roadmap.artifact.path ||
+  if (reviewer === undefined && design?.traceability === undefined && design?.architectureDecisions === undefined) return;
+  if (canonicalWorkspacePath(design?.roadmapArtifact) !== canonicalWorkspacePath(record.roadmap.artifact.path) ||
       design.roadmapSha256 !== record.roadmap.artifact.sha256) {
     throw new Error('Design revision must match the accepted roadmap artifact');
   }
   verifyProof(root, design.sourceProof);
+  architectureDecisions(root, design);
   designTraces(design, reviewed, task, record.quality);
   if (reviewer === undefined) return {artifact, roadmapSha256: record.roadmap.artifact.sha256};
   const decision = wholeFileProof(record.plan.design.decision, 'Design decision');
-  if (decision.path !== '.overdrive/evidence/design-review/' + task + '/decisions/' + revision + '.json') {
+  if (canonicalWorkspacePath(decision.path) !== '.hamon/evidence/design-review/' + task + '/decisions/' + revision + '.json') {
     throw new Error('Design decision must belong to the same frozen revision');
   }
   const saved = designDecision(JSON.parse(verifyProof(root, decision)), artifact.sha256);
@@ -524,8 +530,31 @@ export function termsDigest(record, qualityRoadmapDigest, designApproval) {
   return sha256(JSON.stringify(planTerms(record, qualityRoadmapDigest, designApproval)));
 }
 
+function requirementsTerms(record) {
+  const plan = record.plan ?? {};
+  if (!(record.schemaVersion >= 6)) {
+    if (plan.requirements !== undefined || plan.requirementsMode !== undefined) throw new Error('Requirements fields need workflow schemaVersion 6');
+    return {};
+  }
+  if (plan.requirementsMode === 'legacy-roadmap') {
+    if (plan.requirements !== undefined) throw new Error('Legacy mode cannot carry requirements');
+    return {requirementsMode: 'legacy-roadmap'};
+  }
+  if (plan.requirementsMode !== undefined || !plan.requirements) throw new Error('Schema 6 needs requirements or explicit legacy-roadmap mode');
+  return {requirements: {revision: wholeFileProof(plan.requirements.revision, 'requirements revision'), acceptance: wholeFileProof(plan.requirements.acceptance, 'requirements acceptance')}};
+}
+
+function verifyPlanRequirements(root, record, model) {
+  const binding = verifyTaskRequirements(root, model, record.task);
+  if (binding) {
+    if (!(record.schemaVersion >= 6) || record.plan.requirementsMode !== undefined || !isDeepStrictEqual(record.plan.requirements, binding)) throw new Error('Handoff roadmap requires matching requirements in workflow schemaVersion 6');
+  } else if (record.plan.requirements !== undefined || (record.schemaVersion >= 6 && record.plan.requirementsMode !== 'legacy-roadmap')) {
+    throw new Error('Legacy roadmap requires explicit legacy mode and no requirements binding');
+  }
+}
+
 function planTerms(record, qualityRoadmapDigest, designApproval) {
-  if (record.schemaVersion !== undefined && ![2, 3, 4, 5].includes(record.schemaVersion)) {
+  if (record.schemaVersion !== undefined && ![2, 3, 4, 5, 6].includes(record.schemaVersion)) {
     throw new Error('Unsupported workflow schemaVersion');
   }
   const current = record.schemaVersion >= 2;
@@ -602,6 +631,7 @@ function planTerms(record, qualityRoadmapDigest, designApproval) {
     ...(designApproval === undefined ? {} : {designApproval}),
     ...(decisionBy === undefined ? {} : {decisionBy}),
     ...testTerms,
+    ...requirementsTerms(record),
     ...(current ? {schemaVersion: record.schemaVersion} : {})};
 }
 
@@ -614,9 +644,11 @@ export function reviewedRoadmap(root, roadmap) {
     throw new Error('Roadmap viewer does not match the approved source revision');
   }
   if (canonical) checkRoadmapProjection(reviewed, canonical);
+  for (const decision of reviewed.decisions ?? []) decisionTriage(decision, {legacyBlocking:Boolean(decision.tasks?.length)});
   if (reviewed.paperOnly !== undefined && typeof reviewed.paperOnly !== 'boolean') {
     throw new Error('Roadmap paperOnly must be a boolean');
   }
+  verifyRoadmapRequirements(root, reviewed);
   return reviewed;
 }
 
@@ -637,9 +669,8 @@ export function roadmapTaskBlocker(roadmap, task) {
       task.acceptance.some(criterion => typeof criterion !== 'string' || !criterion.trim())) {
     return 'Task ' + task.id + ' needs verifiable acceptance criteria in the accepted roadmap';
   }
-  if (roadmap.decisions?.some(decision => decision.tasks?.includes(task.id))) {
-    return 'An open roadmap decision blocks task ' + task.id;
-  }
+  const hold = blockingDecisionForTask(roadmap, task.id);
+  if (hold) return (hold.dependency ? 'A prerequisite has an open roadmap decision for ' + hold.task : 'An open roadmap decision') + ' blocks task ' + task.id;
 }
 
 function planQualitySchedule(record, reviewed) {
@@ -684,6 +715,7 @@ function planQualitySchedule(record, reviewed) {
 export function reviewedPlanTerms(root, record, {compare = false} = {}) {
   if (isJsonPlanSource(record.plan?.source)) reviewedPlanDocument(root, record.task, record.plan);
   const reviewed = reviewedRoadmap(root, record.roadmap);
+  verifyPlanRequirements(root, record, reviewed);
   const {qualityRoadmapDigest} = planQualitySchedule(record, reviewed);
   const design = planDesignApproval(root, record, reviewed);
   const terms = planTerms(record, qualityRoadmapDigest, design);
@@ -704,6 +736,7 @@ export function checkApprovals(root, record, {live = false} = {}) {
   assertText(record.plan?.id, 'plan version');
   const {roadmap, plan} = record;
   const reviewed = checkRoadmapApproval(root, roadmap);
+  verifyPlanRequirements(root, record, reviewed);
   const entries = Array.isArray(reviewed.tasks) ? reviewed.tasks.filter(task => task?.id === record.task) : [];
   if (entries.length !== 1) throw new Error('Approved task must appear exactly once in the accepted roadmap');
   const [task] = entries;

@@ -149,8 +149,8 @@ test('freezes design revisions and links review decisions to their exact bytes',
   f.write('decision.json', decision);
   f.write('.overdrive/review/index.html', '<h1>Old generated page</h1>');
   const unreviewable = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
-  assert.notEqual(unreviewable.status, 0);
-  assert.match(unreviewable.stderr, /Review UI.*Design/i);
+  assert.equal(unreviewable.status, 0, unreviewable.stderr);
+  assert.match(unreviewable.stderr, /Audit warning:.*Review UI.*Design/i);
   await f.refresh();
   result = f.command('design-evidence', 'decide', 'T1', 'D1', 'decision.json');
   assert.equal(result.status, 0, result.stderr);
@@ -190,6 +190,40 @@ test('test suite design rejects unknown case links, duplicate case IDs, and inva
     assert.notEqual(invalid.status, 0);
     assert.match(invalid.stderr, /distinct test types/);
   }
+});
+
+test('freezes architecture decisions and verifies their design checks and superseded revision', async t => {
+  const f = fixture(t);
+  const road = roadmap(f, 'reports', 'R1');
+  f.write('design.md', 'CSV selection decision');
+  const design = {title: 'CSV design', summary: 'Choose filter ownership', sourceProof: proof(f.root, 'design.md'),
+    roadmapArtifact: road, system: {nodes: [{id: 'api', name: 'Reports API', summary: 'Selects CSV rows',
+      checks: ['Preview and CSV select the same rows']}] }};
+  const first = {id: 'ADR-CSV-1', title: 'CSV filter ownership', owner: 'Team',
+    context: 'Preview and export select the same report rows.',
+    choice: 'Keep a filter in each caller.', rationale: 'The two callers can evolve separately.',
+    tradeoff: 'Duplicated selection logic needs a parity test.',
+    components: ['api'], verification: [{node: 'api', check: 'Preview and CSV select the same rows'}]};
+  const write = (revision, decision) => {
+    f.write('design.json', {...design, architectureDecisions: [decision]});
+    return f.command('design-evidence', 'record', 'T1', revision, 'design.json');
+  };
+  const missingCheck = write('D1', {...first, verification: [{node: 'api', check: 'Missing check'}]});
+  assert.equal(missingCheck.status, 1);
+  assert.match(missingCheck.stderr, /saved System Design check/i);
+  assert.equal(write('D1', first).status, 0);
+  const prior = proof(f.root, '.overdrive/evidence/design-review/T1/D1.json');
+  const replacement = {...first, id: 'ADR-CSV-2', choice: 'Share one filter.',
+    rationale: 'Keep row selection in one place.', tradeoff: 'Both callers use the same filter contract.',
+    supersedes: {id: first.id, artifact: prior}};
+  assert.equal(write('D2', {...replacement, supersedes: {...replacement.supersedes, id: 'MISSING'}}).status, 1);
+  assert.equal(write('D2', replacement).status, 0);
+  assert.deepEqual(f.read('.overdrive/evidence/design-review/T1/D2.json').design.architectureDecisions, [replacement]);
+  const [latest, earlier] = (await f.refresh()).design;
+  assert.deepEqual(latest.architectureDecisions, [replacement]);
+  assert.deepEqual(earlier.architectureDecisions, [first]);
+  assert.equal(latest.status, 'In review');
+  assert.equal(earlier.status, 'In review');
 });
 
 test('keeps Terraform readiness and verified workflow evidence on the exact IaC revision', async t => {

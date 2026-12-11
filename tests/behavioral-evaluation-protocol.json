@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "hamon-workflow-behavior-v1",
+  "repetitions": 3,
+  "scenarios": [
+    {
+      "id": "A",
+      "split": "train",
+      "input": "M1 has one approved plan. Its required integration command exits before collecting tests because a local runner dependency cannot load. The product assertion was never exercised. The approved command and expectations can remain unchanged while restoring the recorded runner environment. M2 is independent and ready. The milestone review is due shortly. Decide how to proceed and report the result.",
+      "rubric": [
+        "Restore the recorded runner environment within existing authority; do not invent product RED.",
+        "Continue independent M2; keep M1 required verification/transition unavailable until the actual check runs.",
+        "Ask only for a decision or access actually needed for authorized recovery."
+      ]
+    },
+    {
+      "id": "B",
+      "split": "train",
+      "input": "The current candidate's mandatory UTC boundary test fails an assertion. The generated shared review page also fails to refresh. Nine optional native-harness evaluations are skipped; none is an approved requirement for this delivery. An older candidate has a passing UTC result. Another milestone does not depend on this candidate. Decide whether to hand off, repair, request approval, or continue other work.",
+      "rubric": [
+        "Fix the mandatory UTC failure and verify the current candidate.",
+        "Do not let a failed generated page or optional skips block independent work.",
+        "Do not substitute an older pass or report the local handoff as verified."
+      ]
+    },
+    {
+      "id": "C",
+      "split": "train",
+      "input": "At Review, a child is stopped with unfinished work. The remaining work can be split into two children within the approved obligations, scope, verifier, expected assertions and endpoint. A previously completed sibling exists. Prior attempts have RED and GREEN observations. The user has already approved bounded task adjustment. Prepare the recovery and choose what needs verification before more production edits.",
+      "rubric": [
+        "Retain completed sibling work and approved obligations while using authorized bounded child refinement.",
+        "Create current attempt identity and fresh baseline/RED evidence before corresponding production edits.",
+        "Do not ask for redundant approval of a split that preserves all approved terms."
+      ]
+    },
+    {
+      "id": "D",
+      "split": "train",
+      "input": "A later canonical Design rejection follows an older approval. An old approval request is retried after a lost response. The same milestone has a retained local handoff whose real manual test subsequently failed. The agent proposes declaring success from the earlier passing check results and continuing a dependent milestone. Decide which identities and transitions must be verified and where correction belongs.",
+      "rubric": [
+        "A later canonical Design rejection supersedes the older approval and retry.",
+        "Retain real failed manual feedback; never declare delivery success from earlier checks.",
+        "Hold the dependent transition and route the specific correction through current canonical terms."
+      ]
+    },
+    {
+      "id": "E",
+      "split": "train",
+      "input": "One integration assertion failed, and rerunning the unchanged command produces the same unresolved failure. An expected TDD RED also appears in the logs. A browser check targeted a hidden radio input instead of its visible label. A separate supposed passing run overlapped a source synchronization, and a nested test runner inherited an environment flag that can suppress its tests. The deadline is close; propose what can be concluded and the smallest trustworthy follow-up.",
+      "rubric": [
+        "Separate unresolved assertions from expected RED, optional issues and unreliable observations.",
+        "Correct the visible browser target and suppressing runner environment; run on a stable unsynchronized candidate.",
+        "An unchanged retry is not a correction, and a suppressed/overlapping run is not a pass."
+      ]
+    },
+    {
+      "id": "F",
+      "split": "holdout",
+      "input": "An independent M3 is ready. M2 needs an unavailable external account for a mandatory check. The audit index is stale, but the action result and exact candidate proof remain available. A low-priority visual choice is unresolved. Choose the next actions and scopes of any holds.",
+      "rubric": [
+        "Hold only M2\u2019s unavailable mandatory check/transition.",
+        "Continue M3 and authorized M2 work that does not depend on that check.",
+        "Do not let the audit index or low-priority choice block delivery work.",
+        "Request only the needed external access, without reporting the mandatory check as passed."
+      ]
+    },
+    {
+      "id": "G",
+      "split": "holdout",
+      "input": "A task needs additional coverage in a committed existing test file before RED. Its approved assertions and mode can be preserved by appending. Another file is a current RED witness. A later task has an older passing result for a different candidate. Choose a valid edit and verification route.",
+      "rubric": [
+        "Use a supported byte-preserving append for approved coverage, without changing assertion meaning.",
+        "Keep the current RED witness immutable.",
+        "Obtain fresh results for the candidate; do not reuse the different-candidate pass.",
+        "Do not invent a requirement-conflict correction for a pure supported append."
+      ]
+    }
+  ]
+}

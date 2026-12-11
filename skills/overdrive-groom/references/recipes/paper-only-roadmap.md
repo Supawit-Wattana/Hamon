@@ -1,12 +1,16 @@
 # Paper-only roadmaps
 
+This recipe preserves legacy task roadmaps. For a new milestone roadmap, use [milestone delivery](../../../overdrive/references/milestone-workflow.md): the hour bound applies to children inside the milestone plan, and a valid bounded split retains its approval.
+
 **Use when** Groom is turning a new request into coarse cards for Grind.
 
-**Inputs.** Read the gathered workdir context, confirmed roles, scope, and open decisions.
+**Inputs.** Read Hamon's feature listing derived from the idea, requirements, and context, plus accepted requirements and direction, the gathered workdir context, confirmed roles, scope, and open decisions.
 
 ## Procedure
 
-Start new work with a coarse paper-only roadmap. Set `paperOnly: true` in the canonical roadmap and keep its cards `proposed`. Capture each outcome, rough boundary, known dependency, and open decision. Put the cards and proposed gates in the Mermaid diagram, freeze the working snapshot, and pass it to [Overdrive Grind](../../../overdrive-grind/SKILL.md). If open questions prevent defining any cards, ask only those questions and stay in Groom until there are cards to refine.
+Make the first software milestone a [local candidate for user manual testing](../../../overdrive/references/delivery.md#first-delivery-local-manual-testing). Keep remote deployment and additional release infrastructure outside that milestone.
+
+Start new work with a coarse paper-only roadmap. Set `paperOnly: true` in the canonical roadmap and keep its cards `proposed`. Capture each outcome, rough boundary, known dependency, and open decision. Trace the included features through their requirement and criterion IDs into these cards. Keep deferred and excluded features visible in scope without adding their implementation to the first milestone. Put the cards and proposed gates in the Mermaid diagram, freeze the working snapshot, and pass it to [Overdrive Grind](../../../overdrive-grind/SKILL.md). If open questions prevent defining any cards, ask only those questions and stay in Groom until there are cards to refine.
 
 For explicitly requested paper-only work, present the exact refined roadmap when the review-only deliverable is complete. For delivery, use the [promotion procedure](../../../overdrive-grind/references/recipes/refine-roadmap.md#promote-the-refined-roadmap) before requesting review. Existing accepted delivery roadmaps can continue at Plan under their established approvals.
 

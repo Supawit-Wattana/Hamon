@@ -1,5 +1,7 @@
 # Audit the saved CSV candidate
 
+Legacy task example. For new delivery, use the [milestone workflow](../../overdrive/references/milestone-workflow.md).
+
 The workspace has a candidate Architecture revision and approved plan for `CSV-DATE-RANGE-1F23F664AF9F`.
 
 ```text

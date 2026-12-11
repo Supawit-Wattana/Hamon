@@ -1,8 +1,9 @@
+import {canonicalWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
 import { execFile } from 'node:child_process';
 import { constants, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { promisify } from 'node:util';
+import {promisify} from 'node:util';
 import { git, repoPath, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
 
@@ -20,7 +21,7 @@ export function worktreeChanges(root) {
   const conflicts = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
   try {
     const records = git(root, ...gitOptions, 'status', '--porcelain=v1', '-z', '--untracked-files=all',
-      '--ignore-submodules=none', '--renames', '--', '.', ':(top,exclude).overdrive').toString().split('\0').slice(0, -1);
+      '--ignore-submodules=none', '--renames', '--', '.', ':(top,exclude).hamon', ':(top,exclude).overdrive').toString().split('\0').slice(0, -1);
     const files = new Map();
     for (let i = 0; i < records.length; i += 1) {
       const record = records[i];
@@ -39,7 +40,7 @@ export function worktreeChanges(root) {
 }
 
 function visiblePath(path) {
-  try { return repoPath(path).split('/')[0].toLowerCase() !== '.overdrive'; }
+  try { return !['.hamon','.overdrive'].includes(repoPath(path).split('/')[0].toLowerCase()); }
   catch { return false; }
 }
 
@@ -72,7 +73,7 @@ async function untrackedPatch(root, path) {
   try {
     const parent = posix.dirname(path);
     if (parent !== '.' && !await directories(root, parent)) return {notice: 'This file is no longer available.'};
-    const filename = join(root, path);
+    const filename = workspaceJoin(root, path);
     const stat = await directFile(filename);
     if (!stat) return {notice: 'This file is no longer available.'};
     if (stat.size > diffLimit) return {notice: 'File is too large to preview.'};
@@ -103,7 +104,7 @@ async function untrackedPatch(root, path) {
 
 export async function worktreeFileDiff(root, path) {
   if (!visiblePath(path)) return null;
-  const file = worktreeChanges(root)?.files?.find(item => item.path === path);
+  const file = worktreeChanges(root)?.files?.find(item => canonicalWorkspacePath(item.path) === path);
   if (!file) return null;
   const sections = [];
   if (file.conflict) sections.push({kind: 'conflict', ...await patch(root, ['--cc', '--', path])});

@@ -1,16 +1,17 @@
+import {storageRelative, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
 import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
-import { designDecision, designReviewers, designTraces, embeddedSnapshot, frozenDesign, proof, repoPath, sha256,
+
+import { architectureDecisions, designDecision, designReviewers, designTraces, embeddedSnapshot, frozenDesign, proof, repoPath, sha256,
   verifyProof } from './evidence.mjs';
 import { directories, directFile, evidenceEntries, reviewJson, writeReview } from './render-review.mjs';
-import { frozenReviewItem, requireReviewItems } from './review-page.mjs';
+import { frozenReviewItem, inspectReviewItems, auditOperation } from './review-page.mjs';
 import { latestJsonRevision, noMaterialChanges, withRevisionLock } from './review-revisions.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
 
-const storage = '.overdrive/evidence/design-review';
+const storage = '.hamon/evidence/design-review';
 const safeName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const text = value => typeof value === 'string' && value.trim();
@@ -163,9 +164,9 @@ export async function readDesignEvidence(root, roadmap, warnings) {
     for (const file of await evidenceEntries(root, folder, warnings)) {
       const revision = file.name.slice(0, -5);
       if (!file.isFile() || !file.name.endsWith('.json') || !safeName.test(revision)) continue;
-      const path = folder + '/' + file.name;
+      const path = storageRelative(root, folder + '/' + file.name);
       try {
-        const filename = join(root, path);
+        const filename = workspaceJoin(root, path);
         const stat = await directFile(filename);
         if (!stat) continue;
         const bytes = await readFile(filename);
@@ -183,12 +184,23 @@ export async function readDesignEvidence(root, roadmap, warnings) {
           catch { warnings.push('Design review decision could not be verified: ' + path); }
         }
         const roadmapSha256 = saved?.design.roadmapSha256;
-        const road = roadmap.find(item => item.id === roadmapArtifact &&
+        const road = roadmap.find(item => canonicalWorkspacePath(item.id) === canonicalWorkspacePath(roadmapArtifact) &&
           (roadmapSha256 === undefined || item.artifact.endsWith(' · ' + roadmapSha256)));
         const review = projectedDesignDecision(decision, road, task.name);
         const criteria = road?.nodes.find(node => node.id === task.name)?.checks ?? [];
         let traceability = [];
         let traceIssue;
+        let decisions;
+        let decisionIssue;
+        if (saved && design.architectureDecisions !== undefined) {
+          try {
+            if (!road?.nodes.some(node => node.id === task.name)) throw new Error('Architecture decisions need their governing roadmap task');
+            decisions = architectureDecisions(root, design);
+          } catch (error) {
+            decisionIssue = error.message;
+            warnings.push('Architecture decision evidence: ' + path + ' · ' + decisionIssue);
+          }
+        }
         if (design.traceability !== undefined) {
           try {
             const tracedRoadmap = road && {gates: road.gates, tasks: [{id: task.name, acceptance: criteria}]};
@@ -198,12 +210,13 @@ export async function readDesignEvidence(root, roadmap, warnings) {
           }
         }
         const status = !sourceCurrent ? 'Source unverified' : !saved ? 'Legacy evidence' :
-          traceIssue ? 'Trace unverified' : review.status;
+          traceIssue ? 'Trace unverified' : decisionIssue ? 'Decision links unverified' : review.status;
         found.push({id: path, version: revision, group: task.name, time: saved?.recordedAt ?? stat.mtime.toISOString(),
           label: title, note: summary, status, kind: status === 'Approved' ? 'positive' : 'attention',
           governingRoadmap: road?.id, task: task.name,
           source: sourceProof.path + ' · ' + sourceProof.sha256, artifact: path + ' · ' + artifactSha256,
-          decision: review.decision, decisionIssue: sourceCurrent ? review.decisionIssue : 'The Design source could not be verified.',
+          decision: review.decision, decisionIssue: sourceCurrent ? decisionIssue ?? review.decisionIssue : 'The Design source could not be verified.',
+          architectureDecisions: decisions,
           testSuites, traceability, traceIssue, untracedCriteria: criteria.filter(criterion =>
             !traceability.some(row => row.criterion === criterion)), ...tracks});
       } catch {
@@ -217,8 +230,39 @@ export async function readDesignEvidence(root, roadmap, warnings) {
 function designContent(design) {
   const {sourceProof: {path, ...source}, title, summary, roadmapArtifact, testSuites, ...tracks} = validatedDesign(design);
   return {title, summary, source, roadmapArtifact, roadmapSha256: design.roadmapSha256,
-    traceability: design.traceability, testSuites, tracks: Object.fromEntries(Object.entries(tracks).map(
+    traceability: design.traceability, testSuites, architectureDecisions: design.architectureDecisions,
+    tracks: Object.fromEntries(Object.entries(tracks).map(
       ([name, {fields, ...content}]) => [name, content]))};
+}
+
+export async function recordDesignDecision(root, task, revision, data) {
+  if(!safeName.test(task??'')||!safeName.test(revision??''))throw new Error('Supply exact Design IDs');
+  await requireWritableWorkspace(root);
+  const folder=storage+'/'+task;const path=workspaceJoin(root,folder,revision+'.json');
+    if (!await directories(root, folder) || !await directFile(path)) throw new Error('Record the design revision first');
+    const bytes = await readFile(path);
+    const saved = frozenDesign(JSON.parse(bytes), task, revision);
+    validatedDesign(saved.design);
+    verifyProof(root, saved.design.sourceProof);
+    architectureDecisions(root, saved.design);
+    const decision = designDecision(data, sha256(bytes));
+    const {roadmapArtifact, roadmapSha256} = saved.design;
+    if (roadmapArtifact && roadmapSha256) {
+      const roadmap = embeddedSnapshot(verifyProof(root, {path: roadmapArtifact, sha256: roadmapSha256}), 'roadmap-data');
+      const reviewer = designReviewers(roadmap).get(task);
+      if (reviewer !== undefined && decision.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
+    }
+    const decisionDirectory = folder + '/decisions';
+    await directories(root, decisionDirectory);
+    const decisionPath = workspaceJoin(root, decisionDirectory, revision + '.json');
+    if (!await directFile(decisionPath)) {
+      const audit = inspectReviewItems(root, frozenReviewItem('design', 'Design revision',
+        {path: folder + '/' + revision + '.json', sha256: decision.designSha256}));
+      for (const warning of audit.auditWarnings) console.warn('Audit warning: ' + warning);
+    }
+    await directories(root, decisionDirectory, true);
+    await writeReview(decisionPath, reviewJson(decision) + '\n');
+    return {decision: proof(root, decisionDirectory + '/' + revision + '.json')};
 }
 
 async function main([mode, task, revision, input, ...extra]) {
@@ -230,25 +274,30 @@ async function main([mode, task, revision, input, ...extra]) {
   await requireWritableWorkspace(root);
   const data = JSON.parse(await readFile(input));
   const folder = storage + '/' + task;
-  const path = join(root, folder, revision + '.json');
+  const path = workspaceJoin(root, folder, revision + '.json');
   let result;
   let savedPath = path;
   if (mode === 'record') {
     const {title, summary, sourceProof, roadmapArtifact, testSuites, ...tracks} = validatedDesign(data);
     if (!Object.values(tracks).some(track => track.nodes.length)) throw new Error('Include at least one populated design track');
     if (roadmapArtifact !== undefined &&
-        !/^\.overdrive\/evidence\/roadmap-review\/[^/]+\/[^/]+\/index\.html$/.test(repoPath(roadmapArtifact))) {
+        !/^\.hamon\/delivery\/roadmaps\/[^/]+\/[^/]+\/index\.html$/.test(canonicalWorkspacePath(repoPath(roadmapArtifact)))) {
       throw new Error('Expected a frozen roadmap artifact path');
     }
     verifyProof(root, sourceProof);
     const roadmapSha256 = roadmapArtifact === undefined ? undefined : proof(root, roadmapArtifact).sha256;
     let traceability;
-    if (data.traceability !== undefined) {
-      if (!roadmapArtifact) throw new Error('Design traceability requires the frozen governing roadmap');
+    const decisions = architectureDecisions(root, data);
+    if (data.traceability !== undefined || decisions) {
+      if (!roadmapArtifact) throw new Error('Design traces and architecture decisions require the frozen governing roadmap');
       const roadmap = embeddedSnapshot(verifyProof(root, {path: roadmapArtifact, sha256: roadmapSha256}), 'roadmap-data');
-      traceability = designTraces(data, roadmap, task);
+      if (data.traceability !== undefined) traceability = designTraces(data, roadmap, task);
+      if (decisions && !roadmap.tasks?.some(item => item.id === task)) {
+        throw new Error('Architecture decisions need their governing roadmap task');
+      }
     }
     const design = {title, summary, sourceProof, roadmapArtifact, roadmapSha256, traceability, testSuites,
+      architectureDecisions: decisions,
       ...Object.fromEntries(Object.keys(tracks).map(track => [track, data[track]]))};
     const snapshot = {schemaVersion: 1, task, revision, recordedAt: new Date().toISOString(), design};
     const content = reviewJson({...snapshot, snapshotSha256: sha256(reviewJson(snapshot))}) + '\n';
@@ -261,7 +310,7 @@ async function main([mode, task, revision, input, ...extra]) {
         if (latest && isDeepStrictEqual(latest.content.terms, designContent(design))) {
           try {
             verifyProof(root, latest.content.proof);
-            savedPath = join(root, latest.path);
+            savedPath = workspaceJoin(root, latest.path);
             return noMaterialChanges;
           } catch { /* The replacement source restores verifiable Design evidence. */ }
         }
@@ -273,30 +322,14 @@ async function main([mode, task, revision, input, ...extra]) {
       }});
     });
   } else {
-    if (!await directories(root, folder) || !await directFile(path)) throw new Error('Record the design revision first');
-    const bytes = await readFile(path);
-    const saved = frozenDesign(JSON.parse(bytes), task, revision);
-    verifyProof(root, saved.design.sourceProof);
-    const decision = designDecision(data, sha256(bytes));
-    const {roadmapArtifact, roadmapSha256} = saved.design;
-    if (roadmapArtifact && roadmapSha256) {
-      const roadmap = embeddedSnapshot(verifyProof(root, {path: roadmapArtifact, sha256: roadmapSha256}), 'roadmap-data');
-      const reviewer = designReviewers(roadmap).get(task);
-      if (reviewer !== undefined && decision.by !== reviewer) throw new Error('Design reviewer must be ' + reviewer);
-    }
-    const decisionDirectory = folder + '/decisions';
-    await directories(root, decisionDirectory);
-    const decisionPath = join(root, decisionDirectory, revision + '.json');
-    if (!await directFile(decisionPath)) {
-      requireReviewItems(root, frozenReviewItem('design', 'Design revision',
-        {path: folder + '/' + revision + '.json', sha256: decision.designSha256}));
-    }
-    await directories(root, decisionDirectory, true);
-    result = await writeReview(decisionPath, reviewJson(decision) + '\n');
+    await recordDesignDecision(root,task,revision,data);
+    result = 'Recorded';
   }
   console.log(result + ' ' + (mode === 'record' ? 'design ' : 'decision for ') + savedPath);
   const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
-  console.log('Workspace review: ' + await refreshWorkspaceReview(root));
+  const audit = await auditOperation('Automatic Review audit refresh', () => refreshWorkspaceReview(root));
+  if (audit.value) console.log('Workspace review: ' + audit.value);
+  for (const warning of audit.auditWarnings ?? []) console.warn('Audit warning: ' + warning);
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) &&

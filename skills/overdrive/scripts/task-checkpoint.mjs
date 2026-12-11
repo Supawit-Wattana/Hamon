@@ -1,11 +1,13 @@
+import {storageRelative, workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, legacyWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
+import {inspectExchanges} from './spin-evidence.mjs';
 import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { directories, directFile, entries } from './render-review.mjs';
 import { embeddedSnapshot, proof, readRepoFile, repoJson, repoPath, sha256, verifyProof } from './evidence.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
 
-export const workflowFolder = '.overdrive/evidence/workflow';
-const taskFolder = '.overdrive/tasks';
+export const workflowFolder = '.hamon/evidence/workflow';
+const taskFolder = '.hamon/delivery/tasks';
 export const recordId = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const stages = ['groom', 'grind', 'plan', 'implementation', 'review', 'quality', 'handoff', 'done'];
 const statuses = ['pending', 'in-progress', 'blocked', 'paused', 'done'];
@@ -16,7 +18,7 @@ const commitId = value => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f
 const wholeFileProof = proof => text(proof?.path) && digest(proof.sha256) &&
   proof.begin === undefined && proof.end === undefined;
 const contextProof = proof => wholeFileProof(proof) &&
-  /^\.overdrive\/evidence\/context\/[a-z0-9][a-z0-9._-]*\.json$/i.test(proof.path);
+  /^\.hamon\/evidence\/context\/[a-z0-9][a-z0-9._-]*\.json$/i.test(canonicalWorkspacePath(proof.path));
 
 export const isHeld = checkpoint => ['blocked', 'paused'].includes(checkpoint?.status);
 
@@ -26,6 +28,7 @@ export function checkpointHold(checkpoint) {
 }
 
 function isWorkflowPath(value) {
+  value = canonicalWorkspacePath(value);
   return typeof value === 'string' && value.startsWith(workflowFolder + '/') &&
     /^[^/\\\0\r\n]+\.json$/.test(value.slice(workflowFolder.length + 1));
 }
@@ -40,7 +43,10 @@ function parseCheckpoint(body, id, path) {
 }
 
 function validateCheckpoint(saved, id, path) {
-  if (![1, 2, 3].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
+  const feature = saved?.requirements !== undefined || saved?.spinHolds !== undefined;
+  if (feature && saved.schemaVersion !== 4) throw new Error('Requirements and Spin checkpoint fields need schemaVersion 4');
+  if (saved?.schemaVersion === 4 && (!Array.isArray(saved.spinHolds) || saved.spinHolds.some(ref => !wholeFileProof(ref) || !/^\.hamon\/coordination\/exchanges\/[^/]+\/request\.json$/.test(canonicalWorkspacePath(ref.path))) || new Set(saved.spinHolds.map(ref => canonicalWorkspacePath(ref.path))).size !== saved.spinHolds.length || (saved.requirements !== undefined && (!wholeFileProof(saved.requirements.revision) || !wholeFileProof(saved.requirements.acceptance))))) throw new Error('Invalid schema 4 requirements or Spin holds');
+  if (![1, 2, 3, 4].includes(saved?.schemaVersion) || !stages.includes(saved.stage) || !statuses.includes(saved.status) ||
       !['owner', 'next', 'blocker'].every(key => saved[key] === undefined || text(saved[key])) ||
       !['workflow', 'checks', 'handoff'].every(key => saved[key] === undefined || isWorkflowPath(saved[key])) ||
       (saved.candidate !== undefined && !digest(saved.candidate)) ||
@@ -66,7 +72,7 @@ function validateCheckpoint(saved, id, path) {
     }
   }
   const {recovery, closure, resolution} = saved;
-  if (saved.schemaVersion === 3 && isHeld(saved) && !closure &&
+  if (saved.schemaVersion >= 3 && isHeld(saved) && !closure &&
       (!saved.blocker || !stages.includes(recovery?.stage) || !text(recovery.rule) || !text(recovery.condition))) {
     throw new Error('A held checkpoint needs a blocker and recovery stage, rule, and condition');
   }
@@ -75,7 +81,7 @@ function validateCheckpoint(saved, id, path) {
         (!text(closure.replacement) || !recordId.test(closure.replacement) || closure.replacement === id)))) {
     throw new Error('Invalid task closure or replacement');
   }
-  if (resolution !== undefined && (!wholeFileProof(resolution) || !resolution.path.startsWith('.overdrive/evidence/'))) {
+  if (resolution !== undefined && (!wholeFileProof(resolution) || !legacyWorkspacePath(resolution.path).startsWith('.overdrive/evidence/'))) {
     throw new Error('A recovery resolution needs a durable whole-file proof');
   }
   if (saved.contextSources !== undefined) {
@@ -89,7 +95,7 @@ function validateCheckpoint(saved, id, path) {
 
 function readRecord(root, id) {
   for (const extension of ['json', 'md']) {
-    const path = `${taskFolder}/${id}.${extension}`;
+    const path = storageRelative(root, `${taskFolder}/${id}.${extension}`);
     try { return {path, bytes: readRepoFile(root, path)}; }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
@@ -101,9 +107,9 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
   if (typeof id !== 'string' || !recordId.test(id)) throw new Error('Supply an exact, filename-safe task ID');
   if (request?.expected !== null && !digest(request?.expected)) throw new Error('Supply the current task file SHA-256 or null');
   const proposed = request?.checkpoint;
-  if (proposed?.schemaVersion !== 3) throw new Error('New checkpoint writes require schemaVersion 3');
+  if (![3, 4].includes(proposed?.schemaVersion)) throw new Error('New checkpoint writes require schemaVersion 3 (legacy) or 4');
   await directories(root, taskFolder, true);
-  const scratch = await directories(root, '.overdrive/scratch', true);
+  const scratch = await directories(root, workspaceLockFolder(root), true);
   const lock = join(scratch, '.' + id.toLowerCase() + '.checkpoint-lock');
   try { await mkdir(lock); }
   catch (error) {
@@ -111,10 +117,12 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
     throw new Error('Another checkpoint update is in progress for ' + id);
   }
   try {
+    assertStorageWritable(root);
+    const {readLegacyAdoption}=await import('./milestone-adoption.mjs');if(readLegacyAdoption(root,id))throw new Error('Legacy work was transferred to a milestone; resume its governing plan');
     const original = readRecord(root, id);
-    const useJson = json || original?.path.endsWith('.json');
-    const path = `${taskFolder}/${id}.${useJson ? 'json' : 'md'}`;
-    const filename = join(root, path);
+    const useJson = json || canonicalWorkspacePath(original?.path)?.endsWith('.json');
+    const path = storageRelative(root, `${taskFolder}/${id}.${useJson ? 'json' : 'md'}`);
+    const filename = workspaceJoin(root, path);
     const expected = original ? sha256(original.bytes) : null;
     if (expected !== request.expected) throw new Error('Task record changed. Reload the checkpoint before saving');
     const body = original ? new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(original.bytes) : '';
@@ -122,7 +130,7 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
     const fields = {...proposed};
     delete fields.id;
     delete fields.path;
-    if (useJson && original?.path.endsWith('.md') && !fields.contextSources?.some(source => source?.path === original.path)) {
+    if (useJson && canonicalWorkspacePath(original?.path)?.endsWith('.md') && !fields.contextSources?.some(source => canonicalWorkspacePath(source?.path) === canonicalWorkspacePath(original.path))) {
       fields.contextSources = [...(fields.contextSources ?? []), {path: original.path, note: 'Legacy task context and proofs'}];
     }
     const from = stages.indexOf(previous.stage);
@@ -136,7 +144,7 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
     if (from >= 0 && to > from && (isHeld(previous) || isHeld(fields))) {
       throw new Error('Resolve the checkpoint hold at its saved stage before advancing');
     }
-    const changedBinding = previous.stage && (previous.workflow !== fields.workflow ||
+    const changedBinding = previous.stage && (canonicalWorkspacePath(previous.workflow) !== canonicalWorkspacePath(fields.workflow) ||
       previous.roadmap?.sha256 !== fields.roadmap?.sha256 || previous.roadmapDraft?.sha256 !== fields.roadmapDraft?.sha256);
     if (changedBinding) {
       if (from !== to) throw new Error('Bind the amended roadmap or plan at the saved stage before advancing');
@@ -162,13 +170,13 @@ export async function saveTaskCheckpoint(root, id, request, verify, {json = fals
     }
     const next = parseCheckpoint(updated, id, path);
     const report = await verify(previous, next, stages.slice(from + 1, to + 1), Buffer.from(updated));
-    const replacing = original?.path === path;
+    const replacing = canonicalWorkspacePath(original?.path) === canonicalWorkspacePath(path);
     const mode = replacing ? (await directFile(filename)).mode & 0o777 : 0o644;
     const staged = join(lock, 'checkpoint');
     await writeFile(staged, updated, {flag: 'wx', mode});
     if (replacing) await chmod(staged, mode);
     const latest = readRecord(root, id);
-    if (latest?.path !== original?.path || (latest ? sha256(latest.bytes) : null) !== expected) {
+    if (canonicalWorkspacePath(latest?.path) !== canonicalWorkspacePath(original?.path) || (latest ? sha256(latest.bytes) : null) !== expected) {
       throw new Error('Task record changed during checkpoint verification');
     }
     if (replacing) await rename(staged, filename);
@@ -192,7 +200,7 @@ export async function taskCheckpoint(root, id, warnings) {
 }
 
 async function load(root, id, warnings) {
-  let path = `${taskFolder}/${id}`;
+  let path = storageRelative(root, `${taskFolder}/${id}`);
   try {
     const record = readRecord(root, id);
     if (!record) return null;
@@ -272,6 +280,15 @@ export function checkpointInputs(root, task, {records, proofDigests = new Map()}
   }
 
   const record = json(task.workflow, 'Workflow receipt', true);
+  for (const binding of [task.requirements, record?.plan?.requirements]) {
+    linked(binding?.revision, 'Requirements revision'); linked(binding?.acceptance, 'Requirements acceptance');
+  }
+  for (const reference of task.spinHolds ?? []) linked(reference, 'Spin hold request');
+  try {
+    const exchanges = inspectExchanges(root).filter(view => view.affectedTasks?.includes(task.id) || view.request?.origin?.task === task.id || (task.spinHolds??[]).some(ref=>canonicalWorkspacePath(ref.path)===canonicalWorkspacePath(view.requestPath)) || (task.requirements && view.request?.requirements?.revision?.sha256 === task.requirements.revision.sha256));
+    inputs.set('communication', sha256(JSON.stringify(exchanges.map(view => [view.id, view.status, view.request?.proof, view.responses?.map(response => response.proof), view.resolution?.proof, view.dispositions?.map(disposition=>disposition.proof), view.issue]))));
+  } catch (error) { evidenceIssue('.hamon/coordination/exchanges', error.message); }
+
   if (linked(task.roadmapDraft, 'Working roadmap snapshot')) {
     try {
       const draft = embeddedSnapshot(verifyProof(root, task.roadmapDraft), 'roadmap-data');

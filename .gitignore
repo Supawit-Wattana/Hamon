@@ -1,19 +1,7 @@
-# Local agent installs and harness configuration
-/.agents/
-/.claude/
-/.codex/
-/.hermes/
-/.omp/
-/.pi/
-
-# Overdrive scratch data and active worktree state
-/.overdrive/scratch/*
-!/.overdrive/scratch/.gitignore
-/.overdrive/review/
-/.overdrive/guardrail.json
-
 # Generated code maps and indexes
 /.codegraph/
 /floorplan/index.html
 
 .DS_Store
+
+/docs/superpowers

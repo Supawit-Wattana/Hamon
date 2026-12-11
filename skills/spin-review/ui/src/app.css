@@ -1,0 +1,64 @@
+#overdrive-review .ov-top {min-height:48px;padding:6px 16px;gap:12px;grid-template:"brand navigation theme" / auto minmax(0,1fr) auto}
+#overdrive-review .ov-brand{gap:8px}#overdrive-review .ov-wordmark{font-size:14px}#overdrive-review .ov-mark{width:28px;height:28px}
+#overdrive-review .ov-modes button{min-height:32px;font-size:13px;padding:4px 9px}
+#overdrive-review[data-central] .spin-central-nav{display:flex;flex-wrap:nowrap;align-items:center;justify-content:center;gap:3px;min-width:0;border:0;padding:0;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-inline:contain}
+#overdrive-review[data-central] .spin-central-nav button{flex-shrink:0;flex-direction:row}
+#overdrive-review[data-central] .spin-delivery-nav{min-height:38px;padding:3px 16px;gap:2px;flex-shrink:0;overflow-x:auto;justify-content:start;scrollbar-width:thin;overscroll-behavior-inline:contain}
+#overdrive-review .spin-delivery-nav button{display:flex;flex-direction:row;align-items:center;font-size:12px;min-height:30px;padding:4px 8px;flex-shrink:0}
+#overdrive-review .ov-inner{padding:12px 16px;display:flex;flex-direction:column;gap:10px;min-height:0;position:relative;scrollbar-gutter:stable;overflow-anchor:none}
+#overdrive-review .ov-heading,#overdrive-review .review-page-header{min-height:42px;margin:0;gap:8px 12px;align-items:center}
+#overdrive-review .ov-heading h1,#overdrive-review .review-page-header h1{font-size:24px;line-height:1.25;letter-spacing:-.025em}
+#overdrive-review .ov-context{margin-top:3px;font-size:12px}
+#overdrive-review .ov-theme-trigger{display:flex;align-items:center;justify-content:center;gap:5px}
+#overdrive-review .ov-header-tools{grid-area:theme;position:relative;justify-self:end;display:flex;align-items:center;gap:6px}
+#overdrive-review .review-session{font-size:12px;color:var(--ov-muted)}
+#overdrive-review .review-session>summary{display:flex;align-items:center;gap:5px;cursor:pointer;min-height:32px;padding:4px 6px;border-radius:5px;list-style:none;white-space:nowrap}
+#overdrive-review .review-session>summary::-webkit-details-marker{display:none}
+#overdrive-review .review-session[open]>summary,#overdrive-review .review-session>summary:hover{background:var(--ov-accent);color:var(--ov-ink)}
+#overdrive-review .review-session-dot{color:var(--ov-primary);font-size:9px}
+#overdrive-review .review-session-popover{position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:min(300px,calc(100vw - 32px));padding:12px;border:1px solid var(--ov-line);border-radius:8px;background:var(--ov-panel);color:var(--ov-ink);display:grid;gap:6px;box-shadow:0 6px 20px #0002}
+#overdrive-review .review-session-popover time{font-variant-numeric:tabular-nums;color:var(--ov-muted)}
+#overdrive-review .ov-live-notice,#overdrive-review .ov-layout-warnings{margin:0;padding:6px 10px;border:1px solid var(--ov-line);border-radius:6px;font-size:12px;color:var(--ov-muted);flex:none;overflow-wrap:anywhere}
+#overdrive-review .ov-live-notice{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#overdrive-review .ov-live-notice button{flex:none}
+#overdrive-review .review-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+#overdrive-review .review-row{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;padding:10px 12px;min-width:0;min-height:56px;border-radius:8px}
+#overdrive-review .review-row-main{flex:1 1 200px;min-width:0;display:grid;gap:3px}
+#overdrive-review .review-row-main h3{font-size:13px;line-height:1.4}
+#overdrive-review .review-row-meta{color:var(--ov-muted);font-size:12px;overflow-wrap:anywhere}
+#overdrive-review .review-row-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:none}
+#overdrive-review .review-empty{padding:10px 12px;color:var(--ov-muted);font-size:13px;overflow-wrap:anywhere}
+#overdrive-review .review-evidence{font-size:12px;min-width:0;overflow-wrap:anywhere}
+#overdrive-review .review-evidence>summary{cursor:pointer;min-height:32px;display:list-item}
+#overdrive-review .review-evidence[open]>:not(summary){margin-top:8px}
+#overdrive-review .ov-map-viewport{min-height:0;height:auto;flex:1;overflow:hidden;position:relative;touch-action:none;outline-offset:-3px}
+#overdrive-review .ov-graph{position:relative;transform-origin:0 0;contain:layout style;will-change:transform}
+#overdrive-review .ov-map-edges{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+#overdrive-review .ov-node{box-sizing:border-box;overflow:hidden;grid-auto-rows:max-content;gap:5px}
+#overdrive-review .ov-node strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#overdrive-review .ov-node code{max-height:30px;overflow:hidden;font-size:10px;line-height:15px}
+#overdrive-review .ov-node .ov-node-summary{font-size:11px;line-height:15px;-webkit-line-clamp:2}
+#overdrive-review .ov-node .ov-pill{font-size:10px;line-height:12px;padding:2px 5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+#overdrive-review .ov-map-tools{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 10px}
+#overdrive-review .ov-layout-notice{margin:0;padding:5px 10px;font-size:12px;flex:none;overflow-wrap:anywhere}
+#overdrive-review .ov-map-status{display:flex;align-items:center;flex-wrap:wrap;justify-content:end;gap:5px;max-inline-size:100%;margin-inline-start:auto}
+#overdrive-review .ov-map-status output{min-inline-size:4ch;text-align:end}
+#overdrive-review .ov-map-preparation{display:grid;color:var(--ov-muted);font-size:12px}
+#overdrive-review .ov-map-preparation > span{grid-area:1 / 1}
+#overdrive-review .ov-map-preparation-reserve{visibility:hidden}
+#overdrive-review .ov-map-apply{font-size:12px;padding:3px 7px}
+#overdrive-review [hidden]{display:none!important}
+@media(max-width:819px){
+ #overdrive-review .ov-top{grid-template:"brand theme" "navigation navigation" / minmax(0,1fr) auto;gap:6px;padding:6px 12px}
+ #overdrive-review[data-central] .spin-central-nav{justify-content:start;max-width:100%;padding-top:3px;scroll-padding-inline:4px}
+ #overdrive-review[data-central] .spin-central-nav button{font-size:13px;min-height:36px}
+ #overdrive-review[data-central] .spin-delivery-nav{padding-inline:8px}
+ #overdrive-review .ov-inner{padding:10px 12px;gap:8px}
+ #overdrive-review .ov-heading h1,#overdrive-review .review-page-header h1{font-size:22px}
+ #overdrive-review .ov-heading .ov-button{font-size:12px}
+ #overdrive-review .review-row{flex-wrap:wrap;gap:8px}
+ #overdrive-review .ov-header-tools{gap:3px}
+ #overdrive-review .review-session>summary{padding:4px}
+}
+@media(pointer:coarse){#overdrive-review[data-central] .spin-central-nav button,#overdrive-review .ov-modes button,#overdrive-review .ov-map-tools button,#overdrive-review .review-session>summary{min-height:44px}}
+@media(prefers-reduced-motion:reduce){#overdrive-review .ov-flow-signal{display:none}}

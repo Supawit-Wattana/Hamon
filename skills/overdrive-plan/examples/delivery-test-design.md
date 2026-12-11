@@ -1,5 +1,7 @@
 # Test design example for delivery eligibility
 
+Legacy task example. For new delivery, use the [milestone workflow](../../overdrive/references/milestone-workflow.md).
+
 Assume the scope covers membership, the free-delivery threshold, and the distance limit. Start with a valid member placing an in-range order and receiving the expected delivery option. Reuse the owning rule suite for the remaining cases and hold the other eligibility conditions valid in each one.
 
 | Rule | Required case IDs and coverage | Count |

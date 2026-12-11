@@ -12,13 +12,8 @@ See [Update review records](../../overdrive-review/references/review-cli.md#upda
 
 ### Review UI guardrails
 
-Run the [refresh helper](../../overdrive-review/references/review-cli.md#refresh-the-review-page) and share the exact tab and revision before requesting a decision. The helpers verify the published evidence. The designated human still makes the decision through the owning gate.
+The shared Review page is an audit projection of the cited sources and results. Keep it useful and current, but a missing or stale page, incomplete presentation, or failed automatic refresh must not block valid acceptance, approval, implementation, Quality, or handoff. CLI results report `auditWarnings`; a saved record remains saved when its automatic audit refresh fails.
 
-| Boundary | Evidence required in the shared page |
-|---|---|
-| New Roadmap acceptance | The exact frozen Roadmap round and artifact digest. |
-| New Design decision | The exact frozen Design revision and artifact digest. |
-| Schema 5 Approve, activation, and implementation exit | The exact Plan text and terms, accepted Roadmap, any Design revision bound to the plan, and the Blueprint once recorded. The edit hook uses the same approval check. |
-| Schema 5 pre-commit and Quality | The exact candidate Architecture revision and current checkpoint. Save the candidate digest, checks path, findings, and any decision, then refresh after those inputs change. Pass the checkpoint's checks path or the default sibling receipt to the gate. |
+Current requirement bindings, explicit owner decisions, required checks, applicable architecture contracts, findings and candidate consistency remain action citations/results and are verified independently. Frozen artifacts directly referenced by an approval remain cited sources; their file format does not make them audit-only. See [Evidence roles](evidence-roles.md).
 
-If a gate reports a missing or stale view, refresh and reopen the revision it names. Saved historical handoffs and older workflow receipts remain verifiable through their original evidence.
+An explicit `review refresh` request reports failure if that requested rendering action cannot complete. Report the audit limitation and continue separately authorized delivery rather than creating a repair prerequisite.

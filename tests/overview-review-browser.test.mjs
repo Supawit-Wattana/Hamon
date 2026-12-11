@@ -11,7 +11,7 @@ import { proof } from '../skills/overdrive/scripts/evidence.mjs';
 const packageRoot = new URL('../skills/overdrive/', import.meta.url);
 const playwrightPath = process.env.OVERDRIVE_PLAYWRIGHT_PATH;
 
-test('Overview scrolls its review queue horizontally and keeps independent pages for decisions and issues', {
+test('Overview fits its review rows and keeps independent pages for decisions and issues', {
   skip: !playwrightPath && 'set OVERDRIVE_PLAYWRIGHT_PATH to a Playwright install with Chromium',
 }, async t => {
   const {chromium} = createRequire(import.meta.url)(playwrightPath);
@@ -36,7 +36,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
       ...(index === 0 ? {impact: 'A long review note should scroll inside its column. '.repeat(105)} : {}),
     }))});
   run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json',
-    '.overdrive/evidence/roadmap-review/reports/R1/index.html');
+    '.hamon/delivery/roadmaps/reports/R1/index.html');
   write('other-roadmap.json', {title: 'Other reports', summary: 'Secondary export', version: 'R1',
     source: 'requirements.md', sourceProof: proof(cwd, 'requirements.md'), state: 'proposed',
     revisionDate: '2026-11-29', scope: {in: ['Secondary export'], out: []},
@@ -45,7 +45,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
     decisions: [{title: 'Secondary format', question: 'Which format for secondary exports?',
       owner: 'Other reviewer', tasks: [tasks[0].id]}]});
   run('../overdrive-review/scripts/build-roadmap.mjs', 'other-roadmap.json',
-    '.overdrive/evidence/roadmap-review/other-reports/R1/index.html');
+    '.hamon/delivery/roadmaps/other-reports/R1/index.html');
   const ready = {title: 'Ready reports', summary: 'Export daily reports', version: 'R1', state: 'proposed',
     scope: {in: ['Daily report export'], out: []}, git: {endpoint: 'Local commit', state: 'proposed'},
     gates: {approve: [rule], quality: [rule]}, decisions: [], tasks: [{...tasks[0], id: 'DAILY-REPORT',
@@ -53,7 +53,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
   write('ready.md', '# Daily export\n\n```overdrive-roadmap\n' + JSON.stringify(ready) + '\n```\n');
   write('ready.json', {sourceProof: proof(cwd, 'ready.md')});
   run('../overdrive-review/scripts/build-roadmap.mjs', 'ready.json',
-    '.overdrive/evidence/roadmap-review/ready-reports/R1/index.html');
+    '.hamon/delivery/roadmaps/ready-reports/R1/index.html');
   write('plan.json', {format_version: '1.2', applyable: false, complete: false, resource_changes: []});
   for (const stack of ['reports-east', 'reports-west', 'reports-staging']) {
     run('scripts/infrastructure-evidence.mjs', '--stack', stack, '--revision', 'I1', '--plan', 'plan.json');
@@ -63,27 +63,25 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
   t.after(() => browser.close());
   const page = await browser.newPage({offline: true, viewport: {width: 390, height: 800}});
   page.setDefaultTimeout(5000);
-  const url = pathToFileURL(join(cwd, '.overdrive/review/index.html')).href;
+  const url = pathToFileURL(join(cwd, '.hamon/review/index.html')).href;
   const navigation = page.getByRole('navigation', {name: 'Review navigation'});
   const overview = navigation.getByRole('button', {name: 'Overview'});
   await page.goto(url);
   assert.equal(await overview.getAttribute('aria-pressed'), 'true');
   await page.goto(url + '#roadmap');
-  assert.equal(await navigation.getByRole('button', {name: 'Roadmap'}).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('navigation', {name: 'Delivery navigation'}).getByRole('button', {name: 'Roadmap'}).getAttribute('aria-pressed'), 'true');
   await overview.click();
   assert.equal(await page.evaluate(() => location.hash), '#overview');
   await page.reload();
   assert.equal(await overview.getAttribute('aria-pressed'), 'true');
   const queue = page.getByRole('region', {name: 'Needs review', exact: true});
-  assert.equal(await queue.locator('article').count(), 4);
+  assert.equal(await queue.getByRole('button', {name: /Review plan/}).count(), 3);
   assert.equal(await queue.getByRole('button', {name: /Review roadmap/}).count(), 1);
   assert.match(await queue.innerText(), /Ready reports/);
   assert.doesNotMatch(await queue.innerText(), /Other reports|Blocked report/);
-  assert.equal(await queue.evaluate(node => getComputedStyle(node).overflowX), 'auto');
-  assert.ok(await queue.evaluate(node => node.scrollWidth > node.clientWidth));
-  assert.ok(await queue.evaluate(node => node.scrollHeight === node.clientHeight));
+  assert.equal(await queue.evaluate(node => node.scrollWidth), await queue.evaluate(node => node.clientWidth));
   await queue.getByRole('button', {name: /Review plan/}).last().focus();
-  assert.ok(await queue.evaluate(node => node.scrollLeft > 0));
+  assert.equal(await queue.getByRole('button', {name: /Review plan/}).last().evaluate(node => document.activeElement === node), true);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
 
   const decisions = page.getByRole('region', {name: 'Decisions', exact: true});
@@ -127,7 +125,7 @@ test('Overview scrolls its review queue horizontally and keeps independent pages
   assert.equal(await nextDecision.isDisabled(), true);
   const secondary = decisions.getByRole('button', {name: /Review decision for Which format for secondary exports/});
   assert.equal(await secondary.getAttribute('data-target-revision'),
-    '.overdrive/evidence/roadmap-review/other-reports/R1/index.html');
+    '.hamon/delivery/roadmaps/other-reports/R1/index.html');
   await issues.getByRole('button', {name: /^Open task for Blocked report 4/}).click();
   await page.getByRole('navigation', {name: 'Review navigation'}).getByRole('button', {name: 'Overview'}).click();
   assert.equal(await decisionCount(), '7–8 of 8');

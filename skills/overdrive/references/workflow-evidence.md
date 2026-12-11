@@ -1,6 +1,10 @@
 # Workflow evidence
 
-Use the reference for the evidence required by the current stage.
+Use the reference for the evidence required by the current action and stage. Classify records using [evidence roles](evidence-roles.md): action citations, action results, and audit evidence. Audit evidence must not block the process.
+
+The [shared guardrails](../../spin/references/guardrails.md) keep these meanings consistent across Hamon, Overdrive, Spin and supporting skills. Hook configuration is separate from current action authority and results.
+
+For new delivery, [milestone records and commands](milestone-workflow.md) govern plans, task attempts, local candidates, Quality and actual manual feedback. The linked task/schema-specific receipts remain the explicit legacy route; select record kind before using a command.
 
 ## Roadmap review and Approve
 

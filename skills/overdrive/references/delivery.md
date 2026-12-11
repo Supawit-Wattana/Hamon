@@ -1,6 +1,22 @@
 # Deliver one task
 
+Legacy task reference. For milestone records, use [milestone delivery](milestone-workflow.md). Choose the route by record type.
+
 Run the approved plan through Overdrive. Verify each changed behavior and apply the [stage transition guardrail](task-state.md#stage-transitions) before advancing or starting recovery work.
+
+## First delivery: local manual testing
+
+The first software delivery is a runnable candidate on the user's local machine for the user to test manually. Carry this boundary from Hamon's deployment direction into the first roadmap milestone and task plans.
+
+- Include the accepted user flows and only the local dependencies needed to exercise them. Reuse the existing stack and local run path where suitable.
+- Keep remote hosting, staging or production deployment, cloud provisioning, and additional release infrastructure outside this first milestone. Capture later delivery needs for a separately approved phase after local feedback.
+- Plan local setup and start/stop commands, the local URL or CLI entry point, required local configuration and test data, manual test steps with expected results, and known limitations. Size these instructions to the product.
+- Retain TDD and applicable Quality checks. Demonstrate the candidate runs locally and bind results to that candidate. Record user manual testing as pending until the user reports its outcome; follow any required Quality decision before claiming acceptance.
+- Present the local candidate and test guide, then wait for the user's feedback. Fix failures against accepted behavior through the existing recovery path; route changed requirements through Hamon and Spin.
+
+Local delivery does not select a Git endpoint or authorize additional Git operations. Follow the endpoint already approved in the plan. Preserve existing receipts; a conflicting accepted roadmap or plan needs its normal amendment rather than a silent rewrite.
+
+Use [evidence roles](evidence-roles.md) throughout delivery. Missing or stale shared Review projections and generated handoff summaries are nonblocking audit diagnostics; keep current authorization, result, and candidate checks intact.
 
 ## Task workspace
 
@@ -50,7 +66,7 @@ Use [Verify Quality](#verify-quality) to verify and promote a candidate. Resume 
 
 1. Use the candidate review for the exact current candidate. Run `review <task>` when no matching audit exists. Verify current approval, resolved blocking findings, applicable RED, and documented corrections to protected tests. Compare with the starting inventory and send disputed findings to the approved reviewer.
 2. Save the candidate and checks in the checkpoint. Refresh and share its [Architecture revision](review-cli.md#review-ui-guardrails). Save the verifier, tested revision and relevant base, observed result, and any required human decision. Record the measured value and unit or denominator for quantitative checks. Refresh after a decision or a checkpoint evidence change.
-3. Run final Quality on the current worktree for a worktree endpoint, or run pre-commit on the staged candidate for a Git endpoint. Use the [JSON checkpoint writer](task-state.md#record-a-checkpoint) to promote the verified candidate. It generates the local `.overdrive/review/handoff/<TASK-ID>.md` before saving Handoff. If this write fails, hold Quality and resolve the reported blocker. [Candidate and Quality](quality-evidence.md#candidate-and-quality)
+3. Run final Quality on the current worktree for a worktree endpoint, or run pre-commit on the staged candidate for a Git endpoint. Use the [JSON checkpoint writer](task-state.md#record-a-checkpoint) to promote the verified candidate. It generates the local `.hamon/review/handoff/<TASK-ID>.md` before saving Handoff. If only the generated audit report fails, retain the verified transition and report the audit warning. Failures in the required action citations or results still hold the affected transition. [Candidate and Quality](quality-evidence.md#candidate-and-quality)
 
 ## Complete Git handoff
 

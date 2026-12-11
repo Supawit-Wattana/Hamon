@@ -1,5 +1,7 @@
 # Task status and resume
 
+Legacy task reference. For milestone records, use [milestone delivery](milestone-workflow.md). Choose the route by record type.
+
 ## Inspect or resume a task
 
 Run from the workdir. Omit the ID to use the active guardrail task, sole unfinished task, or queue.
@@ -22,10 +24,14 @@ For the selected task, report `syncIssues` with the affected paths and owners, a
 | Stage | Owner and evidence to read | Save or report before advancing |
 |---|---|---|
 | Groom | [Groom](../../overdrive-groom/SKILL.md) with context sources, open decisions, and any coarse roadmap draft | Freeze the working paper-only snapshot for Grind. Ask focused questions when a decision is needed. |
-| Grind | [Grind](../../overdrive-grind/SKILL.md) with the frozen paper-only roadmap, coarse cards, prior refinement, and readiness decisions | Refine every card. Hold Grind and reopen Groom for decisions that affect readiness. Ask for roadmap review once the exact delivery revision is ready for Plan. |
+| Grind | [Grind](../../overdrive-grind/SKILL.md) with the frozen paper-only roadmap, coarse cards, prior refinement, and readiness decisions | Refine every card. Apply [decision triage](open-decisions.md): hold only affected cards for critical/high decisions required now without an authorized alternative, and continue independent work. Preserve historical untriaged hold semantics. Ask for roadmap review once the exact delivery revision is ready for Plan. |
 | Plan | [Plan](../../overdrive-plan/SKILL.md) with the accepted roadmap, any prior approval, and starting inventory | Bind Design traces and any required Design decision. Save the exact approved plan and activate any required guardrail before entering Implementation. While waiting, pause with the human decision owner. |
 | Implementation | [Implement](../../overdrive-implement/SKILL.md) with approval and any saved Blueprint and RED evidence. Verify any required hook on the executing worktree. | Save passing local checks and verify implementation exit. Prepare the exact candidate's required Architecture review before entering Review. Record the failed check and its owner when blocked. |
 | Review | [Prepare review evidence](../../overdrive-review/SKILL.md#prepare-review-evidence) with the exact candidate, implementation exit, candidate map, findings, and reviewer inputs | Record findings and applicable decisions. Hold Review for blocking defects or a request for changes. Reverify the candidate before entering Quality. [Findings](delivery.md#investigation-and-findings) |
 | Quality | [Verify Quality](delivery.md#verify-quality) with the current candidate and declared Quality rules | Verify final Quality for a worktree endpoint or pre-commit Quality for the authorized Git endpoint. Save the verified Handoff candidate. |
 | Handoff | [Complete Git handoff](delivery.md#complete-git-handoff) from the saved candidate, exact commit if present, check links, and approved endpoint | Reconcile any verified result, finish outstanding checks and endpoint verification, then save `done`. |
 | Done | [Handoff verification](handoff-evidence.md#verify-a-recorded-handoff) with the exact handoff receipt | Report the verified endpoint and any next action. If verification fails, report reconciliation and its owner. |
+
+## Spin communication
+
+On resume, inspect outstanding Spin exchanges for the task as well as recorded spinHolds. Answering one question does not clear another. Existing intent can be incorporated with its exact evidence; changed intent needs accepted replacement requirements and the adopting roadmap/plan before resumption. Cancellation closes transport but does not itself answer a blocking requirement question.

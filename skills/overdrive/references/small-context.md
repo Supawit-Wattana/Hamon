@@ -4,6 +4,8 @@
 
 Use the bundled verifier from the task worktree.
 
+For milestone work, use `node <installed-overdrive>/scripts/workflow.mjs milestone inspect MID --compact` and retain its typed milestone/task identity. The explicit `checkpoint TASK_ID --compact` form below remains the saved legacy task route; do not reinterpret a matching milestone ID as that task.
+
 ~~~sh
 workflow="<installed-overdrive>/scripts/workflow.mjs"
 node "$workflow" checkpoint TASK_ID --compact

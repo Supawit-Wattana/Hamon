@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {deliveryFixture} from '../skills/spin-review/tests/fixtures/decisions.mjs';
+import {serveReviewServer} from '../skills/spin-review/scripts/review-server.mjs';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {listReviewActions} from '../skills/spin-review/scripts/review-actions.mjs';
+import {submitReviewDecision} from '../skills/spin-review/scripts/review-decisions.mjs';
+const {chromium}=await import(process.env.OVERDRIVE_PLAYWRIGHT_PATH+'/index.mjs');
+test('live single-file UI reuses Node-prepared layouts and its export remains standalone',async t=>{
+ const f=await deliveryFixture(t);const {server,url}=await serveReviewServer(f.root);const browser=await chromium.launch({headless:true});t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});
+ const page=await browser.newPage();const graphs=[];const layouts=[];const transfers=[];page.on('response',response=>{if(response.url().startsWith(url))transfers.push(response.body().then(body=>body.length));});page.on('request',request=>{if(request.url().endsWith('/graph.js'))graphs.push(request.url());if(request.url().includes('/layout.json?'))layouts.push(request.url());});
+ const start=performance.now();const response=await page.goto(url);const liveBytes=Buffer.byteLength(await response.text());
+ assert.ok(liveBytes<600000,'Overview should not eagerly include the 1.6 MB layout library');assert.equal(graphs.length,0);const coldOverviewBytes=(await Promise.all(transfers)).reduce((a,b)=>a+b,0);
+ await page.getByRole('button',{name:'Delivery',exact:true}).click();await page.locator('[data-node]').first().waitFor();assert.equal(graphs.length,0);await page.waitForFunction(()=>!document.querySelector('.ov-layout-notice'));assert.equal(layouts.length,1);
+ await page.getByRole('button',{name:'Requirements',exact:true}).click();await page.getByRole('button',{name:'Delivery',exact:true}).click();await page.locator('[data-node]').first().waitFor();assert.equal(graphs.length,0);await page.waitForFunction(()=>!document.querySelector('.ov-layout-notice'));assert.equal(layouts.length,1);
+ const feedback=(await listReviewActions(f.root)).find(a=>a.kind==='review.requestChanges'&&a.domain==='hamon');await submitReviewDecision(f.root,{schemaVersion:1,requestId:'OFFLINE-FEEDBACK',actionId:feedback.id,expected:feedback.expected,by:'Owner',comment:'Synthetic offline feedback remains readable'});
+ const offline=readFileSync(join(f.root,'.overdrive/review/index.html'),'utf8');assert.ok(Buffer.byteLength(offline)<600000);assert.equal(await page.evaluate(()=>typeof window.ELK),'undefined');assert.ok(!/<meta name="spin-review-token"/.test(offline));
+ const exported=await browser.newPage();const requests=[];exported.on('request',request=>requests.push(request.url()));await exported.goto(pathToFileURL(join(f.root,'.overdrive/review/index.html')).href);await exported.getByRole('navigation',{name:'Review navigation'}).getByRole('button',{name:'Decisions',exact:true}).click();assert.ok(await exported.getByText('Synthetic offline feedback remains readable',{exact:true}).count());await exported.getByRole('button',{name:'Accept roadmap',exact:true}).first().click();assert.equal(await exported.getByRole('dialog').getByRole('button',{name:'Accept roadmap',exact:true}).isDisabled(),true);assert.ok(!requests.some(url=>/detail\.json|state\.json|\/decisions$/.test(url)));
+ console.log(JSON.stringify({liveOverviewHtmlBytes:liveBytes,coldOverviewTotalBytes:coldOverviewBytes,offlineExportBytes:Buffer.byteLength(offline),browserGraphEngineRequests:graphs.length,preparedLayoutRequests:layouts.length,observedScenarioMs:performance.now()-start}));
+});

@@ -67,10 +67,10 @@ function fixture(t, {task: overrides, decisions = [], approve = [rule], quality 
     '```overdrive-checkpoint\n' + JSON.stringify({schemaVersion: 1, stage: 'implementation',
       status: 'in-progress', workflow: path}) + '\n```\n');
   function saveDesign({task = 'T1', revision = 'D1', by = 'Owner', outcome = 'approved', road = artifact.path,
-    track = 'backend', traceability, flows, historicalDecision = false, summary = 'Stream CSV rows'} = {}) {
+    track = 'backend', traceability, flows, architectureDecisions, historicalDecision = false, summary = 'Stream CSV rows'} = {}) {
     write('design.md', '# CSV design\n');
     write('design.json', {title: 'CSV design', summary, sourceProof: proof('design.md'),
-      roadmapArtifact: road, traceability, [track]: {flows, nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
+      roadmapArtifact: road, traceability, architectureDecisions, [track]: {flows, nodes: [{id: 'csv', name: 'CSV', summary: 'Returns rows',
         checks: ['Verify header'], ...(track === 'system' ? {details: {Boundary: 'Reports service'}} : {contract: {response: '200'}})}]}});
     node(design, 'record', task, revision, 'design.json');
     const folder = '.overdrive/evidence/design-review/' + task;
@@ -272,4 +272,23 @@ test('Design traces tie exact roadmap criteria and checks to the planned case ID
   f.record.quality.testTargets['csv-checks'].scenarios.ids = ['OTHER'];
   f.save();
   assert.throws(() => reviewedTermsDigest(f.cwd, f.record), /trace.*CSV-RANGE/i);
+});
+
+test('Plan approval binds an architecture decision record without adding a Design approval rule', t => {
+  const f = fixture(t);
+  const first = {id: 'ADR-CSV-1', title: 'Header ownership', owner: 'Delivery', context: 'Both callers emit a header.',
+    choice: 'Share header formatting.', rationale: 'Keep the column names consistent.', tradeoff: 'Both paths depend on one format.',
+    components: ['csv'], verification: [{node: 'csv', check: 'Verify header'}]};
+  const original = reviewedTermsDigest(f.cwd, f.record);
+  const saved = f.saveDesign({track: 'system', architectureDecisions: [first]});
+  f.record.plan.design = {artifact: saved.artifact};
+  assert.notEqual(reviewedTermsDigest(f.cwd, f.record), original);
+  f.approvePlan();
+  assert.equal(f.run('approval', current).plan, 'P2');
+  const replacement = f.saveDesign({track: 'system', revision: 'D2',
+    architectureDecisions: [{...first, id: 'ADR-CSV-2', choice: 'Move formatting to the shared serializer.',
+      supersedes: {id: first.id, artifact: saved.artifact}}]});
+  f.record.plan.design = {artifact: replacement.artifact};
+  f.save();
+  assert.throws(() => f.run('approval', current), /stale approval/i);
 });

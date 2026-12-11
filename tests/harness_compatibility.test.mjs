@@ -21,8 +21,7 @@ const claudeLoopback = process.env.OVERDRIVE_CLAUDE_NATIVE_WRITE === '1';
 const hermesPython = process.env.OVERDRIVE_HERMES_PYTHON;
 const scope = 'tests/new.txt';
 const patch = `*** Begin Patch\n*** Add File: ${scope}\n+fixture\n*** End Patch`;
-const skillNames = ['overdrive', 'overdrive-grind', 'overdrive-groom', 'overdrive-implement', 'overdrive-migrate',
-  'overdrive-plan', 'overdrive-review', 'overdrive-wizard', 'overdrive-workspace-setup'];
+const skillNames = ["hamon", "hamon-discover", "hamon-review", "hamon-specify", "overdrive", "overdrive-grind", "overdrive-groom", "overdrive-implement", "overdrive-plan", "overdrive-review", "spin", "spin-migrate", "spin-review", "spin-wizard", "spin-workspace-setup"];
 let scratch, project, fixtureHome, packagePath, baseline, isolated, claudeSettings;
 const execAsync = promisify(execFile);
 
@@ -90,7 +89,7 @@ test('each installed sibling links to its worked example', () => {
   for (const name of skillNames.filter(name => name !== 'overdrive')) {
     const skill = join(skillsRoot, name);
     const entrypoint = readFileSync(join(skill, 'SKILL.md'), 'utf8');
-    const example = name === 'overdrive-wizard' ? 'examples/codex-setup.md' : 'examples/csv-date-range.md';
+    const example = name === 'spin-wizard' ? 'examples/codex-setup.md' : name === 'spin' ? 'examples/csv-clarification.md' : 'examples/csv-date-range.md';
     assert.ok(entrypoint.includes(`(${example})`), `${name} should link to ${example}`);
     assert.ok(readFileSync(join(skill, example), 'utf8').trim(), `${name}/${example}`);
   }
@@ -143,7 +142,7 @@ test('installed stage guides resolve from both the owning sibling and historical
   ]) {
     const anchor = heading.toLowerCase().replaceAll(' ', '-');
     const target = `references/${guide}.md`;
-    const sibling = join(skillsRoot, `overdrive-${owner}`);
+    const sibling = join(skillsRoot, owner === 'wizard' ? 'spin-wizard' : `overdrive-${owner}`);
     const entrypoint = readFileSync(join(sibling, 'SKILL.md'), 'utf8');
     const guideText = readFileSync(join(sibling, target), 'utf8');
     const historical = readFileSync(join(packagePath, 'references', `${previous}.md`), 'utf8');
@@ -151,19 +150,19 @@ test('installed stage guides resolve from both the owning sibling and historical
     assert.match(entrypoint, new RegExp(`\\(${target.replace('.', '\\.')}[)#]`), owner);
     assert.match(guideText, headingPattern, target);
     assert.match(historical, headingPattern, previous);
-    assert.ok(historical.includes(`(../../overdrive-${owner}/${target}#${anchor})`), previous);
+    assert.ok(historical.includes(`(../../${owner === 'wizard' ? 'spin-wizard' : 'overdrive-' + owner}/${target}#${anchor})`), previous);
   }
 });
 
 test('workspace inspection leaves an existing Grind hold and its evidence untouched', () => {
   const cwd = join(scratch, 'context with an active task');
   const nested = join(cwd, 'docs');
-  const workspace = join(cwd, '.overdrive');
+  const workspace = join(cwd, '.hamon');
   mkdirSync(nested, {recursive: true});
   run('git', ['init', '--quiet', '--template='], {cwd});
   const helper = join(packagePath, 'scripts', 'workspace.mjs');
   run(process.execPath, [helper, 'prepare'], {cwd});
-  const task = join(workspace, 'tasks', 'CSV.json');
+  const task = join(workspace, 'delivery', 'tasks', 'CSV.json');
   const hold = JSON.stringify({schemaVersion: 3, stage: 'grind', status: 'paused', owner: 'Reports owner',
     next: 'Confirm UTC precision', blocker: 'The date boundary affects card readiness',
     recovery: {stage: 'groom', rule: 'Date precision', condition: 'Owner confirms UTC precision'}});
@@ -181,7 +180,7 @@ test('workspace inspection leaves an existing Grind hold and its evidence untouc
 
 test('every installed sibling skill links directly to its packaged recipes', () => {
   const skillsRoot = dirname(packagePath);
-  for (const slug of skillNames.filter(name => name !== 'overdrive')) {
+  for (const slug of skillNames.filter(name => name.startsWith('overdrive-') || name.startsWith('spin-'))) {
     const skill = join(skillsRoot, slug);
     const entrypoint = readFileSync(join(skill, 'SKILL.md'), 'utf8');
     const recipeDir = 'references/recipes';
@@ -197,7 +196,7 @@ test('every installed sibling skill links directly to its packaged recipes', () 
 
 test('a fresh project install includes the Wizard delegation inventory and consent path', () => {
   const wizard = join(packagePath, 'scripts', 'wizard-agents.mjs');
-  const reference = join(dirname(packagePath), 'overdrive-wizard', 'references', 'multi-agent-setup.md');
+  const reference = join(dirname(packagePath), 'spin-wizard', 'references', 'multi-agent-setup.md');
   assert.match(readFileSync(reference, 'utf8'), /Enable the playbook/);
   const args = ['--agent', 'codex'];
   const inventory = JSON.parse(run(process.execPath, [wizard, 'inspect', ...args]));
@@ -238,7 +237,7 @@ test('the installed Wizard diagnoses its own package and finds the bundled walkt
   assert.equal(result.skill.installation, 'receipt-present');
   assert.deepEqual(result.skill.missingOrInvalid, []);
   assert.equal(result.registration.enforcement, 'unverified');
-  const guide = join(dirname(packagePath), 'overdrive-wizard', 'references', 'doctor-walkthrough.md');
+  const guide = join(dirname(packagePath), 'spin-wizard', 'references', 'doctor-walkthrough.md');
   assert.match(readFileSync(guide, 'utf8'), /^## Walkthrough$/m);
 });
 
@@ -251,8 +250,8 @@ test('the installed package migrates the selected linked worktree', () => {
   const result = JSON.parse(run(process.execPath, [join(packagePath, 'scripts', 'workspace.mjs'), 'migrate'],
     {cwd: workspace}));
   assert.equal(result.workdir, linked);
-  assert.equal(result.review, join(workspace, 'review', 'index.html'));
-  assert.match(readFileSync(result.review, 'utf8'), /Hamon Overdrive Review/);
+  assert.equal(result.review, join(linked, '.hamon', 'review', 'index.html'));
+  assert.equal(/<title>(.*?)<\/title>/.exec(readFileSync(result.review, 'utf8'))?.[1], 'Hamon Review');
   assert.ok(!existsSync(join(project, '.overdrive', 'review')));
 });
 

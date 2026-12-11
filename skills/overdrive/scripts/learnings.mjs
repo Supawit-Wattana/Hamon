@@ -1,3 +1,4 @@
+import {storageRelative, workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
 import { readFileSync } from 'node:fs';
 import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
@@ -5,7 +6,7 @@ import { assertText, readRepoFile, repoJson, repoPath, sha256, verifyProof, work
 import { directories, directFile } from './render-review.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
 
-const path = '.overdrive/learnings.md';
+const path = '.hamon/learnings.md';
 const marker = '<!-- overdrive-learning ';
 
 function scopeName(value) {
@@ -32,7 +33,7 @@ function learning(input) {
   const action = sentence(input.action, 'the action to take');
   const source = input.evidence;
   const sourcePath = repoPath(source?.path);
-  if (sourcePath === path || sourcePath.startsWith('.overdrive/scratch/')) {
+  if (canonicalWorkspacePath(sourcePath) === path || canonicalWorkspacePath(sourcePath).startsWith('.hamon/scratch/')) {
     throw new Error('Use durable evidence outside the learnings file and scratch');
   }
   const evidence = {path: sourcePath, sha256: source.sha256, begin: source.begin, end: source.end};
@@ -44,8 +45,8 @@ function learning(input) {
 }
 
 async function readNotes(root) {
-  if (!await directories(root, '.overdrive')) return {contents: null, entries: []};
-  const stat = await directFile(join(root, path));
+  if (!await directories(root, '.hamon')) return {contents: null, entries: []};
+  const stat = await directFile(workspaceJoin(root, path));
   if (!stat) return {contents: null, entries: []};
   const contents = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(readRepoFile(root, path));
   const entries = [];
@@ -66,9 +67,9 @@ async function readNotes(root) {
   return {contents, entries, ranges, mode: stat.mode & 0o777};
 }
 
-function render({id, scope, when, action, evidence, task}) {
+function render(root, {id, scope, when, action, evidence, task}) {
   const metadata = JSON.stringify({evidence, task}).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');
-  const linkPath = posix.relative('.overdrive', evidence.path).split('/').map(encodeURIComponent).join('/');
+  const linkPath = posix.relative(storageRelative(root, '.hamon'), storageRelative(root, evidence.path)).split('/').map(encodeURIComponent).join('/');
   return [
     '## ' + id + ' (' + scope + ')', '', '- **Applies when** ' + when, '- **Action** ' + action,
     '- [Evidence](<' + linkPath + '>)', marker + metadata + ' -->',
@@ -89,7 +90,7 @@ function preview(root, notes, entry) {
 
 async function save(root, entry) {
   await requireWritableWorkspace(root);
-  const folder = await directories(root, '.overdrive', true);
+  const folder = await directories(root, workspaceLockFolder(root, {legacyRoot: true}), true);
   const lock = join(folder, '.learnings-lock');
   try { await mkdir(lock); }
   catch (error) {
@@ -97,12 +98,13 @@ async function save(root, entry) {
     throw new Error('Workspace learnings are being updated. Retry after the other save finishes.');
   }
   try {
+    assertStorageWritable(root);
     const notes = await readNotes(root);
     const result = preview(root, notes, entry);
     if (result.status === 'reused') return result;
     const newline = notes.contents?.includes('\r\n') ? '\r\n' : '\n';
     const current = notes.contents ?? '# Workspace learnings';
-    const rendered = render(result.entry).replaceAll('\n', newline);
+    const rendered = render(root, result.entry).replaceAll('\n', newline);
     const separator = current.endsWith(newline) ? newline : newline + newline;
     const range = notes.ranges?.get(result.id);
     const updated = range ? current.slice(0, range[0]) + rendered + current.slice(range[1]) :
@@ -113,8 +115,8 @@ async function save(root, entry) {
     if (notes.mode !== undefined) await chmod(staged, notes.mode);
     if ((await readNotes(root)).contents !== notes.contents) throw new Error('Workspace learnings changed during save. Retry.');
     verifyProof(root, entry.evidence);
-    if (notes.contents === null) await link(staged, join(root, path));
-    else await rename(staged, join(root, path));
+    if (notes.contents === null) await link(staged, workspaceJoin(root, path));
+    else await rename(staged, workspaceJoin(root, path));
     return {...result, status: range ? 'refreshed' : 'saved'};
   } finally {
     await rm(lock, {recursive: true});

@@ -1,3 +1,4 @@
+import {workspaceJoin} from '../../overdrive/scripts/workspace-paths.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -8,9 +9,9 @@ const [parent, ...extra] = process.argv.slice(2);
 if (!parent || extra.length) throw new Error('Usage: node roadmap-history.mjs <existing-scratch-directory>');
 const root = mkdtempSync(join(resolve(parent), 'roadmap-review-example-'));
 const build = fileURLToPath(new URL('../scripts/build-roadmap.mjs', import.meta.url));
-const source = '.overdrive/roadmap.md';
-const scratch = '.overdrive/scratch';
-mkdirSync(join(root, scratch), {recursive: true});
+const source = '.hamon/delivery/roadmap.md';
+const scratch = '.hamon/scratch';
+mkdirSync(workspaceJoin(root, scratch), {recursive: true});
 
 const title = 'Filtered report CSV export example';
 const withShortHash = (prefix, key) => `${prefix}-${sha256(key).slice(0, 12).toUpperCase()}`;
@@ -58,12 +59,12 @@ for (const [prefix, summary, count] of [
       '  Quality -- Fix --> Implement\n```',
     '```overdrive-roadmap\n' + JSON.stringify(model, null, 2) + '\n```', end].join('\n\n');
   history = section + '\n\n' + history;
-  writeFileSync(join(root, source), `# ${title}\n\n${history}`);
+  writeFileSync(workspaceJoin(root, source), `# ${title}\n\n${history}`);
 
   const input = `${scratch}/${version}.json`;
-  const output = `.overdrive/evidence/roadmap-review/${stream}/${version}/index.html`;
-  writeFileSync(join(root, input), JSON.stringify({sourceProof: proof(root, source, begin, end)}, null, 2) + '\n');
+  const output = `.hamon/delivery/roadmaps/${stream}/${version}/index.html`;
+  writeFileSync(workspaceJoin(root, input), JSON.stringify({sourceProof: proof(root, source, begin, end)}, null, 2) + '\n');
   execFileSync(process.execPath, [build, input, output], {cwd: root});
 }
 
-console.log(`${pathToFileURL(join(root, '.overdrive/review/index.html')).href}#roadmap`);
+console.log(`${pathToFileURL(workspaceJoin(root, '.hamon/review/index.html')).href}#roadmap`);

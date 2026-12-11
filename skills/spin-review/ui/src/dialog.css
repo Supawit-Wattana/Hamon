@@ -1,0 +1,177 @@
+#overdrive-review .review-decision-dialog {
+  --decision-height: calc(100dvh - 24px);
+  --decision-control: 32px;
+  --decision-gutter: 16px;
+  margin: auto;
+  padding: 0;
+  inline-size: min(660px, calc(100% - 24px));
+  max-inline-size: none;
+  max-block-size: var(--decision-height);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--ov-line);
+  border-radius: var(--ov-radius);
+  background: var(--ov-panel);
+  color: var(--ov-ink);
+  box-shadow: 0 12px 40px #0004;
+}
+
+.review-decision-dialog::backdrop {
+  background: #0008;
+}
+
+.review-decision-dialog form {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(var(--decision-height) - 2px);
+}
+
+.review-decision-dialog :is(header, footer) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px var(--decision-gutter);
+}
+
+.review-decision-dialog header {
+  border-block-end: 1px solid var(--ov-line);
+}
+
+.review-decision-dialog footer {
+  border-block-start: 1px solid var(--ov-line);
+}
+
+#overdrive-review .review-decision-dialog h2 {
+  font-size: 1.25rem;
+}
+
+.review-decision-dialog :is(h2, h3, p, pre) {
+  margin: 0;
+}
+
+.review-decision-body {
+  display: grid;
+  min-block-size: 0;
+  gap: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px var(--decision-gutter);
+  line-height: 1.45;
+}
+
+.review-decision-target {
+  display: grid;
+  gap: 4px;
+}
+
+.review-decision-target h3 {
+  font-size: .9375rem;
+}
+
+.review-decision-target .review-row-meta {
+  color: var(--ov-muted);
+}
+
+.review-decision-target > :is(a, span) {
+  display: flex;
+  align-items: center;
+  justify-self: start;
+  min-block-size: var(--decision-control);
+}
+
+.review-decision-disclosures {
+  border-block: 1px solid var(--ov-line);
+}
+
+.review-decision-disclosures details + details {
+  border-block-start: 1px solid var(--ov-line);
+}
+
+.review-decision-disclosures summary {
+  align-content: center;
+  min-block-size: var(--decision-control);
+  padding-block: 4px;
+  cursor: pointer;
+}
+
+.review-decision-dialog .review-decision-detail {
+  padding: 8px;
+  margin-block-end: 8px;
+  border-radius: var(--ov-radius-sm);
+  background: var(--ov-subtle);
+}
+
+.review-decision-dialog :is(.review-decision-detail, .review-decision-status) {
+  white-space: pre-wrap;
+}
+
+.review-decision-dialog .review-decision-status:empty {
+  display: none;
+}
+
+.review-decision-body label {
+  display: grid;
+  gap: 4px;
+}
+
+.review-decision-body :is(input[type="text"], textarea) {
+  min-block-size: var(--decision-control);
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--ov-input);
+  border-radius: var(--ov-radius-md);
+  background: var(--ov-page);
+  color: var(--ov-ink);
+  font: inherit;
+}
+
+.review-decision-body textarea {
+  min-block-size: 4.5em;
+  resize: vertical;
+}
+
+.review-decision-body .review-decision-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: var(--decision-control);
+}
+
+.review-decision-confirm input {
+  flex: none;
+  margin: 0;
+  inline-size: 16px;
+  block-size: 16px;
+  accent-color: var(--ov-primary);
+}
+
+#overdrive-review .review-decision-dialog :is(h2, textarea):focus-visible {
+  outline: 2px solid var(--ov-focus);
+  outline-offset: 2px;
+}
+
+#overdrive-review .review-decision-dialog .ov-button {
+  min-block-size: var(--decision-control);
+  white-space: normal;
+}
+
+#overdrive-review .review-decision-dialog .review-decision-primary:enabled {
+  background: var(--ov-primary);
+  border-color: var(--ov-primary);
+  color: var(--ov-primary-ink);
+}
+
+#overdrive-review .review-decision-dialog button:disabled {
+  color: var(--ov-muted);
+  cursor: default;
+}
+
+@media (pointer: coarse) {
+  #overdrive-review .review-decision-dialog {
+    --decision-control: 44px;
+  }
+}

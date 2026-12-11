@@ -1,9 +1,11 @@
 # Roadmap history walkthrough
 
+Legacy task example. For new delivery, use the [milestone workflow](../../overdrive/references/milestone-workflow.md).
+
 Run the [roadmap history example](roadmap-history.mjs) with an existing scratch directory. It creates an isolated workspace and prints the link to its Roadmap tab. Resolve `<review-skill>` to the installed `overdrive-review` directory.
 
 ```sh
-node "<review-skill>/examples/roadmap-history.mjs" .overdrive/scratch
+node "<review-skill>/examples/roadmap-history.mjs" .hamon/scratch
 ```
 
 1. Select **R10-48DB4AC7E8D1**. The latest draft adds comma escaping to `REPORT-CSV-EXPORT-A3AAACA5B556`. In **Gates → Quality**, verify the `4/4` target, verifier, and failure route.

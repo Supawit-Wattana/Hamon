@@ -20,7 +20,7 @@ function reviewFixture(t, taskCount = 1, qualityRule = undefined) {
     writeFileSync(destination, typeof data === 'string' ? data : JSON.stringify(data));
   };
   const run = (file, ...args) => execFileSync(process.execPath, [fileURLToPath(new URL(file, packageRoot)), ...args], {cwd});
-  const head = '.overdrive/evidence/roadmap-review/reports';
+  const head = '.hamon/delivery/roadmaps/reports';
   for (const [version, summary] of [['R1', 'Export all rows'], ['R2', 'Export filtered rows']]) {
     const source = version + '.md';
     write(source, summary);
@@ -37,7 +37,7 @@ function reviewFixture(t, taskCount = 1, qualityRule = undefined) {
       gates: {approve: [rule], quality: [qualityRule ?? rule]}, decisions: [], tasks});
     run('../overdrive-review/scripts/build-roadmap.mjs', 'roadmap.json', `${head}/${version}/index.html`);
   }
-  return {cwd, url: pathToFileURL(join(cwd, '.overdrive/review/index.html')).href, write, run};
+  return {cwd, url: pathToFileURL(join(cwd, '.hamon/review/index.html')).href, write, run};
 }
 
 test('the generated review preserves usable history, theme, and IaC across reloads', {
@@ -91,10 +91,16 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   assert.equal(await themes.isVisible(), false);
   await theme.click();
 
+  // On compact mobile navigation the open theme menu covers Delivery.
+  // An unobscured outside action still dismisses the native popover.
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
+  assert.equal(await themes.isVisible(), false);
+  if(!await page.getByRole('button', {name: 'Roadmap', exact: true}).isVisible())await page.getByRole('button',{name:'Delivery',exact:true}).click();
   await page.getByRole('button', {name: 'Roadmap', exact: true}).click();
   assert.equal(await themes.isVisible(), false);
   const wip = () => part('workspace').getByText('WIP', {exact: true}).isVisible();
   assert.equal(await wip(), true);
+  await page.getByRole('button', {name: /^History.*Current revision/}).click();
   assert.equal(await part('history').getByRole('button', {name: /R2.*WIP/}).count(), 1);
   await part('history').getByRole('button', {name: /R1.*Draft/}).click();
   assert.equal(await wip(), false);
@@ -119,6 +125,7 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   await page.locator('.ov-inspector button[data-inspector="gates"]').click();
   assert.match(await part('inspector').innerText(), /Check the export criteria/);
 
+  if(!await page.getByRole('button', {name: 'Infrastructure', exact: true}).isVisible())await page.getByRole('button',{name:'Delivery',exact:true}).click();
   await page.getByRole('button', {name: 'Infrastructure', exact: true}).click();
   assert.equal(await wip(), true);
   await page.locator('.ov-graph.is-ready').waitFor();
@@ -131,7 +138,7 @@ test('the generated review preserves usable history, theme, and IaC across reloa
   assert.match(await changedFields.innerText(), /Added.*Only in the selected revision/s);
   assert.equal(await part('snapshot-body').locator('[data-node="fixture_bucket.reports"][data-change="edited"]').count(), 1);
   assert.equal(await part('snapshot-body').locator('.ov-map-edge[data-change="added"]').count(), 1);
-  await page.goto(url + '#infrastructure?revision=' + encodeURIComponent('.overdrive/evidence/infrastructure-review/reports/I1.json'));
+  await page.goto(url + '#infrastructure?revision=' + encodeURIComponent('.hamon/evidence/infrastructure-review/reports/I1.json'));
   await page.reload();
   await page.locator('.ov-graph.is-ready').waitFor();
   assert.match(await part('snapshot-body').innerText(), /fixture_bucket\.reports/);
@@ -217,7 +224,7 @@ test('history pins WIP groups and revisions above newer saved evidence', {
   t.after(() => browser.close());
   const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
   await page.goto(url + '#infrastructure?revision=' +
-    encodeURIComponent('.overdrive/evidence/infrastructure-review/quiet-stack/I1.json'));
+    encodeURIComponent('.hamon/evidence/infrastructure-review/quiet-stack/I1.json'));
   const history = page.locator('[data-part="history"]');
   const groups = history.locator('details');
   assert.deepEqual(await groups.locator('summary strong').allTextContents(), ['pending-stack', 'quiet-stack']);
@@ -247,7 +254,7 @@ test('review panels display their button icons alongside readable labels', {
   });
   run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D1', 'design.json');
   execFileSync('git', ['init', '-q', '--template='], {cwd});
-  write('.overdrive/tasks/EXPORT.md', '```overdrive-checkpoint\n' + JSON.stringify({
+  write('.hamon/delivery/tasks/EXPORT.md', '```overdrive-checkpoint\n' + JSON.stringify({
     schemaVersion: 1, stage: 'review', status: 'in-progress', owner: 'Delivery',
   }) + '\n```\n');
   write('src/export.js', 'export const exportCsv = () => "csv";\n');
@@ -257,7 +264,7 @@ test('review panels display their button icons alongside readable labels', {
       {id: 'export', kind: 'file', component: 'reports', path: 'src/export.js', title: 'CSV export', summary: 'Formats CSV'},
     ], edges: [], entryPoints: ['export'], coverage: []});
   run('../overdrive-review/scripts/build-architecture.mjs', 'architecture.json',
-    '.overdrive/evidence/architecture-review/EXPORT/C1/index.html');
+    '.hamon/evidence/architecture-review/EXPORT/C1/index.html');
   write('ast.json', {resources: [{address: 'fixture_bucket.reports'},
     {address: 'fixture_policy.read', dependencies: ['fixture_bucket.reports']}]});
   run('scripts/infrastructure-evidence.mjs', '--stack', 'reports', '--revision', 'I1', '--ast', 'ast.json');
@@ -279,6 +286,8 @@ test('review panels display their button icons alongside readable labels', {
   await page.goto(url);
   await inspectButtons('Overview', '[data-part="home"] button.ov-icon-label:visible');
   const mapHeader = page.locator('[data-part="workspace"] > header');
+  await page.getByRole('button',{name:'Delivery',exact:true}).click();
+  await page.getByRole('button', {name: /^History.*Current revision/}).click();
   for (const [mode, status, wip] of [['Roadmap', 'Draft', true], ['Design', 'In review', true],
     ['Architecture', 'Quality pending', true], ['Infrastructure', 'Saved', false]]) {
     await page.getByRole('button', {name: mode, exact: true}).click();
@@ -320,6 +329,7 @@ test('review panels display their button icons alongside readable labels', {
     assert.equal(await map.locator('[aria-current="step"]').count(), 0);
     await snapshot.dispose();
   }
+  if(!await page.getByRole('button', {name: 'Roadmap', exact: true}).isVisible())await page.getByRole('button',{name:'Delivery',exact:true}).click();
   await page.getByRole('button', {name: 'Roadmap', exact: true}).click();
   await page.getByRole('button', {name: 'Flows', exact: true}).click();
   assert.equal(await mapHeader.getByText('Draft', {exact: true}).isVisible(), true);
@@ -337,7 +347,7 @@ test('one system design map preserves connection contracts, supporting details a
     tasks: ['EXPORT'], enforceAt: 'implementation-exit', testTargets: {scenarios: 'all'}});
   write('design.md', '# Report system');
   const design = {title: 'Report export design', summary: 'Trace requests from the API to storage.',
-    roadmapArtifact: '.overdrive/evidence/roadmap-review/reports/R2/index.html',
+    roadmapArtifact: '.hamon/delivery/roadmaps/reports/R2/index.html',
     sourceProof: proof(cwd, 'design.md')};
   const api = {id: 'api', name: 'Report API', summary: 'Accept report requests', checks: ['Validate filters']};
   const frontend = {nodes: [{...api, name: 'CSV export', preview: {message: 'Export CSV', action: 'Download'}}]};
@@ -353,15 +363,22 @@ test('one system design map preserves connection contracts, supporting details a
     edges: [{from: 'api', to: 'queue', label: 'Submit export job'}, {from: 'api', to: 'legacy', label: 'Start legacy export'}],
     decisions: [{question: 'How long should jobs be retained?', owner: 'Operations', rationale: 'Longer retention costs more.'}],
   };
-  write('design.json', {...design, system});
+  const earlier = {id: 'ADR-EXPORT-1', title: 'Export filter ownership', owner: 'Delivery',
+    context: 'Preview and export use the same report filters.', choice: 'Normalize filters in each caller.',
+    rationale: 'Each path can evolve by itself.', tradeoff: 'Keep the implementations aligned.',
+    components: ['api'], verification: [{node: 'api', check: 'Validate filters'}]};
+  write('design.json', {...design, system, architectureDecisions: [earlier]});
   run('scripts/design-evidence.mjs', 'record', 'EXPORT', 'D2', 'design.json');
+  const priorDesign = proof(cwd, '.hamon/evidence/design-review/EXPORT/D2.json');
   system.nodes[2] = {id: 'worker', name: 'CSV worker', summary: 'Generate the report', checks: []};
   system.edges[1] = {from: 'queue', to: 'worker', label: 'Run export'};
   system.edges[0].contract = {Interface: 'export.requested.v1', Message: 'jobId: UUID\nregion: string',
     Delivery: 'At least once. Deduplicate by jobId.'};
   system.flows = [{name: 'Generate CSV', steps: ['api', 'queue', 'worker']},
     {name: 'Inspect storage', steps: ['storage']}];
-  write('design.json', {...design, system,
+  write('design.json', {...design, system, architectureDecisions: [{...earlier, id: 'ADR-EXPORT-2',
+    choice: 'Normalize filters once.', rationale: 'Ensure both callers select the same rows.',
+    tradeoff: 'Both callers depend on the same filter contract.', supersedes: {id: earlier.id, artifact: priorDesign}}],
     traceability: [{criterion: 'Export filtered rows', node: 'api', check: 'Validate filters',
       qualityRule: 'csv-checks', testScenarios: ['CSV-DATE-RANGE']}],
     testSuites: [{id: 'REPORT-EXPORT', name: 'CSV export integration', layer: 'Integration',
@@ -413,6 +430,8 @@ test('one system design map preserves connection contracts, supporting details a
   assert.match(await inspector.innerText(), /Response.*200 OK/s);
   await button('Component').click();
   assert.match(await inspector.innerText(), /System details.*Queue unavailable.*Return a retryable error/s);
+  assert.match(await inspector.innerText(), /Export filter ownership.*Normalize filters once.*Validate filters/s);
+  assert.equal(await inspector.getByRole('button', {name: /Proposes to supersede ADR-EXPORT-1/}).count(), 1);
   const dataContract = inspector.getByText('Data contract', {exact: true});
   assert.equal(await dataContract.count(), 1);
   await dataContract.click();
@@ -450,6 +469,10 @@ test('one system design map preserves connection contracts, supporting details a
   await card('api', 'edited').click();
   await dataContract.click();
   assert.match(await inspector.innerText(), /export\.requested\.v1/);
+  await button('Evidence').click();
+  await inspector.getByText('Revision field changes', {exact: true}).click();
+  assert.match(await inspector.innerText(), /Architecture decision · ADR-EXPORT-2.*Supersedes.*ADR-EXPORT-1/s);
+  await button('Component').click();
   await button('Fit map').click();
   await card('legacy', 'deleted').click();
   assert.match(await inspector.innerText(), /Deleted.*D2.*Legacy export.*Runs synchronously/s);
@@ -467,6 +490,10 @@ test('one system design map preserves connection contracts, supporting details a
   assert.match(await inspector.innerText(), /CSV export integration.*The row on the end date is included/s);
   assert.match(await inspector.innerText(), /Type.*E2E, Regression/);
 
+  await page.locator('[data-part="inspector-panel"]').getByRole('button',{name:'Decisions',exact:true}).click();
+  await inspector.getByRole('button', {name: /Proposes to supersede ADR-EXPORT-1/}).click();
+  assert.match(await inspector.innerText(), /ADR-EXPORT-1.*Normalize filters in each caller/s);
+
   await button('Overview').click();
   const decision = page.getByRole('button', {name: 'Review decision for How long should jobs be retained? (D3)', exact: true});
   assert.equal(await decision.isVisible(), true);
@@ -474,6 +501,7 @@ test('one system design map preserves connection contracts, supporting details a
   assert.match(await inspector.innerText(), /Longer retention costs more/);
   assert.match(await inspector.innerText(), /What is the response timeout/);
   const history = page.locator('[data-part="history"]');
+  await page.getByRole('button', {name: /^History.*Current revision/}).click();
   await history.getByRole('button', {name: /D1.*In review/}).click();
   await workspace.locator('.ov-graph.is-ready').waitFor();
   assert.match(await workspace.innerText(), /Showing saved screens and service steps/);
@@ -485,7 +513,7 @@ test('one system design map preserves connection contracts, supporting details a
   await history.getByRole('button', {name: /D3.*In review/}).click();
   await workspace.locator('.ov-graph.is-ready').waitFor();
   assert.equal(await workspace.locator('[data-map-card]').count(), 4);
-  const legacy = '.overdrive/evidence/design-review/EXPORT/D1.json';
+  const legacy = '.hamon/evidence/design-review/EXPORT/D1.json';
   await page.goto(url + '#design?revision=' + encodeURIComponent(legacy) + '&track=backend');
   assert.equal(await button('Design details').getAttribute('aria-pressed'), 'true');
   await inspector.getByText('Report API', {exact: true}).click();
@@ -501,7 +529,7 @@ test('code cards trace to exact design components, roadmap criteria, and approve
     applies: 'Export work', pass: 'Check passes', evidence: 'Test result', decider: 'Reviewer', onFail: 'Revise',
     tasks: ['EXPORT'], enforceAt: 'implementation-exit', testTargets: {cases: 'all'}});
   execFileSync('git', ['init', '-q', '--template='], {cwd});
-  const road = '.overdrive/evidence/roadmap-review/reports/R2/index.html';
+  const road = '.hamon/delivery/roadmaps/reports/R2/index.html';
   write('design.md', 'CSV export design');
   const api = {id: 'csv-api', name: 'CSV API', summary: 'Validates export filters', checks: ['Apply the selected range']};
   const design = {title: 'CSV design', summary: 'Apply dates when exporting rows', roadmapArtifact: road,
@@ -515,8 +543,8 @@ test('code cards trace to exact design components, roadmap criteria, and approve
 
   write('plan.md', '# Plan\n\nImplement filtered exports.\n');
   write('src/csv.js', 'export const csv = () => [];\n');
-  const designPath = '.overdrive/evidence/design-review/EXPORT/D1.json';
-  const workflow = '.overdrive/evidence/workflow/EXPORT.json';
+  const designPath = '.hamon/evidence/design-review/EXPORT/D1.json';
+  const workflow = '.hamon/evidence/workflow/EXPORT.json';
   const source = proof(cwd, 'R2.md');
   const artifact = proof(cwd, road);
   const scope = ['src/csv.js'];
@@ -539,13 +567,14 @@ test('code cards trace to exact design components, roadmap criteria, and approve
   assert.throws(() => run(build, '--implementation', 'map.json'), /Unknown System Design node.*missing/i);
   write('map.json', {...map, nodes: [{...map.nodes[0], designNodes: [api.id]}, map.nodes[1]]});
   const output = run(build, '--implementation', 'map.json').toString();
-  const revision = output.match(/at .*?(\.overdrive\/evidence\/architecture-review\/[^\n]+\/index\.html)/)[1];
+  const revision = output.match(/at .*?(\.hamon\/evidence\/architecture-review\/[^\n]+\/index\.html)/)[1];
   assert.match(run(build, '--check', revision).toString(), /Verified EXPORT implementation map/);
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({offline: true, viewport: {width: 1440, height: 900}});
-  await page.goto(url + '#architecture?revision=' + encodeURIComponent(revision) + '&node=source&inspector=traceability');
+  const architectureURL = url + '#architecture?revision=' + encodeURIComponent(revision) + '&node=source&inspector=traceability';
+  await page.goto(architectureURL);
   const inspector = page.locator('[data-part="inspector"]');
   const trace = page.locator('.ov-inspector header').getByRole('button', {name: 'Traceability', exact: true});
   assert.equal(await trace.getAttribute('aria-pressed'), 'true');
@@ -569,6 +598,7 @@ test('code cards trace to exact design components, roadmap criteria, and approve
 
   write('design.md', 'Source changed after approval');
   run('scripts/workspace-review.mjs');
+  await page.goto(architectureURL);
   await page.reload();
   assert.match(await inspector.innerText(), /recorded Design revision could not be verified/i);
   assert.equal(await inspector.getByRole('button', {name: /Open design component/}).count(), 0);
@@ -596,7 +626,7 @@ test('Changes groups saved worktree paths in a collapsible tree and retains Git 
   write('src/recreated.js', 'New file at the same path');
   write('src/previews/preview.js', 'fixture body omitted from the generated review');
   write('ignored.local', 'ignored fixture');
-  write('.overdrive/scratch/temporary.js', 'temporary fixture');
+  write('.hamon/scratch/temporary.js', 'temporary fixture');
   run('scripts/workspace-review.mjs');
 
   const browser = await chromium.launch();
@@ -641,7 +671,7 @@ test('the Code map lists the selected candidate’s changed files and opens the 
   write('src/report.js', 'export const report = [];\n');
   write('src/preview.js', 'export const preview = [];\n');
   function saveCandidate(version, changes, file, task = 'EXPORT', extraNodes = []) {
-    const path = '.overdrive/evidence/architecture-review/' + task + '/' + version + '/index.html';
+    const path = '.hamon/evidence/architecture-review/' + task + '/' + version + '/index.html';
     write('architecture.json', {task, plan: 'P1', title: 'Reports candidate', summary: 'Export code review.',
       changes, nodes: [{id: 'reports', kind: 'component', title: 'Reports', summary: 'Report generation'},
         {id: 'report', kind: 'file', component: 'reports', path: file, title: 'Report module', summary: 'Formats CSV'},
@@ -664,6 +694,7 @@ test('the Code map lists the selected candidate’s changed files and opens the 
   await page.goto(url + '#architecture?revision=' + encodeURIComponent(c1));
   const workspace = page.locator('[data-part="workspace"]');
   const history = page.locator('[data-part="history"]');
+  await page.getByRole('button', {name: /^History.*Current revision/}).click();
   const group = id => history.locator('details').filter({has: page.locator('summary').getByText(id, {exact: true})});
   const revisionButton = (id, revision) => group(id).getByRole('button', {name: new RegExp(revision + '.*Saved candidate')});
   assert.equal(await revisionButton('EXPORT', 'C1').isVisible(), true);
@@ -733,7 +764,7 @@ test('live Changes follows Git staging and commits without losing folder state',
   assert.equal((await fetch(new URL('changes.json', url), {method: 'POST'})).status, 405);
   const diffURL = path => new URL('file-diff.json?' + new URLSearchParams({path}), url);
   assert.equal((await fetch(diffURL('src/report.js'), {headers: {'Sec-Fetch-Site': 'cross-site'}})).status, 403);
-  assert.equal((await fetch(diffURL('.overdrive/review/index.html'))).status, 404);
+  assert.equal((await fetch(diffURL('.hamon/review/index.html'))).status, 404);
   assert.equal((await fetch(diffURL('../report.js'))).status, 404);
 
   const browser = await chromium.launch();
@@ -769,6 +800,7 @@ test('live Changes follows Git staging and commits without losing folder state',
   git('add', 'src/report.js');
   git('commit', '-qm', 'Update files');
   await overview.getByText('0 changed files', {exact: true}).waitFor();
+  if(!await page.getByRole('button',{name: 'Changes', exact: true}).isVisible())await page.getByRole('button',{name:'Delivery',exact:true}).click();
   await page.getByRole('button', {name: 'Changes', exact: true}).click();
   await page.getByText('No code changes in this worktree.', {exact: true}).waitFor();
 

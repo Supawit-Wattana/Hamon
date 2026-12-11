@@ -4,6 +4,8 @@
 
 **Inputs.** Read the saved plan, base, inventory, worktree, candidate or commit, and previous evidence. Keep the original proofs available.
 
+This amendment procedure applies when the approved base or terms actually change. For a failed check or runner repair with unchanged terms, use [scoped verification recovery](../../../overdrive/references/verification-flow.md#scope-recovery-to-the-dependency) within existing authority. A valid milestone child split retains its governing approval and saved stage under [milestone task refinement](../../../overdrive/references/milestone-workflow.md#refine-work-within-an-approved-commitment).
+
 ## Procedure
 
 1. Pause delivery. Record the prior plan, base, worktree, candidate or exact commit, and evidence links. Preserve the existing worktree and inventory. For a commit already at handoff, try verifying that exact commit before considering a new base.

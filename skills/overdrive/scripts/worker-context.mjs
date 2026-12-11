@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { assertText, gitBase, proof, readRepoFile, repoJson, repoPath, sha256, worktree } from './evidence.mjs';
-import { currentTaskCheckpoint } from './task-checkpoint.mjs';
+import { assertText, gitBase, proof, readRepoFile, repoJson, repoPath, sha256 } from './evidence.mjs';
+import { resolveWorkerScope,loadWorkerRequest } from './worker-scope.mjs';
 import { harnessName } from './wizard-scope.mjs';
 
-const policyPath = '.overdrive/context-policy.json';
+const policyPath = '.hamon/config/context-policy.json';
 const text = (value, label) => assertText(value, label).trim();
 const asJson = value => JSON.stringify(value);
 
@@ -48,24 +48,13 @@ function grants(root, route, role) {
     keyEnv: grant.keyEnv, policySha256: sha256(bytes)};
 }
 
-function contextScope(root, task, stage) {
-  if (task == null && stage === 'groom') return {task: null, stage};
-  if (typeof task !== 'string' || !task) throw new Error('Supply a task ID or use groom for an unsaved request');
-  const checkpoint = currentTaskCheckpoint(root, task);
-  if (!checkpoint?.stage || checkpoint.stage !== stage) {
-    throw new Error('The requested stage must match the saved task checkpoint');
-  }
-  const {status, roadmap, workflow, candidate} = checkpoint;
-  return {task, stage, status, roadmap, workflow, candidate, checkpoint: proof(root, checkpoint.path)};
-}
-
 export function prepareContext(root, input) {
   const path = typeof input === 'string' ? input : null;
   const request = path === null ? input : repoJson(root, path);
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw new Error('Expected a context request object');
   const route = readRoute(request.route);
   const role = text(request.role, 'worker role');
-  const scope = contextScope(root, request.task, request.stage);
+  const scope = resolveWorkerScope(root, request);
   const assignment = text(request.assignment, 'worker assignment');
   const limit = budget(request.maxInputBytes, 'requested input budget');
   if (!Array.isArray(request.sources)) throw new Error('List the exact context sources');
@@ -89,7 +78,9 @@ export function prepareContext(root, input) {
   if (inputBytes > Math.min(limit, cloud?.max ?? limit)) throw new Error('Task context exceeds the approved input budget');
   const receipt = {schemaVersion: 1, scope, role, route, sources, inputBytes, contextSha256: sha256(asJson(payload)),
     ...(cloud && {policySha256: cloud.policySha256})};
-  const preview = sha256(asJson([root, gitBase(root), receipt, path, limit]));
+  // Requirements discovery can precede Git initialization. Its exact revision
+  // and sources already bind the preview; delivery keeps the Git-base binding.
+  const preview = sha256(asJson([root, scope.kind === 'requirements' ? null : gitBase(root), receipt, path, limit]));
   return {payload, receipt, preview, keyEnv: cloud?.keyEnv};
 }
 
@@ -123,10 +114,10 @@ async function main([command, path, confirmed, ...extra]) {
       (command === 'send' && confirmed === undefined) || !['preview', 'send'].includes(command)) {
     throw new Error('Usage: worker-context.mjs preview REQUEST | send REQUEST PREVIEW');
   }
-  const root = worktree();
-  const input = path === '-' ? JSON.parse(readFileSync(0, 'utf8')) : path;
-  if (command === 'send') return sendContext(root, input, confirmed);
-  const {payload, receipt, preview} = prepareContext(root, input);
+  const {root,input} = loadWorkerRequest(path);
+  const request = path === '-' ? input : path;
+  if (command === 'send') return sendContext(root, request, confirmed);
+  const {payload, receipt, preview} = prepareContext(root, request);
   return {payload, receipt, preview};
 }
 

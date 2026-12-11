@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { git, proof, verifyProof } from '../scripts/evidence.mjs';
+
+import {canonicalWorkspacePath, storageRelative, workspaceJoin} from '../scripts/workspace-paths.mjs';
 
 const helper = fileURLToPath(new URL('../scripts/workspace.mjs', import.meta.url));
 
@@ -17,7 +19,7 @@ function fixture(t) {
     mkdirSync(dirname(file), {recursive: true});
     writeFileSync(file, contents);
   }
-  return {root, write, read: path => readFileSync(join(root, path), 'utf8')};
+  return {root, write, read: path => readFileSync(workspaceJoin(root, path), 'utf8')};
 }
 
 function workspaceCommand(cwd, mode = 'migrate') {
@@ -56,7 +58,8 @@ function checkExistingWorkspace(t, mode) {
     [frozen]: read(frozen),
     '.overdrive/evidence/roadmap-review/project/R2/index.html': 'Unrecognized snapshot\n',
     '.overdrive/evidence/recurrence/history/observation.json': '{"task":"T1"}\n',
-    '.overdrive/guardrail.json': '{"task":"T1"}\n',
+    // Active sessions must be released before storage migration.
+    ...(mode === 'init' ? {'.overdrive/guardrail.json': '{"task":"T1"}\n'} : {}),
   };
   for (const [path, value] of Object.entries(saved)) write(path, value);
   const refs = Object.keys(saved).map(path => proof(root, path));
@@ -66,17 +69,17 @@ function checkExistingWorkspace(t, mode) {
   const subdirectory = join(root, '.overdrive', 'tasks');
   const result = workspaceCommand(subdirectory, mode);
   assert.equal(result.workdir, root);
-  assert.equal(result.review, join(root, review));
+  assert.equal(result.review, workspaceJoin(root, review));
   assert.ok(!existsSync(join(subdirectory, '.overdrive')));
-  assert.deepEqual(result.tracked, ['.overdrive/scratch/notes.txt']);
+  assert.deepEqual(result.tracked, mode === 'migrate' ? [] : ['.overdrive/scratch/notes.txt']);
   const updatedIgnore = read('.overdrive/.gitignore');
   assert.ok(updatedIgnore.startsWith(ignore + '\r\n'));
-  for (const path of ['scratch/', 'review/', 'guardrail.json', 'multi-agent/', 'custom']) {
-    git(root, 'check-ignore', '--no-index', '-q', '--', '.overdrive/' + path);
+  for (const path of mode === 'migrate' ? ['scratch/', 'review/', 'runtime/', 'custom'] : ['scratch/', 'review/', 'guardrail.json', 'multi-agent/', 'custom']) {
+    git(root, 'check-ignore', '--no-index', '-q', '--', (mode === 'migrate' ? '.hamon/' : '.overdrive/') + path);
   }
   const html = read(review);
   const data = JSON.parse(html.match(/id="review-data">([^]*?)<\/script>/)[1]);
-  assert.equal(data.currentTask.path, task);
+  assert.equal(data.currentTask.path, storageRelative(root, task));
   assert.equal(data.roadmap[0].status, 'Accepted');
   assert.ok(data.warnings.some(warning => warning.includes('project/R2/index.html')));
   assert.ok(data.warnings.some(warning => warning.includes('Checks receipt is missing.') &&
@@ -84,11 +87,12 @@ function checkExistingWorkspace(t, mode) {
   assert.equal(result.warningCount, data.warnings.length);
   assert.deepEqual(result.warnings, data.warnings);
   for (const reference of refs) assert.equal(verifyProof(root, reference).toString(), saved[reference.path]);
-  assert.ok(!existsSync(join(root, missingChecks)));
+  assert.ok(!existsSync(workspaceJoin(root, missingChecks)));
   assert.equal(read('.overdrive/scratch/notes.txt'), 'Keep scratch notes');
   assert.deepEqual(git(root, 'ls-files', '--stage'), index);
 
-  assert.deepEqual(workspaceCommand(root, mode), result);
+  const repeated = workspaceCommand(root, mode);
+  for (const key of ['workdir', 'review', 'tracked', 'warnings', 'warningCount', 'version']) assert.deepEqual(repeated[key], result[key]);
   assert.equal(read('.overdrive/.gitignore'), updatedIgnore);
   assert.equal(read(review), html);
 }
@@ -101,8 +105,8 @@ test('creates missing workspace storage before Git exists and can be repeated', 
   const {root, read, write} = fixture(t);
   write('.overdrive/.gitignore', '/review/\n!/review/\n');
   assert.equal(workspaceCommand(root).workdir, root);
-  assert.ok(existsSync(join(root, '.overdrive/tasks')));
-  assert.ok(existsSync(join(root, '.overdrive/scratch')));
+  assert.ok(existsSync(workspaceJoin(root, '.overdrive/tasks')));
+  assert.ok(existsSync(workspaceJoin(root, '.overdrive/scratch')));
   const ignore = read('.overdrive/.gitignore');
   assert.ok(ignore.lastIndexOf('/review/') > ignore.lastIndexOf('!/review/') + 1);
   assert.deepEqual(workspaceCommand(root).tracked, []);
@@ -112,10 +116,10 @@ test('creates missing workspace storage before Git exists and can be repeated', 
 test('init generates the initial review in a new workspace before Git exists', t => {
   const {root, read} = fixture(t);
   const result = workspaceCommand(root, 'init');
-  assert.equal(result.review, join(root, '.overdrive/review/index.html'));
+  assert.equal(result.review, join(root, '.hamon/review/index.html'));
   assert.deepEqual(result.warnings, []);
-  assert.match(read('.overdrive/review/index.html'), /Hamon Overdrive Review/);
-  assert.ok(!existsSync(join(root, '.overdrive/evidence')));
+  assert.equal(/<title>(.*?)<\/title>/.exec(read('.overdrive/review/index.html'))?.[1], 'Hamon Review');
+  assert.deepEqual(readdirSync(join(root, '.hamon/evidence')), []);
 });
 
 test('init reports a conflicting evidence folder and loads the other saved history', t => {
@@ -130,8 +134,8 @@ test('init reports a conflicting evidence folder and loads the other saved histo
   }) + '</script>');
   const result = workspaceCommand(root, 'init');
   const data = JSON.parse(read('.overdrive/review/index.html').match(/id="review-data">([^]*?)<\/script>/)[1]);
-  assert.equal(data.roadmap[0].id, road);
-  assert.ok(data.warnings.some(warning => warning.includes(workflow)));
+  assert.equal(data.roadmap[0].id, storageRelative(root, road));
+  assert.ok(data.warnings.some(warning => warning.includes(canonicalWorkspacePath(workflow))));
   assert.equal(result.warningCount, data.warnings.length);
   assert.equal(read(workflow), 'Legacy evidence manifest');
 });
@@ -142,31 +146,36 @@ test('prepares a new Git workspace for init and task adoption', t => {
   const result = JSON.parse(execFileSync(process.execPath, [helper, 'prepare'], {cwd: root, encoding: 'utf8'}));
   assert.equal(result.workdir, root);
   assert.deepEqual(result.tracked, []);
-  assert.equal(read('.overdrive/.gitignore'), '/scratch/\n/review/\n/guardrail.json\n/multi-agent/\n');
-  assert.ok(!existsSync(join(root, '.overdrive', 'review')));
+  assert.equal(read('.hamon/.gitignore'), '/scratch/\n/review/\n/runtime/\n');
+  assert.ok(!existsSync(join(root, '.hamon', 'review', 'index.html')));
 });
 
-test('refuses a missing workspace or unsafe path without changing other workspace files', t => {
+test('refuses unsafe workspace storage while unsafe audit paths remain nonblocking', t => {
   const {root, read, write} = fixture(t);
   const fail = pattern => {
     const result = spawnSync(process.execPath, [helper, 'migrate'], {cwd: root, encoding: 'utf8'});
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, pattern);
   };
-  fail(/no existing .*\.overdrive.*init/i);
+  fail(/no existing .*\.hamon.*init/i);
   assert.ok(!existsSync(join(root, '.overdrive')));
 
   write('outside/index.html', 'Keep outside');
   symlinkSync(join(root, 'outside'), join(root, '.overdrive'));
-  fail(/direct workspace directory/);
+  fail(/direct workspace (?:directory|roots)/);
   rmSync(join(root, '.overdrive'));
 
   write('.overdrive/.gitignore', '# Keep\n');
   symlinkSync(join(root, 'outside'), join(root, '.overdrive', 'review'));
-  fail(/direct workspace directory/);
+  // Reading an existing legacy workspace keeps unsafe generated audit paths nonblocking;
+  // explicit storage migration rejects symlinks before copying any source files.
+  fail(/symlink|direct/i);
+  const migrated = workspaceCommand(root, 'init');
+  assert.equal(migrated.version.status, 'older');
+  assert.ok(migrated.auditWarnings.some(message => /direct workspace directory/i.test(message)));
   assert.equal(read('outside/index.html'), 'Keep outside');
-  assert.equal(read('.overdrive/.gitignore'), '# Keep\n');
-  assert.ok(!existsSync(join(root, '.overdrive/tasks')));
+  assert.ok(read('.overdrive/.gitignore').startsWith('# Keep\n'));
+  assert.ok(existsSync(workspaceJoin(root, '.overdrive/tasks')));
 });
 
 test('workspace version inspection is read-only and init records a completed setup', t => {
@@ -207,8 +216,8 @@ test('newer and invalid workspace versions block setup writes', t => {
   write(review, 'Keep the existing viewer');
   const {path, supported} = workspaceCommand(root, 'inspect').version;
   for (const [contents, status, message] of [
-    [JSON.stringify({schemaVersion: supported + 1}), 'newer', /newer.*load.*Overdrive/i],
-    ['{"schemaVersion":', 'invalid', /workspace\.json/i],
+    [JSON.stringify({schemaVersion: supported + 1}), 'newer', /newer.*supported/i],
+    ['{"schemaVersion":', 'invalid', /workspace(?:\.json| version)/i],
   ]) {
     write(path, contents);
     assert.equal(workspaceCommand(root, 'inspect').version.status, status);

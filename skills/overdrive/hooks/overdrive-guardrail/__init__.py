@@ -49,7 +49,7 @@ def before_edit(tool_name='', args=None, task_id='', **_):
         ) else []
         result = subprocess.run(
             [sys.executable, '-I', str(GUARDRAIL), '--paths'],
-            input=json.dumps({'cwd': str(cwd), 'paths': paths}),
+            input=json.dumps({'cwd': str(cwd), 'paths': paths, 'proposal': {'tool': tool_name, 'input': args}}),
             capture_output=True, text=True, check=True, timeout=10,
         )
         decision = json.loads(result.stdout)

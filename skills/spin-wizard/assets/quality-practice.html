@@ -1,0 +1,44 @@
+<section id="quality-practice" class="ov-panel" aria-labelledby="ov-practice-heading">
+  <header class="ov-practice-header">
+    <div>
+      <p class="ov-time" data-practice="progress">Case 1 of 2</p>
+      <h2 id="ov-practice-heading" tabindex="-1">Quality practice</h2>
+    </div>
+    <button type="button" class="ov-button ov-icon-label" data-practice="reset">
+      <i class="ov-icon" data-lucide="refresh-cw" aria-hidden="true"></i><span>Reset</span>
+    </button>
+  </header>
+  <p data-practice="scenario"></p>
+  <nav class="ov-practice-actions" aria-label="Practice evidence">
+    <a class="ov-button ov-icon-label" href="#architecture?revision=C1&amp;inspector=gates">
+      <i class="ov-icon" data-lucide="file-check" aria-hidden="true"></i><span>Gates for C1</span>
+    </a>
+    <a class="ov-button ov-icon-label" href="#changes">
+      <i class="ov-icon" data-lucide="file-diff" aria-hidden="true"></i><span>Changes in C2</span>
+    </a>
+    <a class="ov-button ov-icon-label" href="#traceability?roadmap=R1&amp;plan=P1">
+      <i class="ov-icon" data-lucide="list-checks" aria-hidden="true"></i><span>Trace requirement</span>
+    </a>
+    <a class="ov-button ov-icon-label" href="#architecture?revision=C2&amp;compare=C1&amp;node=filter-file&amp;inspector=evidence" data-practice="compare" hidden>
+      <i class="ov-icon" data-lucide="file-diff" aria-hidden="true"></i><span>Compare candidates</span>
+    </a>
+  </nav>
+  <form data-practice="form">
+    <fieldset>
+      <legend>What should happen next?</legend>
+      <div class="ov-practice-choices" data-practice="choices"></div>
+    </fieldset>
+    <button type="submit" class="ov-button ov-icon-label">
+      <i class="ov-icon" data-lucide="check" aria-hidden="true"></i><span>Check answer</span>
+    </button>
+  </form>
+  <p data-practice="feedback" role="status"></p>
+  <div class="ov-practice-actions">
+    <button type="button" class="ov-button ov-icon-label" data-practice="back" hidden>
+      <i class="ov-icon" data-lucide="arrow-left" aria-hidden="true"></i><span>Back</span>
+    </button>
+    <button type="button" class="ov-button ov-icon-label" data-practice="next" disabled>
+      <i class="ov-icon" data-lucide="arrow-right" aria-hidden="true"></i><span>Next case</span>
+    </button>
+  </div>
+</section>

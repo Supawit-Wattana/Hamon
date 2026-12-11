@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { proof } from '../scripts/evidence.mjs';
 
 const script = fileURLToPath(new URL('../scripts/learnings.mjs', import.meta.url));
-const filename = '.overdrive/learnings.md';
-const evidence = '.overdrive/evidence/CSV/boundaries.txt';
+const filename = '.hamon/learnings.md';
+const evidence = '.hamon/evidence/CSV/boundaries.txt';
 
 function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'overdrive-learnings-'));
@@ -91,8 +91,8 @@ test('an overlapping save preserves the stored notes', t => {
   const {cwd, run, write, lesson} = fixture(t);
   const original = '# Workspace learnings\n';
   write(filename, original);
-  const lock = join(cwd, '.overdrive/.learnings-lock');
-  mkdirSync(lock);
+  const lock = join(cwd, '.hamon/runtime/locks/.learnings-lock');
+  mkdirSync(lock, {recursive: true});
   run(['save', '-'], lesson, /being updated/i);
   assert.equal(readFileSync(join(cwd, filename), 'utf8'), original);
   rmSync(lock, {recursive: true});
@@ -107,7 +107,7 @@ test('save refuses linked destinations and ephemeral evidence', t => {
   run(['save', '-'], lesson, /direct|regular/i);
   assert.equal(readFileSync(join(cwd, 'other.md'), 'utf8'), 'Existing file');
   rmSync(join(cwd, filename));
-  const scratch = '.overdrive/scratch/note.txt';
+  const scratch = '.hamon/scratch/note.txt';
   write(scratch, 'Temporary evidence.');
   run(['save', '-'], {...lesson, evidence: proof(cwd, scratch)}, /durable evidence/i);
   assert.ok(!existsSync(join(cwd, filename)));

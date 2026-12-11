@@ -6,26 +6,36 @@ Apply [command routing](../../overdrive/references/commands.md#resolve-the-reque
 
 ## Explore the workdir
 
-Before interviewing or drafting, resolve the [workdir](../../overdrive/references/task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.overdrive/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
+Before interviewing or drafting, resolve the [workdir](../../overdrive/references/task-state.md#workdir-storage) and follow its repository and navigation instructions. Locate existing context before opening files in depth. Start with `.hamon/` for prior roadmaps, task records, accepted rules, and decisions. Look for the README, requirements and specs, architecture docs and decision records, package and language manifests, tests, and CI, deployment, and infrastructure configuration relevant to the request.
 
-Complete the read-only [project context pass](../../overdrive-workspace-setup/SKILL.md#gather-project-context) across all workspace context files before asking about ownership. Trace relevant facts to code or configuration when needed. Carry confirmed facts, existing decisions, material conflicts, and source links into the roadmap or task record when it is created. [Context sources](../../overdrive/references/task-state.md#context-sources)
+Complete the read-only [project context pass](../../spin-workspace-setup/SKILL.md#gather-project-context) across all workspace context files before asking about ownership. Trace relevant facts to code or configuration when needed. Carry confirmed facts, existing decisions, material conflicts, and source links into the roadmap or task record when it is created. [Context sources](../../overdrive/references/task-state.md#context-sources)
 
 When prior workspace experience can resolve a question, [look up its learning scope](../../overdrive/references/wrap-up.md#reuse-a-lesson) and verify the fit against current evidence.
 
-Route research through [Investigation](../../overdrive/references/investigation.md#read-only-investigation) and reproducible unexplained symptoms through [Code Diagnosis](../../overdrive/references/investigation.md#code-diagnosis).
+Use [Investigation](../../overdrive/references/investigation.md#read-only-investigation) to establish current behavior and [Grind's software research](../../overdrive-grind/references/recipes/research-gap.md) for a focused gap that affects the roadmap. Route reproducible unexplained symptoms through [Code Diagnosis](../../overdrive/references/investigation.md#code-diagnosis).
+
+## Requirements intake and technical ownership
+
+For new work, take Hamon's feature listing derived from the idea, requirements, and context, together with accepted requirements and direction, as intake. Verify the exact accepted requirements before drafting implementation cards. Reconcile the listed included, deferred, excluded, and unresolved features against that revision's requirements, scope, and decisions. Map included feature behavior to roadmap cards using its existing requirement and criterion IDs; one feature may span several cards and one card may support several features. Preserve the source context and direction that explain the behavior. If the readable listing is absent or stale, derive the view from the verified model and continue eligible work. A new or changed feature intent goes to Hamon through Spin; context-derived proposals remain proposals until accepted. Reuse the named requirement owner and confirmed roles. Ask only for an assignment that is actually missing for the current delivery decision. Research technical feasibility and existing behavior in Overdrive; route a question about intended behavior to Hamon through Spin, preserving the task's saved stage. Do not turn a technical preference into changed requirement intent. Legacy accepted roadmaps remain usable under their existing recorded rules.
 
 ## Clarify ownership and roles
 
-After the context pass, ask the workspace owner to confirm their role for this work and who owns delivery, open decisions, and any applicable reviews or approvals. Share the assignments and conflicts found in the workspace so the user can confirm or correct them in one exchange. Do this before focused Grillme questions and roadmap drafting.
+After the context pass, reuse confirmed roles from the handoff and workspace. Ask the workspace owner only to resolve missing or conflicting delivery, decision, or review ownership needed for the current work. Share the assignments and conflicts found in the workspace so the user can confirm or correct them in one exchange. Do this before focused Grillme questions and roadmap drafting.
 
 Record confirmed assignments on the corresponding task cards, open decisions, and gate rules. Leave unclear assignments open and hold affected cards when the missing owner prevents readiness. During Groom recovery from Grind, reuse confirmed assignments and ask about the reopened decision's ownership if it is unclear or has changed.
 
 ## Resolve or defer open decisions
 
-Record every open decision explicitly in the roadmap with its question and owner. After researching it, decide whether the affected work can be planned, executed, and verified under clear scope, acceptance criteria, and gate rules while the decision stays open.
+Apply [priority-based open-decision triage](../../overdrive/references/open-decisions.md). Record the question, owner, affected cards, priority, rationale, immediate need, authorized alternative, and revisit condition. Research before asking the owner. Preserve the exact triage of accepted requirement decisions when mapping them to the roadmap.
 
-- If the decision blocks execution or readiness for the next stage, link every affected card in `decisions[].tasks`. Ask the decision owner for the answer and resolve it before forwarding the affected work.
-- If execution can proceed, the decision may be deferred. Keep it visible with `tasks: []` and capture when to revisit it if known.
+- Critical/high decisions may hold dependent work only when an answer is required now and there is no authorized alternative. Include downstream dependencies in the affected scope and record an unblock condition.
+- Medium/low decisions remain deferred and nonblocking. Keep their affected card links for traceability; new triaged `tasks` lists do not by themselves create holds.
+- Settle or explicitly delegate reversible local technical choices within accepted direction. Requirement intent and proposed changes to accepted terms remain with Hamon and the named owner through Spin.
+- Present an exact delivery roadmap with fully specified independent cards `ready` and blocked cards/dependents `blocked`. Its acceptance does not authorize the blocked cards. Preserve historical untriaged record semantics until an authorized new revision reclassifies them.
+
+Send material architecture choices with settled requirements to [Plan's architecture decision procedure](../../overdrive-plan/references/recipes/architecture-decisions.md). Keep changes to roadmap scope or gate rules in Roadmap Review.
+
+For POC work, apply the [evidence and decision boundary](../../overdrive/references/poc.md). Keep future production choices deferred when they do not affect the local question; capture the technical exploration delegated to Overdrive in the roadmap and plan.
 
 ## Grillme
 
@@ -33,7 +43,7 @@ Use this interview for human-owned decisions in the six areas below. Cover areas
 
 | Area | What to settle |
 |---|---|
-| Requirements and acceptance criteria | Desired behavior, boundaries, constraints, and concrete acceptance scenarios. |
+| Requirements and acceptance criteria | Verify the received criteria and coverage. Route changed or ambiguous intended behavior to Hamon through Spin. |
 | Framework and programming language | Choices and compatibility constraints within the existing stack. |
 | Software architecture and system design | Affected components, contracts, dependencies, system boundaries, data flows, and [system guarantees](#system-guarantees). |
 | Deployment method | Target environment, packaging, rollout, and recovery method where relevant. |
@@ -50,3 +60,5 @@ Route other grooming decisions through the relevant roadmap or plan review. For 
 ### System guarantees
 
 Ask what the system must guarantee where the answer could change scope, design, or verification. Consider expected workload and growth, latency, availability and recovery, data consistency and freshness, access and data protection, and how failures will be observed. Use a requirement, known baseline, or labeled estimate to ground the discussion. Record agreed guarantees in scope and acceptance criteria, any measurable commitments in the [Quality rules](../../overdrive/references/roadmap-rules.md#quality-gate-metrics), and unresolved choices with their owners under the [deferral rule](#resolve-or-defer-open-decisions).
+
+For a quality attribute that could change the design, describe a concrete scenario. Name the trigger, affected operation, operating conditions, expected response, and a response measure when the outcome needs a numeric target. Ask the owner to prioritize competing goals when the tradeoff affects scope or readiness. Agree on the target and verifier through the existing Quality rule before using them as a gate. [CSV quality scenario](../examples/csv-date-range.md#make-a-quality-goal-measurable) · [SEI Quality Attribute Workshops](https://www.sei.cmu.edu/library/quality-attribute-workshop-collection/)

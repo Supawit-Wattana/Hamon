@@ -16,14 +16,28 @@ Use **System Design** when a change spans system boundaries or changes data owne
 From either connected component, expand **Connections → Data contract** in the inspector. **Design details** holds screens and service contracts. **Traceability** shows saved links and lists roadmap criteria without a link. **Test suite** shows counts, setup, verifiers, and the actions and expected results for each planned scenario and case. **Decisions** brings together open questions from the whole revision. **Flows** plays the saved paths with their connection labels. Revisions without named paths show component review order. **Compare → Evidence → Revision field changes** includes changes to supporting details, flows, traceability, and suites. Older revisions with screen or service evidence use those saved items as their map. Link a specific revision with `#design?revision=<encoded-evidence-path>` and append `&inspector=suites` to open the suite view. Existing links with `track=frontend` or `track=backend` open the matching details group when available.
 
 ```shell
-node "<installed-overdrive>/scripts/design-evidence.mjs" record T1 D1 .overdrive/scratch/design.json
-node "<installed-overdrive>/scripts/workflow.mjs" proof .overdrive/evidence/design-review/T1/D1.json
+node "<installed-overdrive>/scripts/design-evidence.mjs" record T1 D1 .hamon/scratch/design.json
+node "<installed-overdrive>/scripts/workflow.mjs" proof .hamon/evidence/design-review/T1/D1.json
 ```
 
 Present the Design revision and its exact SHA-256. After the review, prepare a JSON with that digest as `designSha256`, `outcome` set to `approved` or `changes-requested`, and the reviewer's `by` and decision `reference`. Save it with the recorder and link the frozen design and decision from the task record. The recorder enforces the reviewer declared for that task. **Gates** shows the recorded decision separately from its verification. **Approved** requires a verified source and the designated reviewer on the accepted governing roadmap. Advisory approvals show **Decision recorded**.
 
 ```shell
-node "<installed-overdrive>/scripts/design-evidence.mjs" decide T1 D1 .overdrive/scratch/design-decision.json
+node "<installed-overdrive>/scripts/design-evidence.mjs" decide T1 D1 .hamon/scratch/design-decision.json
 ```
 
-The recorder preserves each stored revision and decision. For `T1` and `D1`, the decision is stored at `.overdrive/evidence/design-review/T1/decisions/D1.json`. Use a distinct revision for each changed design. Older hand-written snapshots remain visible as legacy evidence.
+The recorder preserves each stored revision and decision. For `T1` and `D1`, the decision is stored at `.hamon/evidence/design-review/T1/decisions/D1.json`. Use a distinct revision for each changed design. Older hand-written snapshots remain visible as legacy evidence.
+
+## Architecture decision records
+
+For an evidence-backed choice ready for review, add `architectureDecisions` to the Design JSON. Keep open questions in the existing `decisions` lists. Link the governing roadmap task and include:
+
+| Field | Content |
+| --- | --- |
+| `id`, `title`, `owner` | The stable decision ID, decision title, and responsible person or role. |
+| `context`, `choice`, `rationale`, `tradeoff` | The requirement or constraint, selected option, reason, and accepted consequence. |
+| `components`, `verification` | Affected `system.nodes` IDs and one or more `{node, check}` pairs using their exact saved checks. |
+| `alternatives`, `revisit` | Optional viable alternatives as `{choice, reason}` entries and the condition that would make the team reconsider. |
+| `supersedes` | Optional `{id, artifact: {path, sha256}}` naming a different decision in an earlier frozen Design revision. |
+
+Open **Decisions** to see the records on the selected revision, or select an affected component to read its decision beside the map. A mapped Blueprint or candidate card shows the chosen constraint in **Architecture → Traceability** and links back to that component. **Compare → Evidence → Revision field changes** shows added, edited, and removed records and the exact earlier decision a replacement cites. Review derives the approval label from the verified Design or delivery Plan receipt for that artifact. Bind the exact artifact in Plan so a replacement changes the approved terms and goes through the existing Approve procedure. [Author a decision](../../overdrive-plan/references/recipes/architecture-decisions.md)

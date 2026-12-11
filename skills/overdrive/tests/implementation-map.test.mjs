@@ -29,7 +29,7 @@ test('builds a source map and blueprint from an approved task before edits', t =
   write('plan.md', '# Export plan\n');
   const rule = {title: 'Verify', applies: 'All tasks', pass: 'Checks pass', evidence: 'Test result', decider: 'Owner', onFail: 'Revise'};
   const source = proof(cwd, 'roadmap.md');
-  const road = '.overdrive/evidence/roadmap-review/project/R1/index.html';
+  const road = '.hamon/delivery/roadmaps/project/R1/index.html';
   write('roadmap.json', {
     title: 'Reports', summary: 'Export reports', version: 'R1', source: 'roadmap.md', sourceProof: source, state: 'proposed',
     git: {endpoint: 'local worktree', state: 'proposed'}, scope: {in: ['Exports'], out: []},
@@ -40,7 +40,7 @@ test('builds a source map and blueprint from an approved task before edits', t =
   node(roadmap, 'roadmap.json', road);
   const artifact = proof(cwd, road);
   const plan = proof(cwd, 'plan.md');
-  const receipt = '.overdrive/evidence/workflow/T1.json';
+  const receipt = '.hamon/evidence/workflow/T1.json';
   const scope = ['src'];
   const record = {
     task: 'T1', roadmap: {id: 'R1', source, artifact, approval: {
@@ -51,7 +51,7 @@ test('builds a source map and blueprint from an approved task before edits', t =
   };
   record.plan.approval.termsSha256 = termsDigest(record);
   write(receipt, record);
-  const input = '.overdrive/scratch/implementation-map.json';
+  const input = '.hamon/scratch/implementation-map.json';
   const model = {
     task: 'T1', plan: 'P1', workflow: receipt, title: 'Export implementation map', summary: 'Follow report data into export',
     nodes: [
@@ -69,17 +69,17 @@ test('builds a source map and blueprint from an approved task before edits', t =
   const status = JSON.parse(node(workflow, 'status'));
   assert.equal(status.implementationMap, 'ready');
   assert.deepEqual(status.blockers, []);
-  write('.overdrive/tasks/T1.md', '# Export\n\n```overdrive-checkpoint\n' + JSON.stringify({
+  write('.hamon/delivery/tasks/T1.md', '# Export\n\n```overdrive-checkpoint\n' + JSON.stringify({
     schemaVersion: 1, stage: 'implementation', status: 'in-progress', owner: 'Delivery', next: 'Write tests', workflow: receipt,
   }) + '\n```\n');
   const result = node(architecture, '--implementation', input);
-  const snapshot = result.match(/at .*?(\.overdrive\/evidence\/architecture-review\/[^\n]+\/index\.html)/)[1];
+  const snapshot = result.match(/at .*?(\.hamon\/evidence\/architecture-review\/[^\n]+\/index\.html)/)[1];
   assert.match(node(architecture, '--check', snapshot), /Verified T1 implementation map/);
   const frozen = embeddedSnapshot(read(snapshot), 'architecture-data');
   assert.equal(frozen.phase, 'implementation');
   assert.ok(frozen.candidate.files.some(file => file.path === 'src/report.js' && file.sha256));
   assert.equal(frozen.candidate.qualityDigest, undefined);
-  const review = embeddedSnapshot(read('.overdrive/review/index.html'), 'review-data');
+  const review = embeddedSnapshot(read('.hamon/review/index.html'), 'review-data');
   assert.equal(review.architecture[0].status, 'Blueprint');
   const hash = snapshot.split('/').at(-2).slice('implementation-'.length);
   assert.match(hash, /^[a-f0-9]{64}$/);

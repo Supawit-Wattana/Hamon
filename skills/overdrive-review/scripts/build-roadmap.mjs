@@ -1,3 +1,5 @@
+import {decisionTriage} from '../../overdrive/scripts/decision-triage.mjs';
+import {validateMilestoneRoadmap} from '../../overdrive/scripts/milestone-model.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -72,6 +74,7 @@ function dependencyLayers(tasks) {
 }
 
 export function validateRoadmap(roadmap) {
+  if(roadmap.kind==='milestone-roadmap')return validateMilestoneRoadmap(roadmap);
   textFields(roadmap, 'Roadmap', ['title', 'summary', 'version', 'source']);
   if (roadmap.revisionDate !== undefined && !validRoadmapDate(roadmap.revisionDate)) {
     throw new Error('Roadmap.revisionDate must be an ISO date or UTC timestamp');
@@ -125,6 +128,7 @@ export function validateRoadmap(roadmap) {
   for (const [index, decision] of decisions.entries()) {
     const path = 'Roadmap.decisions[' + index + ']';
     textFields(decision, path, ['title', 'question', 'owner']);
+    decisionTriage(decision, {legacyBlocking:Boolean(decision.tasks?.length)});
     if (decision.recommendation !== undefined) textFields(decision, path, ['recommendation']);
     taskReferences(decision.tasks, path + '.tasks', tasks);
   }

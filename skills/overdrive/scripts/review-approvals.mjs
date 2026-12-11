@@ -1,6 +1,7 @@
+import {canonicalWorkspacePath} from './workspace-paths.mjs';
 import { repoJson, verifyProof } from './evidence.mjs';
 
-const selectionPath = '.overdrive/evidence/review-approval-selections.json';
+const selectionPath = '.hamon/evidence/review-approval-selections.json';
 
 function sole(items) {
   return items.length === 1 ? items[0] : undefined;
@@ -29,12 +30,12 @@ function savedSelections(root, warnings) {
 
 function verifiedSelection(root, selections, tab, group, items) {
   const entry = sole(selections.filter(record => record?.tab === tab && record.group === group));
-  const selected = items.find(item => item.id === entry?.revision);
+  const selected = items.find(item => canonicalWorkspacePath(item.id) === canonicalWorkspacePath(entry?.revision));
   if (!selected || !['by', 'reference'].every(key => typeof entry[key] === 'string' && entry[key].trim()) ||
       !Array.isArray(entry.candidates) || entry.candidates.length !== items.length) return undefined;
-  const proofs = new Map(entry.candidates.map(item => [item?.path, item?.sha256]));
+  const proofs = new Map(entry.candidates.map(item => [canonicalWorkspacePath(item?.path), item?.sha256]));
   try {
-    for (const {id: path} of items) verifyProof(root, {path, sha256: proofs.get(path)});
+    for (const {id: path} of items) verifyProof(root, {path, sha256: proofs.get(canonicalWorkspacePath(path))});
   } catch {
     return undefined;
   }
@@ -58,7 +59,7 @@ function recordGroupApprovals(tab, snapshots, verified, choose, resolve, warning
 function checkpointCandidate(items, checkpoints) {
   return items.filter(item => {
     const saved = checkpoints.get(item.task);
-    return item.workflow && item.qualityCandidate && saved?.workflow === item.workflow &&
+    return item.workflow && item.qualityCandidate && canonicalWorkspacePath(saved?.workflow) === canonicalWorkspacePath(item.workflow) &&
       saved.candidate === item.qualityCandidate;
   });
 }
@@ -69,20 +70,20 @@ export function markCurrentApprovals({roadmap, plan, design, architecture, infra
   recordGroupApprovals('Roadmap', roadmap, item => item.status === 'Accepted', items => latestNumbered(items, 'R'), resolve, warnings);
   recordGroupApprovals('Plan', plan, item => item.status === 'Approved', items => {
     const workflow = checkpoints.get(items[0].task)?.workflow;
-    return items.find(item => item.id === workflow) ?? latestNumbered(items, 'P');
+    return items.find(item => canonicalWorkspacePath(item.id) === canonicalWorkspacePath(workflow)) ?? latestNumbered(items, 'P');
   }, resolve, warnings);
 
   const currentPlans = new Map(plan.filter(item => item.approvalState === 'current').map(item => [item.task, item]));
   recordGroupApprovals('Design', design, item => item.status === 'Approved', items => {
     const proof = currentPlans.get(items[0].task)?.designArtifact;
-    return latestNumbered(items, 'D') ?? items.find(item => proof?.path === item.id &&
-      item.artifact === proof.path + ' · ' + proof.sha256);
+    return latestNumbered(items, 'D') ?? items.find(item => canonicalWorkspacePath(proof?.path) === canonicalWorkspacePath(item.id) &&
+      canonicalWorkspacePath(item.artifact) === canonicalWorkspacePath(proof.path + ' · ' + proof.sha256));
   }, resolve, warnings);
 
   recordGroupApprovals('Architecture', architecture, item => item.finalQualityVerified === true, items => {
     const matching = checkpointCandidate(items, checkpoints);
-    const proof = records.get(matching[0]?.workflow)?.architecture?.candidate;
-    return proof ? matching.find(item => item.id === proof.path && item.artifact === proof.path + ' · ' + proof.sha256) :
+    const proof = records.get(canonicalWorkspacePath(matching[0]?.workflow))?.architecture?.candidate;
+    return proof ? matching.find(item => canonicalWorkspacePath(item.id) === canonicalWorkspacePath(proof.path) && canonicalWorkspacePath(item.artifact) === canonicalWorkspacePath(proof.path + ' · ' + proof.sha256)) :
       sole(matching);
   }, resolve, warnings);
   recordGroupApprovals('Infrastructure', infrastructure, item => item.finalQualityVerified === true,

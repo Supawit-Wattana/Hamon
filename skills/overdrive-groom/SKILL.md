@@ -1,11 +1,15 @@
 ---
 name: overdrive-groom
-description: Use when Overdrive gathers requirements, drafts a coarse paper-only roadmap, or reopens a readiness decision during Grind.
+description: Use when Overdrive prepares a coarse implementation roadmap from accepted requirements and direction, amends delivery roadmap terms, or resolves technical readiness during Grind.
 ---
 
 # Overdrive Groom
 
-Start with the owner's request, the workdir's existing context, and any saved roadmap and open decisions. [Check the request](references/grooming.md#check-the-request) before loading a recipe. A context-only request uses [Workspace Setup](../overdrive-workspace-setup/SKILL.md#gather-project-context) and ends at its read-only summary before the ownership interview or roadmap work.
+Apply the [shared guardrail contract](../spin/references/guardrails.md) across stages and skill switches. Read it once per working context and reuse it when already loaded.
+
+New handoffs produce [milestone roadmaps](../overdrive/references/milestone-workflow.md#ownership-and-decomposition). Define delivery direction, outcomes, scope, success conditions and milestone dependencies. Detailed execution tasks belong inside each milestone plan. Preserve saved legacy roadmap semantics.
+
+Start with the owner's request, Hamon's feature listing from the idea, requirements, and context, the exact accepted requirements and direction, workdir context, and any saved roadmap and decisions. For new requirement discovery, load [Hamon](../hamon/SKILL.md), then use [Spin](../spin/SKILL.md) to return the accepted handoff. Preserve unchanged legacy delivery and route context-only requests before this handoff step. [Check the request](references/grooming.md#check-the-request) before loading a recipe. A context-only request uses [Workspace Setup](../spin-workspace-setup/SKILL.md#gather-project-context) and ends at its read-only summary before the ownership interview or roadmap work.
 
 - For a new roadmap, [explore the workdir](references/grooming.md#explore-the-workdir) and read all workspace context files. Then [ask the user to clarify ownership and roles](references/grooming.md#clarify-ownership-and-roles) before [focused Grillme questions](references/grooming.md#grillme). Use [Draft a paper-only roadmap](references/recipes/paper-only-roadmap.md) and freeze the snapshot for [Grind](../overdrive-grind/SKILL.md).
 - For a change to accepted roadmap terms, [amend the accepted roadmap](#amend-an-accepted-roadmap).

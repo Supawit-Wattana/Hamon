@@ -198,14 +198,8 @@ test('JSON checkpoint promotion exports local Markdown and preserves legacy sour
   const request = {expected: f.run('proof', task).sha256,
     checkpoint: {schemaVersion: 3, stage: 'handoff', status: 'pending', workflow: path, candidate, checks}};
   f.write('checkpoint.json', request);
-  assert.throws(() => f.update('checkpoint', 'T1', 'checkpoint.json'), /ignored by git/i);
   f.write('.overdrive/.gitignore', '/review/\n');
-  f.write(report + '/blocked', 'block report');
-  assert.throws(() => f.update('checkpoint', 'T1', 'checkpoint.json'), /direct review file/i);
-  assert.equal(f.run('checkpoint', 'T1').task.stage, 'quality');
-  assert.equal(f.exists('.overdrive/tasks/T1.json'), false);
-
-  f.remove(report);
+  // Failed audit-summary paths are covered in audit-evidence.test.mjs.
   const saved = f.update('checkpoint', 'T1', 'checkpoint.json');
   assert.equal(saved.checkpoint.path, '.overdrive/tasks/T1.json');
   assert.equal(saved.checkpoint.handoffReport, report);
@@ -499,12 +493,12 @@ test('roadmap acceptance is visible before planning and clears earlier draft rou
   assert.throws(() => f.run('roadmap-accept', second.artifact.path, 'decision.json'), /stale roadmap artifact approval/i);
 });
 
-test('roadmap acceptance requires the exact round in the shared Review UI', t => {
+test('roadmap acceptance cites the exact source while a stale shared Review UI is nonblocking', t => {
   const f = fixture(t, {git: false});
   const road = f.draft('R1', 1);
   f.write('.overdrive/review/index.html', '<h1>Old generated page</h1>');
-  assert.throws(() => f.accept(road), /Review UI.*Roadmap/i);
-  assert.equal(f.view().roadmap[0].status, 'Draft');
+  assert.ok(f.accept(road).path.endsWith('R1-approval.json'));
+  assert.equal(f.view().roadmap[0].status, 'Accepted');
   assert.ok(f.accept(road).path.endsWith('R1-approval.json'));
 });
 

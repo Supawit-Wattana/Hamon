@@ -15,7 +15,7 @@ function fixture(t) {
   t.after(() => rmSync(cwd, {recursive: true, force: true}));
   const git = spawnSync('git', ['init', '--quiet'], {cwd, encoding: 'utf8'});
   assert.equal(git.status, 0, git.stderr);
-  mkdirSync(join(cwd, '.overdrive', 'evidence'), {recursive: true});
+  mkdirSync(join(cwd, '.hamon', 'evidence'), {recursive: true});
 
   function command(...args) {
     const result = spawnSync(process.execPath, [recurrence, ...args], {cwd, encoding: 'utf8'});
@@ -24,7 +24,7 @@ function fixture(t) {
   }
 
   function evidence(id, text) {
-    const path = `.overdrive/evidence/${id}.txt`;
+    const path = `.hamon/evidence/${id}.txt`;
     writeFileSync(join(cwd, path), text);
     return path;
   }
@@ -44,8 +44,8 @@ test('independent checkpoint invocations alert for a second evidenced occurrence
   const second = observation('T2', f.evidence('T2-quality', 'Run 57 tested candidate 55 instead of 56.'));
 
   assert.equal(f.command('inspect', pattern).pending, false);
-  assert.equal(existsSync(join(f.cwd, '.overdrive', 'evidence', 'recurrence')), false);
-  assert.equal(existsSync(join(f.cwd, '.overdrive', 'scratch')), false);
+  assert.equal(existsSync(join(f.cwd, '.hamon', 'evidence', 'recurrence')), false);
+  assert.equal(existsSync(join(f.cwd, '.hamon', 'scratch')), false);
   const initial = f.record(first);
   assert.equal(initial.count, 1);
   assert.equal(initial.pending, false);
@@ -110,9 +110,9 @@ test('missing, changed and scratch evidence do not count toward a pattern', t =>
   assert.equal(report.pending, false);
   assert.deepEqual(report.unavailableEvidence, [first.evidence]);
 
-  mkdirSync(join(f.cwd, '.overdrive', 'scratch'), {recursive: true});
-  writeFileSync(join(f.cwd, '.overdrive', 'scratch', 'transient.txt'), 'Transient note');
-  for (const evidence of ['.overdrive/scratch/transient.txt', '.overdrive/evidence/missing.txt']) {
+  mkdirSync(join(f.cwd, '.hamon', 'scratch'), {recursive: true});
+  writeFileSync(join(f.cwd, '.hamon', 'scratch', 'transient.txt'), 'Transient note');
+  for (const evidence of ['.hamon/scratch/transient.txt', '.hamon/evidence/missing.txt']) {
     const result = spawnSync(process.execPath,
       [recurrence, 'record', JSON.stringify(observation('T3', evidence))], {cwd: f.cwd, encoding: 'utf8'});
     assert.equal(result.status, 1);

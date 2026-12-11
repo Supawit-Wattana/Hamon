@@ -1,3 +1,4 @@
+import {canonicalWorkspacePath, legacyWorkspacePath, sameWorkspaceValue, workspaceJoin} from './workspace-paths.mjs';
 import { link, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { assertText, proof, repoJson, repoPath, sha256, verifyProof, worktree } 
 import { directories, entries } from './render-review.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
 
-const storage = '.overdrive/evidence/recurrence';
+const storage = '.hamon/evidence/recurrence';
 const patternPath = pattern => `${storage}/${sha256(pattern)}`;
 const observationPath = (pattern, id) => `${patternPath(pattern)}/observation-${sha256(id)}.json`;
 const alertPath = (pattern, change) => `${patternPath(pattern)}/alert-${sha256(change ?? '')}.json`;
@@ -24,13 +25,13 @@ function saved(root, path) {
 async function publish(root, pattern, path, data) {
   await requireWritableWorkspace(root);
   await directories(root, patternPath(pattern), true);
-  const scratch = await directories(root, '.overdrive/scratch', true);
+  const scratch = await directories(root, '.hamon/scratch', true);
   const temporary = await mkdtemp(join(scratch, 'recurrence-'));
   try {
     const staged = join(temporary, 'receipt.json');
     await writeFile(staged, JSON.stringify(data, null, 2) + '\n', {mode: 0o600});
     try {
-      await link(staged, join(root, path));
+      await link(staged, workspaceJoin(root, path));
       return data;
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -56,7 +57,7 @@ async function observations(root, dir) {
     try {
       verifyProof(root, item.source);
     } catch {
-      unavailableEvidence.add(item.source.path);
+      unavailableEvidence.add(canonicalWorkspacePath(item.source.path));
       continue;
     }
     if (fingerprints.has(item.source.sha256)) continue;
@@ -127,8 +128,8 @@ async function record(root, input) {
   const change = input.change === undefined ? undefined : identity(input.change, 'material change ID');
   if (classification === 'material-change' && change === undefined) throw new Error('Missing material change ID');
   const evidence = repoPath(input.evidence);
-  if (!evidence.startsWith('.overdrive/evidence/') || evidence.startsWith(storage + '/')) {
-    throw new Error('Save durable evidence under .overdrive/evidence/ outside the recurrence receipts');
+  if (!legacyWorkspacePath(evidence).startsWith('.overdrive/evidence/') || canonicalWorkspacePath(evidence).startsWith(storage + '/')) {
+    throw new Error('Save durable evidence under .hamon/evidence/ outside the recurrence receipts');
   }
   if (change !== undefined && !saved(root, alertPath(pattern))) {
     throw new Error('A material change needs an acknowledged initial recurrence alert');
@@ -145,7 +146,7 @@ async function record(root, input) {
     if (fingerprints.has(item.source.sha256)) return {...report, observation: null};
   }
   const persisted = previous ?? await publish(root, pattern, path, item);
-  if (JSON.stringify(persisted) !== JSON.stringify(item)) {
+  if (!sameWorkspaceValue(persisted, item)) {
     throw new Error('A different observation already uses occurrence ID ' + occurrence);
   }
   const {report} = await inspect(root, pattern, change);

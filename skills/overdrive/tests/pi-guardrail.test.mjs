@@ -39,7 +39,8 @@ async function hook(t, harness, core = probe) {
 async function paths(hook, tool, input, expected) {
   const result = await hook.run(tool, input);
   assert.equal(result.block, true);
-  assert.deepEqual(JSON.parse(result.reason), { cwd: hook.cwd, paths: expected });
+  assert.deepEqual(JSON.parse(result.reason), { cwd: hook.cwd, paths: expected,
+    proposal: {tool, ...(input === undefined ? {} : {input})} });
 }
 
 test('Pi structured writes use the context cwd and destination, not file contents', async t => {

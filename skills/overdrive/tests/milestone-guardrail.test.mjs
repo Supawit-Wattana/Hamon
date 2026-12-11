@@ -1,0 +1,27 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {proof} from '../scripts/repo-evidence.mjs';
+import {fileURLToPath} from 'node:url';
+import {approvedMilestoneFixture,observeMilestoneTask} from './fixtures/milestones.mjs';
+import {startMilestoneTask,stopMilestoneTask,recordMilestoneRed} from '../scripts/milestone-execution.mjs';
+import {milestoneGuardrail} from '../scripts/milestone-guardrail.mjs';
+const hook=fileURLToPath(new URL('../hooks/guardrail.py',import.meta.url));
+test('native hook dispatches milestone scope and active epoch without legacy RED fallback',async t=>{
+ const f=await approvedMilestoneFixture(t);
+ writeFileSync(join(f.root,'.overdrive/guardrail-policy.json'),JSON.stringify({required:true,test_patterns:['tests/*'],production_patterns:['src/*']}));
+ await startMilestoneTask(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'start',blueprint:f.blueprint});
+ const {activation:activationProof,...activation}=await milestoneGuardrail(f.root,'M1','activate');assert.equal(activation.unitKind,'milestone');
+ const check=paths=>JSON.parse(spawnSync('python3',[hook,'--paths'],{cwd:f.root,encoding:'utf8',input:JSON.stringify({cwd:f.root,paths})}).stdout);
+ assert.deepEqual(check(['tests/new.test.mjs']),{});
+ assert.match(check(['src/report.mjs']).reason,/RED/);
+ await recordMilestoneRed(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'red',observation:await observeMilestoneTask(f,'red')});assert.deepEqual(check(['src/report.mjs']),{});
+ const bad={...activation,epoch:activation.epoch+1};writeFileSync(join(f.root,'.overdrive/guardrail.json'),JSON.stringify(bad));
+ assert.match(check(['tests/new.test.mjs']).reason,/epoch/);
+ writeFileSync(join(f.root,'.overdrive/guardrail.json'),JSON.stringify(activation));
+ await stopMilestoneTask(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'stop',reason:'Refine'});
+ assert.match(check(['src/report.mjs']).reason,/active/i);
+ await milestoneGuardrail(f.root,'M1','release',{activation:proof(f.root,'.overdrive/guardrail.json')});assert.match(check(['src/report.mjs']).reason,/missing/i);
+});

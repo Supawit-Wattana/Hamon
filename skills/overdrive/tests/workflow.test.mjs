@@ -153,7 +153,8 @@ test('summarizes one checkpoint with verified approval and candidate without emi
     status: 'in-progress', owner: 'Human', next: 'Review the map', workflow: path, candidate: digest});
   assert.deepEqual(summary.approval, {state: 'verified', roadmap: 'R1', plan: 'P1', base: null});
   assert.deepEqual(summary.candidate, {state: 'current', view: 'worktree'});
-  assert.ok(JSON.stringify(summary).length < 900);
+  // Keep the payload budget independent of the required test-ground directory depth.
+  assert.ok(JSON.stringify(summary).replaceAll(f.cwd, '<worktree>').length < 900);
   assert.deepEqual(summary.warnings, []);
   assert.equal(f.run('status').git, 'first-commit');
 

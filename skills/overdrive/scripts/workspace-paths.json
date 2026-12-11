@@ -1,0 +1,16 @@
+[
+  [".overdrive/evidence/requirements", ".hamon/requirements"],
+  [".overdrive/evidence/milestone-plans", ".hamon/delivery/milestone-plans"],
+  [".overdrive/evidence/roadmap-review", ".hamon/delivery/roadmaps"],
+  [".overdrive/evidence/plan-source", ".hamon/delivery/plans"],
+  [".overdrive/evidence/delegation", ".hamon/coordination/assignments"],
+  [".overdrive/evidence/spin", ".hamon/coordination/exchanges"],
+  [".overdrive/multi-agent", ".hamon/coordination/workers"],
+  [".overdrive/guardrail-policy.json", ".hamon/config/guardrail-policy.json"],
+  [".overdrive/context-policy.json", ".hamon/config/context-policy.json"],
+  [".overdrive/guardrail.json", ".hamon/runtime/guardrail.json"],
+  [".overdrive/milestones", ".hamon/delivery/milestones"],
+  [".overdrive/tasks", ".hamon/delivery/tasks"],
+  [".overdrive/roadmap.md", ".hamon/delivery/roadmap.md"],
+  [".overdrive", ".hamon"]
+]

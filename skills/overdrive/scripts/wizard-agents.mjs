@@ -1,13 +1,16 @@
+import {sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
 import { readdirSync, realpathSync, statSync } from 'node:fs';
 import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join, relative, sep } from 'node:path';
-import { isDeepStrictEqual, parseArgs } from 'node:util';
+import {parseArgs} from 'node:util';
 import { sha256, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
 import { executionScope, harnessName } from './wizard-scope.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
+import {harnessAdapter} from '../../spin/scripts/delegation-harnesses.mjs';
+import {inspectMapping,previewMapping,applyMapping} from '../../spin/scripts/delegation-onboarding.mjs';
 
-const bindingDirectory = '.overdrive/multi-agent';
+const bindingDirectory = '.hamon/coordination/workers';
 
 function nativeSources(agent, root, config) {
   const sources = [];
@@ -47,7 +50,7 @@ function nativeSources(agent, root, config) {
 
   switch (agent) {
     case 'codex':
-      for (const [path, scope] of [[join(root, '.codex'), 'project'], [config, 'account']]) {
+      for (const [path, scope] of [[workspaceJoin(root, '.codex'), 'project'], [config, 'account']]) {
         file(join(path, 'config.toml'), scope);
         agents(path, scope, '.toml');
       }
@@ -59,7 +62,7 @@ function nativeSources(agent, root, config) {
       }
       break;
     case 'pi':
-      pi(join(root, '.pi'), 'project');
+      pi(workspaceJoin(root, '.pi'), 'project');
       pi(config, 'account');
       break;
     case 'oh-my-pi':
@@ -72,7 +75,7 @@ function nativeSources(agent, root, config) {
       break;
     case 'hermes':
     case 'oh-my-hermes':
-      file(join(root, '.hermes', 'config.yaml'), 'project');
+      file(workspaceJoin(root, '.hermes', 'config.yaml'), 'project');
       file(join(config, 'config.yaml'), 'account');
       break;
   }
@@ -118,12 +121,12 @@ async function enable(root, filename, binding) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
-  if (action !== 'inspect' && action !== 'enable') {
-    throw new Error('Usage: wizard-agents.mjs inspect|enable --agent NAME [--profile NAME] [--config-dir PATH]');
+  if (!['inspect','enable','preview','apply'].includes(action)) {
+    throw new Error('Usage: wizard-agents.mjs inspect|enable|preview|apply --agent NAME [--profile NAME] [--config-dir PATH] [--mapping REQUEST.json]');
   }
   const {values, tokens} = parseArgs({
     args, tokens: true,
-    options: Object.fromEntries(['agent', 'profile', 'config-dir', 'confirmed'].map(name => [name, {type: 'string'}])),
+    options: Object.fromEntries(['agent', 'profile', 'config-dir', 'confirmed','mapping'].map(name => [name, {type: 'string'}])),
   });
   if (new Set(tokens.map(token => token.name)).size !== tokens.length) throw new Error('Repeated option');
   const agent = harnessName(values.agent);
@@ -133,13 +136,21 @@ async function main() {
   const binding = {schema: 1, agent, profile, scope};
   const filename = agent + '-' + scope + '.json';
   const sources = nativeSources(agent, root, config);
+  let mappingPreview;
+  if(['preview','apply'].includes(action)){
+    if(!values.mapping)throw new Error('Supply the specialist mapping request');
+    const selection={agent,profile,scope};
+    if(action==='preview'&&values.confirmed!==undefined)throw new Error('Confirmation applies only to mapping apply');
+    mappingPreview=action==='apply'?await applyMapping(root,selection,values.mapping,values.confirmed):previewMapping(root,selection,values.mapping);
+  }else if(values.mapping!==undefined)throw new Error('Mapping applies only to preview/apply');
   if (action === 'enable') {
     if (values.confirmed !== scope) throw new Error('Exact scope confirmation required. Run inspect first.');
     await enable(root, filename, binding);
-  } else if (values.confirmed !== undefined) {
+  } else if (values.confirmed !== undefined && action!=='apply') {
     throw new Error('Confirmation applies only to enable');
   }
-  console.log(JSON.stringify({agent, profile, config, worktree: root, scope, sources,
+  console.log(JSON.stringify({agent, profile, config, worktree: root, scope, sources,...mappingPreview,
+    adapter:harnessAdapter(agent),mapping:inspectMapping(root,agent,profile,scope),
     available: 'unknown', verified: 'unverified',
     binding: {path: bindingDirectory + '/' + filename, status: await bindingStatus(root, filename, binding)}}, null, 2));
 }

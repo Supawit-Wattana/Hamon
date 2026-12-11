@@ -37,13 +37,16 @@ class InstallerTest(unittest.TestCase):
     def bundle_paths(self, directory):
         return [directory / name for name in ('overdrive', *json.loads((PACKAGE / 'bundle.json').read_text()))]
 
+    def copy_source_skill(self, member, destination):
+        shutil.copytree(member, destination, ignore=installer.source_ignore(member))
+
     def make_git_source(self, *, object_format=None):
         source = self.root / 'source'
         options = [] if object_format is None else [f'--object-format={object_format}']
         subprocess.run(['git', 'init', '-q', '-b', 'main', *options, str(source)], check=True)
         skill = source / 'skills' / 'overdrive'
         for member in self.bundle_paths(PACKAGE.parent):
-            shutil.copytree(member, skill.parent / member.name)
+            self.copy_source_skill(member, skill.parent / member.name)
         (skill / 'SKILL.md').write_text('# Overdrive from the Git fixture\n')
         self.commit_source(source)
         return source
@@ -80,7 +83,9 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('Already installed', second.stdout)
         self.assertCountEqual(destination.parent.iterdir(), self.bundle_paths(destination.parent))
         for source, installed in zip(self.bundle_paths(PACKAGE.parent), self.bundle_paths(destination.parent)):
-            self.assertEqual(self.package_files(installed), self.package_files(source))
+            expected = self.root / 'shipped-source' / source.name
+            self.copy_source_skill(source, expected)
+            self.assertEqual(self.package_files(installed), self.package_files(expected))
 
     def test_upgrade_moves_a_managed_legacy_package_to_sibling_skills(self):
         base = self.root / 'skills'
@@ -496,8 +501,7 @@ class InstallerTest(unittest.TestCase):
         base = self.root / 'shared'
         skill = base / 'overdrive'
         for member in self.bundle_paths(PACKAGE.parent):
-            shutil.copytree(member, base / member.name,
-                            ignore=shutil.ignore_patterns('.git', '__pycache__', '*.pyc', '.DS_Store'))
+            self.copy_source_skill(member, base / member.name)
         before = self.package_files(skill)
 
         adopted = self.install('--local', '--dest', base, '--upgrade')

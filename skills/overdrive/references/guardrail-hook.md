@@ -2,30 +2,38 @@
 
 The hooks use one policy and one worktree state file across the supported harnesses. They check structured file changes in an opted-in local Git worktree.
 
+## Shared rules and project choice
+
+Apply the [shared skillset contract](../../spin/references/guardrails.md) whether hooks are enabled or not. Domain approvals, scope, TDD, current results and truthful completion remain required by their owning procedures. These adapters add pre-edit interception for covered tools; they do not replace those rules or establish universal coverage.
+
+Required interception is an explicit project choice. Initialization and installation do not enable it automatically. Preserve any standing required policy; reuse an existing setup authorization, and obtain the relevant owner decision before changing its scope or mode. Verify the actual editing session's loading/trust and observed enforcement separately from registration. A missing optional hook does not add a delivery gate; an unavailable required hook holds covered edits and their dependents.
+
+## Covered edit checks
+
 1. Test and production edits require a recorded human approval matching the current roadmap and plan.
-2. Editing, deleting, renaming, or replacing a test present at the start of the task requires an exact-path correction record citing the approved requirement and the conflict.
+2. Byte-preserving append-only coverage before the current attempt’s RED is allowed in supported structured edits. Rewriting, deleting, renaming, or replacing a starting test requires an exact-path correction record citing the approved requirement and conflict. Current RED witnesses remain immutable in both bytes and mode; a second RED cannot replace the witness in the same milestone attempt. Legacy append admission also requires the verified approved starting inventory; unbound legacy state retains protection. See [supported additions and semantic limits](../../overdrive-implement/references/recipes/test-first.md#test-first-implementation).
 3. Production edits require failing-test evidence for the current plan and matching hashes for the tests that established the failure. Apply and run tests before submitting a separate production edit.
 4. In required mode, schema 3 and later require the verified Blueprint before covered edits and the approved assertion failure before production edits.
 
 ## Project instructions
 
-See [the setup guide](../../overdrive-wizard/references/guardrail-setup.md#project-instructions).
+See [the setup guide](../../spin-wizard/references/guardrail-setup.md#project-instructions).
 
 ## Register in your harness
 
-See [the setup guide](../../overdrive-wizard/references/guardrail-setup.md#register-in-your-harness).
+See [the setup guide](../../spin-wizard/references/guardrail-setup.md#register-in-your-harness).
 
 ## Verify the setup
 
-See [the setup guide](../../overdrive-wizard/references/guardrail-setup.md#verify-the-setup).
+See [the setup guide](../../spin-wizard/references/guardrail-setup.md#verify-the-setup).
 
 ## Remove a registration
 
-See [the setup guide](../../overdrive-wizard/references/guardrail-setup.md#remove-a-registration).
+See [the setup guide](../../spin-wizard/references/guardrail-setup.md#remove-a-registration).
 
 ## Opt in for one worktree
 
-For new enforced worktrees, register and trust the adapter, then save `.overdrive/guardrail-policy.json` with the worktree's test and production patterns.
+For new enforced worktrees, register and trust the adapter, then save `.hamon/config/guardrail-policy.json` with the worktree's test and production patterns.
 
 ```json
 {
@@ -35,7 +43,7 @@ For new enforced worktrees, register and trust the adapter, then save `.overdriv
 }
 ```
 
-After plan approval, use the [activation and release commands](../../overdrive-implement/references/implementation-evidence.md#required-guardrail-mode). A required idle worktree blocks covered edits. Keep the generated active `.overdrive/guardrail.json` out of Git.
+After plan approval, use the [activation and release commands](../../overdrive-implement/references/implementation-evidence.md#required-guardrail-mode). A required idle worktree blocks covered edits. Keep the generated active `.hamon/runtime/guardrail.json` out of Git.
 
 ### Older opt-in state
 

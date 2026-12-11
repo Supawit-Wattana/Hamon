@@ -1,6 +1,15 @@
+import {workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
+import {activeMilestoneTasks,milestoneRecords} from './milestone-ownership.mjs';
+import {readLegacyAdoption} from './milestone-adoption.mjs';
+import {blockingDecisionForTask,legacyRoadmapHold} from './decision-triage.mjs';
+import {readCommunicationEvidence,communicationSummary} from './communication-review.mjs';
+import {taskCommunicationState} from './communication-state.mjs';
+import {verifyRequirementsBinding} from './requirements-evidence.mjs';
+
 import { execFileSync } from 'node:child_process';
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import {directories} from './render-review.mjs';
 import { fileURLToPath } from 'node:url';
 import {
   assertText, candidate, capture, checkApprovals, git, gitBase, GIT_INVENTORY_FORMAT, proof,
@@ -11,20 +20,20 @@ import { writeHandoffReport } from './handoff-report.mjs';
 import { verifyQualityEvidence, verifyRedResult, verifyTestIntegrity } from './quality-evidence.mjs';
 import { pendingRecurrence } from './recurrence.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
-import { frozenReviewItem, readWorkspaceReview, requireReviewItems, workspaceReviewPath } from './review-page.mjs';
+import { frozenReviewItem, readWorkspaceReview, inspectReviewItems, auditOperation, workspaceReviewPath } from './review-page.mjs';
 import { governingRoadmap, readAcceptedRoadmaps, readRoadmapDraft, readWorkflowRecords, roadmapGroup, sameRoadmap,
   saveRoadmapAcceptance, verifyRoadmapAcceptance, verifyRoadmapProgression } from './roadmap-state.mjs';
 import { checkpointHold, checkpointInputs, currentTaskCheckpoint, isUnfinished, readContextDispatch,
   saveTaskCheckpoint, taskCheckpoint, taskCheckpoints } from './task-checkpoint.mjs';
 import { inspectCodexRegistration } from './wizard-hooks.mjs';
 
-const policyPath = '.overdrive/guardrail-policy.json';
-const statePath = '.overdrive/guardrail.json';
+const policyPath = '.hamon/config/guardrail-policy.json';
+const statePath = '.hamon/runtime/guardrail.json';
 export { workspaceReviewPath } from './review-page.mjs';
 
 function optional(root, path, read) {
   try {
-    lstatSync(join(root, path));
+    lstatSync(workspaceJoin(root, path));
   } catch (error) {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -50,7 +59,7 @@ function requireCheckpointBinding(root, record, workflow, checkpoint) {
       throw new Error('The current checkpoint requires an approved plan for roadmap ' + roadmap.id);
     }
   }
-  if (checkpoint?.workflow && workflow !== checkpoint.workflow) {
+  if (checkpoint?.workflow && canonicalWorkspacePath(workflow) !== canonicalWorkspacePath(checkpoint.workflow)) {
     throw new Error('Use the workflow receipt in the current checkpoint: ' + checkpoint.workflow);
   }
 }
@@ -63,7 +72,13 @@ function requireDelivery(checkpoint, operation) {
   if (checkpoint?.stage === 'grind') throw new Error('Finish Grind and enter Plan before live delivery');
 }
 
+function requireCommunication(root,record,checkpoint){
+ const communication=taskCommunicationState(root,{...checkpoint,id:record.task,requirements:record.plan.requirements});
+ if(communication.issues.length||communication.holds.length)throw new Error(communication.issues.join('; ')||'Unresolved Spin exchange blocks delivery');
+ if(record.plan.requirements&&(checkpoint?.schemaVersion!==4||!isDeepStrictEqual(checkpoint.requirements,record.plan.requirements)))throw new Error('Current checkpoint needs the exact requirements binding in schemaVersion 4');
+}
 export function checkedApproval(root, record, {lineage = new Set(), workflow, checkpoint, inspectHold = false} = {}) {
+  if(workflow!==undefined&&readLegacyAdoption(root,record.task))throw new Error('Legacy work was transferred to a milestone');
   const approved = checkApprovals(root, record, {live: workflow !== undefined});
   if (workflow !== undefined) {
     checkpoint ??= currentTaskCheckpoint(root, approved.task);
@@ -72,7 +87,10 @@ export function checkedApproval(root, record, {lineage = new Set(), workflow, ch
     if (approved.roadmapModel.promotes && (!checkpoint?.stage || ['groom', 'grind'].includes(checkpoint.stage))) {
       throw new Error('Finish Grind and bind the promoted roadmap in Plan before live delivery');
     }
-    if (!inspectHold) requireDelivery(checkpoint);
+    if (!inspectHold) {
+      requireDelivery(checkpoint);
+      requireCommunication(root, record, checkpoint);
+    }
   } else {
     verifyRoadmapProgression(root, {model: approved.roadmapModel, roadmap: record.roadmap});
   }
@@ -99,8 +117,8 @@ export function checkedCandidate(root, record, view, revision, approvalOptions) 
   return candidate(root, record.inventory, view, {revision, adoptPreexisting: record.plan.adoptPreexisting});
 }
 
-export function requirePlanReview(root, record, approved, workflow) {
-  if (!(record.schemaVersion >= 5)) return;
+export function inspectPlanReview(root, record, approved, workflow) {
+  if (!(record.schemaVersion >= 5)) return {auditWarnings: []};
   const items = [
     {tab: 'plan', label: 'Plan revision', fields: {id: workflow, task: approved.task,
       body: reviewedPlanDocument(root, approved.task, record.plan),
@@ -112,20 +130,38 @@ export function requirePlanReview(root, record, approved, workflow) {
     items.push(frozenReviewItem('architecture', 'Blueprint', record.architecture.implementation,
       {phase: 'implementation', workflow}));
   }
-  requireReviewItems(root, ...items);
+  return inspectReviewItems(root, ...items);
 }
 
-function requireCandidateReview(root, record, workflow, digest) {
-  return requireReviewItems(root, frozenReviewItem('architecture', 'candidate Architecture revision',
+function inspectCandidateReview(root, record, workflow, digest) {
+  return inspectReviewItems(root, frozenReviewItem('architecture', 'candidate Architecture revision',
     record.architecture.candidate, {workflow, qualityCandidate: digest}));
 }
 
+// Compatibility for callers of the former projection gate.
+export const requirePlanReview = inspectPlanReview;
+const auditFields = warnings => warnings?.length ? {auditWarnings: [...new Set(warnings)]} : {};
+async function handoffReportAudit(root, task, record, evidence) {
+  const {value, auditWarnings} = await auditOperation('Local handoff audit summary',
+    () => writeHandoffReport(root, task, record, evidence));
+  return {...(value ? {handoffReport: value} : {}), ...auditFields(auditWarnings)};
+}
+
 function activeGuardrailMatches(active, approved, workflow) {
-  return active?.task === approved.task && active.baseline === approved.base && active.approval?.record === workflow &&
+  return active?.task === approved.task && active.baseline === approved.base && canonicalWorkspacePath(active.approval?.record) === canonicalWorkspacePath(workflow) &&
     active.approval.planSha256 === approved.planSha256 && active.approval.termsSha256 === approved.termsSha256;
 }
 
 export function quality(root, record, receipts, view = 'worktree', revision, options = {}) {
+  return assessQuality(root,record,receipts,view,revision,options,true);
+}
+// Eligibility for the named human decision is deliberately not a passing final gate.
+export function qualityDecisionReadiness(root, record, receipts, view = 'worktree', revision, options = {}) {
+  const result=assessQuality(root,record,receipts,view,revision,options,false);
+  return {eligible:true,candidate:result.candidate,view:result.view};
+}
+
+function assessQuality(root, record, receipts, view = 'worktree', revision, options = {}, requireHumanDecision = true) {
   const {workflow, qualityDecision, findings, lineage, handoff, preCommit, reviewChecksPath} = options;
   const endpoint = record.plan?.endpointKind ?? 'worktree';
   if (endpoint !== 'worktree' && view === 'worktree') {
@@ -154,12 +190,12 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
     throw new Error('Quality changes requested for the current candidate');
   }
   let findingProof = findings;
-  const matchingCheckpoint = checkpoint?.workflow && checkpoint.workflow === workflow &&
+  const matchingCheckpoint = checkpoint?.workflow && canonicalWorkspacePath(checkpoint.workflow) === canonicalWorkspacePath(workflow) &&
     (!handoff || checkpoint.candidate === current.digest || (view === 'worktree' && checkpoint.candidate === undefined));
-  if (!handoff) requireDelivery(checkpoint, 'quality');
+  if (!handoff) {requireDelivery(checkpoint, 'quality');if(workflow)requireCommunication(root,record,checkpoint);}
   if (matchingCheckpoint) {
     if (checkpoint.findings) {
-      if (handoff && (findings?.path !== checkpoint.findings.path || findings.sha256 !== checkpoint.findings.sha256)) {
+      if (handoff && (canonicalWorkspacePath(findings?.path) !== canonicalWorkspacePath(checkpoint.findings.path) || findings.sha256 !== checkpoint.findings.sha256)) {
         throw new Error('Missing or stale candidate findings proof in the handoff');
       }
       findingProof = checkpoint.findings;
@@ -167,28 +203,31 @@ export function quality(root, record, receipts, view = 'worktree', revision, opt
   }
   if (findingProof) verifyFindings(root, findingProof, context);
   else if (record.schemaVersion >= 4) throw new Error('Missing candidate findings proof');
-  if (!pendingFinalChecks.length && record.schemaVersion >= 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
+  if (requireHumanDecision && !pendingFinalChecks.length && record.schemaVersion >= 3 && record.quality.decisionBy && !(handoff ? saved : latest || saved)) {
     throw new Error('Missing approved Quality decision for the current candidate');
   }
+  const auditWarnings = [];
   if (reviewChecksPath !== undefined && record.schemaVersion >= 5) {
-    const page = requireCandidateReview(root, record, workflow, current.digest);
+    const audit = inspectCandidateReview(root, record, workflow, current.digest);
+    auditWarnings.push(...audit.auditWarnings);
     const checkpointChecks = checkpoint?.checks ?? workflow.replace(/\.json$/, '-checks.json');
-    if (checkpoint?.candidate !== current.digest ||
-        checkpointChecks !== reviewChecksPath ||
-        page.checkpointInputs?.[record.task] !== checkpointInputs(root, checkpoint).digest) {
-      throw new Error('Review UI is stale for the candidate checkpoint. Record the exact candidate and checks receipt, refresh ' +
-        workspaceReviewPath + ', and reopen the Architecture revision.');
+    if (checkpoint?.candidate !== current.digest || canonicalWorkspacePath(checkpointChecks) !== canonicalWorkspacePath(reviewChecksPath)) {
+      throw new Error('Candidate checkpoint does not match the current candidate and checks receipt');
+    }
+    if (audit.page?.checkpointInputs?.[record.task] !== checkpointInputs(root, checkpoint).digest) {
+      auditWarnings.push('Review UI is stale for the candidate checkpoint. Refresh ' + workspaceReviewPath);
     }
   }
+
   if (preCommit) {
-    return {preCommit: true, candidate: result.candidate, view: result.view, pendingFinalChecks,
+    return {preCommit: true, candidate: result.candidate, view: result.view, pendingFinalChecks, ...auditFields(auditWarnings),
       ...(pendingFinalChecks.length && record.quality.decisionBy ? {finalDecisionBy: record.quality.decisionBy} : {})};
   }
-  return result;
+  return {...result, ...auditFields(auditWarnings)};
 }
 
 function checkpointDecision(root, context, checkpoint = currentTaskCheckpoint(root, context.record.task)) {
-  if (checkpoint?.workflow === context.workflow && checkpoint?.candidate === context.candidate &&
+  if (canonicalWorkspacePath(checkpoint?.workflow) === canonicalWorkspacePath(context.workflow) && checkpoint?.candidate === context.candidate &&
       checkpoint?.qualityDecision) {
     return verifyQualityDecision(root, checkpoint.qualityDecision, context);
   }
@@ -197,12 +236,12 @@ function checkpointDecision(root, context, checkpoint = currentTaskCheckpoint(ro
 function implementationExit(root, record, workflow, evidencePath) {
   const approved = checkedApproval(root, record, {workflow});
   if (record.schemaVersion >= 3) verifyArchitecture(root, record, workflow, 'implementation');
-  requirePlanReview(root, record, approved, workflow);
+  const audit = inspectPlanReview(root, record, approved, workflow);
   const current = candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   const checks = approved.implementationChecks ?? [];
   const receipts = checks.length && evidencePath ? repoJson(root, evidencePath) : [];
   return {...verifyCandidateQuality(root, record, current, receipts,
-    {view: 'worktree', checks, metrics: approved.metrics}), checks};
+    {view: 'worktree', checks, metrics: approved.metrics}), checks, ...auditFields(audit.auditWarnings)};
 }
 
 function verifyCandidateQuality(root, record, current, receipts, {view, revision, checks, metrics}) {
@@ -339,11 +378,11 @@ export function checkpointHandoff(root, checkpoint, {inspectEarly = false} = {})
   try {
     if (!path) throw new Error('Missing handoff receipt reference');
     const receipt = optional(root, path, repoJson);
-    if (!expected && (!receipt || receipt.workflow !== checkpoint.workflow || receipt.candidate !== checkpoint.candidate)) {
+    if (!expected && (!receipt || canonicalWorkspacePath(receipt.workflow) !== canonicalWorkspacePath(checkpoint.workflow) || receipt.candidate !== checkpoint.candidate)) {
       return undefined;
     }
     if (!receipt && checkpoint.stage !== 'done') return {state: 'pending', path};
-    if (!receipt || receipt.workflow !== checkpoint.workflow ||
+    if (!receipt || canonicalWorkspacePath(receipt.workflow) !== canonicalWorkspacePath(checkpoint.workflow) ||
         (checkpoint.candidate && receipt.candidate !== checkpoint.candidate) ||
         (checkpoint.commit && receipt.commit !== checkpoint.commit)) {
       throw new Error('Handoff receipt is missing or does not match the checkpoint');
@@ -372,7 +411,7 @@ function preserveCheckpointSources(root, previous, next, updated, draftSource) {
     try { sources.push(JSON.parse(verifyProof(root, reference)).source); }
     catch { /* Report an invalid governing proof through the corresponding gate. */ }
   }
-  for (const source of sources.filter(item => item?.path === next.path)) {
+  for (const source of sources.filter(item => canonicalWorkspacePath(item?.path) === canonicalWorkspacePath(next.path))) {
     try { verifyProof(root, source); } catch { continue; }
     if (sourceDigest(updated, source.begin, source.end) !== source.sha256) {
       if (source === draftSource) throw new Error('Checkpoint write would change the frozen working roadmap source. Use section markers around the roadmap');
@@ -382,6 +421,21 @@ function preserveCheckpointSources(root, previous, next, updated, draftSource) {
 }
 
 async function verifyCheckpointUpdate(root, previous, next, promotions, updated) {
+  if (next.requirements) verifyRequirementsBinding(root, next.requirements);
+  if (next.roadmap) {
+    const accepted = verifyRoadmapAcceptance(root, next.roadmap);
+    if (accepted.model.requirements && (next.schemaVersion !== 4 || !isDeepStrictEqual(next.requirements, accepted.model.requirements))) throw new Error('Handoff roadmap requires matching schema 4 checkpoint requirements');
+  }
+  if (next.workflow) {
+    const record = repoJson(root, next.workflow);
+    if (record.plan?.requirements && !isDeepStrictEqual(next.requirements, record.plan.requirements)) throw new Error('Checkpoint requirements must match its exact workflow');
+  }
+  if (next.schemaVersion === 4 && !next.closure) {
+    const communication = taskCommunicationState(root, next);
+    if ((communication.holds.length || communication.issues.length) && !['blocked', 'paused'].includes(next.status)) throw new Error('Record the unresolved Spin hold before continuing: ' + communication.issues.join('; '));
+    if (communication.holds.some(ref => !next.spinHolds.some(saved => isDeepStrictEqual(saved, ref)))) throw new Error('Checkpoint must retain every effective Spin hold');
+  }
+
   const draft = !next.closure && next.roadmapDraft ? readRoadmapDraft(root, next.roadmapDraft) : undefined;
   preserveCheckpointSources(root, previous, next, updated, draft?.roadmap.source);
   if (next.closure) return;
@@ -404,14 +458,14 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
       if (group !== boundRoadmap.group) throw new Error('Keep Grind in the current roadmap stream');
       const promotes = boundRoadmap.model.promotes;
       if (promotes) {
-        const refined = promotes.path.endsWith('/index.html') ? readRoadmapDraft(root, promotes) : verifyRoadmapAcceptance(root, promotes);
+        const refined = canonicalWorkspacePath(promotes.path).endsWith('/index.html') ? readRoadmapDraft(root, promotes) : verifyRoadmapAcceptance(root, promotes);
         const bound = prior?.roadmap.artifact ?? previous.roadmapDraft;
-        if (bound.path !== refined.roadmap.artifact.path || bound.sha256 !== refined.roadmap.artifact.sha256) {
+        if (canonicalWorkspacePath(bound.path) !== canonicalWorkspacePath(refined.roadmap.artifact.path) || bound.sha256 !== refined.roadmap.artifact.sha256) {
           throw new Error('Bind the exact refined paper-only revision at Grind before binding its delivery promotion');
         }
       }
     }
-    if (boundRoadmap.model.refinement && boundRoadmap.model.decisions.some(decision => decision.tasks.length) &&
+    if (boundRoadmap.model.refinement && (legacyRoadmapHold(boundRoadmap.model) || blockingDecisionForTask(boundRoadmap.model, next.id)) &&
         (next.status !== 'paused' || next.recovery?.stage !== 'groom')) {
       throw new Error('Pause Grind with Groom as recovery for card-readiness decisions');
     }
@@ -432,7 +486,7 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
     const blocker = roadmapTaskBlocker(accepted.model, task);
     if (blocker) throw new Error(blocker);
   }
-  const bindsWorkflow = next.workflow && (next.workflow !== previous.workflow ||
+  const bindsWorkflow = next.workflow && (canonicalWorkspacePath(next.workflow) !== canonicalWorkspacePath(previous.workflow) ||
     next.roadmap?.sha256 !== previous.roadmap?.sha256 || (checkpointHold(previous) && !checkpointHold(next)));
   if (next.stage === 'done') {
     if (previous.stage === 'handoff' && (next.candidate !== previous.candidate || next.commit !== previous.commit)) {
@@ -442,9 +496,9 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
     if (handoff?.state !== 'verified' || handoff.candidate !== next.candidate) {
       throw new Error('Verified current handoff required: ' + (handoff?.reason ?? 'missing or mismatched receipt'));
     }
-    if (next.path.endsWith('.json')) {
+    if (canonicalWorkspacePath(next.path).endsWith('.json')) {
       const record = repoJson(root, next.workflow);
-      return {handoffReport: await writeHandoffReport(root, next, record, {approved: checkApprovals(root, record), handoff})};
+      return handoffReportAudit(root, next, record, {approved: checkApprovals(root, record), handoff});
     }
     return;
   }
@@ -454,15 +508,15 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
   const record = repoJson(root, next.workflow);
   if (record.task !== next.id) throw new Error('Workflow receipt belongs to a different task');
   const approved = checkedApproval(root, record, {workflow: next.workflow, checkpoint: next, inspectHold: true});
-  requirePlanReview(root, record, approved, next.workflow);
-  if (!advances) return;
+  const auditWarnings = [...inspectPlanReview(root, record, approved, next.workflow).auditWarnings];
+  if (!advances) return auditFields(auditWarnings);
   if (next.stage === 'implementation') {
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
     if (previous.stage === 'plan' && optional(root, policyPath, readPolicy)?.required &&
         !activeGuardrailMatches(optional(root, statePath, repoJson), approved, next.workflow)) {
       throw new Error('Activate the required guardrail with the exact approved plan before entering Implementation');
     }
-    return;
+    return auditFields(auditWarnings);
   }
   const path = next.checks ?? next.workflow.replace(/\.json$/, '-checks.json');
   const worktreeEndpoint = (record.plan.endpointKind ?? 'worktree') === 'worktree';
@@ -474,14 +528,16 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
       next.commit ? 'commit' : worktreeEndpoint ? 'worktree' : 'index', next.commit,
       {workflow: next.workflow, preCommit: !worktreeEndpoint, reviewChecksPath: path}) :
     implementationExit(root, record, next.workflow, path);
+  auditWarnings.push(...(current.auditWarnings ?? []));
   if (next.candidate !== current.candidate) throw new Error('Save the exact verified candidate before advancing');
-  if (next.stage === 'handoff' && next.path.endsWith('.json')) {
-    return {handoffReport: await writeHandoffReport(root, next, record, {approved, pendingChecks: current.pendingFinalChecks,
-      finalDecisionBy: current.finalDecisionBy})};
+  if (next.stage === 'handoff' && canonicalWorkspacePath(next.path).endsWith('.json')) {
+    const report = await handoffReportAudit(root, next, record, {approved, pendingChecks: current.pendingFinalChecks,
+      finalDecisionBy: current.finalDecisionBy});
+    return {...report, ...auditFields([...auditWarnings, ...(report.auditWarnings ?? [])])};
   }
   if (['review', 'quality'].includes(next.stage)) {
     if (record.schemaVersion >= 3) verifyArchitecture(root, record, next.workflow, 'candidate', {digest: current.candidate});
-    if (record.schemaVersion >= 5) requireCandidateReview(root, record, next.workflow, current.candidate);
+    if (record.schemaVersion >= 5) auditWarnings.push(...inspectCandidateReview(root, record, next.workflow, current.candidate).auditWarnings);
   }
   if (next.stage === 'quality') {
     const context = {record, workflow: next.workflow, candidate: next.candidate};
@@ -492,6 +548,7 @@ async function verifyCheckpointUpdate(root, previous, next, promotions, updated)
       verifyFindings(root, next.findings, context);
     }
   }
+  return auditFields(auditWarnings);
 }
 
 export function checkpointConsistency(root, checkpoint, inputs) {
@@ -501,7 +558,7 @@ export function checkpointConsistency(root, checkpoint, inputs) {
   if (handoff?.state === 'verified' && checkpoint.stage !== 'done') {
     issues.push({kind: 'checkpoint', path: checkpoint.path, evidence: handoff.path, owner,
       message: 'The verified handoff is ahead of the saved checkpoint. Reconcile the checkpoint with the receipt.'});
-  } else if (handoff?.state === 'unverified' && !issues.some(issue => issue.path === handoff.path)) {
+  } else if (handoff?.state === 'unverified' && !issues.some(issue => canonicalWorkspacePath(issue.path) === canonicalWorkspacePath(handoff.path))) {
     issues.push({kind: 'evidence', path: handoff.path ?? checkpoint.path, owner,
       message: 'Handoff could not be verified. ' + handoff.reason});
   }
@@ -520,17 +577,16 @@ function reviewSync(root, task, digest) {
   }
 }
 
-function guardrailState(root, path, record, action) {
+async function guardrailState(root, path, record, action) {
   const policy = readPolicy(root, policyPath);
   if (!policy.required) throw new Error('Required guardrail policy is not enabled for this worktree');
   const approved = action === 'activate' ? checkedApproval(root, record, {workflow: path}) : null;
+  const auditWarnings = approved ? inspectPlanReview(root, record, approved, path).auditWarnings : [];
   if (approved) {
-    requirePlanReview(root, record, approved, path);
     candidate(root, record.inventory, 'worktree', {adoptPreexisting: record.plan.adoptPreexisting});
   }
-  const destination = join(root, statePath);
-  const scratch = join(root, '.overdrive', 'scratch');
-  mkdirSync(scratch, {recursive: true});
+  const destination = workspaceJoin(root, statePath);
+  const scratch = await directories(root, workspaceLockFolder(root), true);
   if (!lstatSync(scratch).isDirectory()) throw new Error('Overdrive scratch must be a worktree-local directory');
   const lock = join(scratch, 'guardrail-lock');
   try {
@@ -540,9 +596,12 @@ function guardrailState(root, path, record, action) {
     throw error;
   }
   try {
+    assertStorageWritable(root);
+    await directories(root, dirname(statePath), true);
+    if(action==='activate'&&activeMilestoneTasks(root).length)throw new Error('A milestone execution task owns this worktree');
     const current = optional(root, statePath, repoJson);
     if (current) {
-      if (current.task !== record.task || current.approval?.record !== path) {
+      if (current.task !== record.task || canonicalWorkspacePath(current.approval?.record) !== canonicalWorkspacePath(path)) {
         throw new Error('Another task owns the active guardrail state');
       }
       if (action === 'release') {
@@ -553,7 +612,7 @@ function guardrailState(root, path, record, action) {
           current.baseline !== record.inventory.base) {
         throw new Error('Active guardrail state is stale. Release it before reactivation.');
       }
-      return current;
+      return {...current, ...auditFields(auditWarnings)};
     }
     if (action === 'release') return {released: null};
     const red = record.red;
@@ -570,7 +629,7 @@ function guardrailState(root, path, record, action) {
     const staged = join(temporary, 'guardrail.json');
     writeFileSync(staged, JSON.stringify(state, null, 2) + '\n', {mode: 0o600});
     linkSync(staged, destination);
-    return state;
+    return {...state, ...auditFields(auditWarnings)};
   } finally {
     rmSync(lock, {recursive: true});
   }
@@ -608,7 +667,8 @@ async function status(trust, legacyTrust) {
     root, git: base === undefined ? 'missing-worktree' : base === null ? 'first-commit' : 'ready', base: base ?? null,
     implementationMap: hasMapBuilder ? 'ready' : 'missing', blockers,
     guardrail: {required: policy?.required ?? false, task: state?.task ?? null,
-      state: state?.approval ? 'active' : policy?.required ? 'required-idle' : state ? 'idle' : 'absent',
+      unitKind:state?.unitKind??'legacy-task',milestoneId:state?.milestoneId,executionTask:state?.taskId,epoch:state?.epoch,
+      state: state?.approval||state?.unitKind==='milestone' ? 'active' : policy?.required ? 'required-idle' : state ? 'idle' : 'absent',
       trust: observed, codexRegistered: codexRegistration === 'matching', codexRegistration, python,
       testPatterns: policy?.test_patterns ?? state?.test_patterns ?? [],
       productionPatterns: policy?.production_patterns ?? state?.production_patterns ?? []},
@@ -619,7 +679,7 @@ const excerpt = value => value?.length > 240 ? value.slice(0, 237) + '...' : val
 
 async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, warnings) {
   const records = await readWorkflowRecords(root, warnings);
-  const accepted = await readAcceptedRoadmaps(root, records, warnings);
+  const accepted = new Map([...(await readAcceptedRoadmaps(root, records, warnings))].filter(([,road])=>road.model.kind!=='milestone-roadmap'));
   const governing = governingRoadmap(root, accepted, records, {
     task, acceptance: checkpoint?.roadmap, workflow: checkpoint?.workflow ?? activeWorkflow,
   }, warnings);
@@ -629,7 +689,7 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
   const earlier = new Set();
   const prerequisiteIds = new Set(governing.nodes.flatMap(task => task.dependencies));
   for (const receipt of records.values()) {
-    const approved = records.get(receipt?.workflow);
+    const approved = records.get(canonicalWorkspacePath(receipt?.workflow));
     if (!receipt?.candidate || !receipt.checks || !approved?.task) continue;
     const current = sameRoadmap(approved.roadmap, governing.roadmap);
     if (!current && !prerequisiteIds.has(approved.task)) continue;
@@ -649,7 +709,7 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
     }
     if (task.status !== 'ready' || roadmapTaskBlocker(governing.model, task)) continue;
     const unmet = task.dependencies.filter(id => !completed.has(id));
-    const plan = records.get(saved?.workflow);
+    const plan = records.get(canonicalWorkspacePath(saved?.workflow));
     if (unmet.length && plan?.task === task.id && sameRoadmap(plan.roadmap, governing.roadmap)) {
       try {
         checkedApproval(root, plan);
@@ -658,7 +718,8 @@ async function readyTasks(root, checkpoints, task, checkpoint, activeWorkflow, w
     }
     const prior = unmet.filter(id => earlier.has(id));
     const missing = unmet.filter(id => !earlier.has(id));
-    if (!unmet.length && !saved) queue.ready.push(task.id);
+    const communication=taskCommunicationState(root,{...saved,id:task.id,requirements:governing.model.requirements,requirementLinks:task.requirementLinks});
+    if (!unmet.length && !saved && !communication.holds.length && !communication.issues.length) queue.ready.push(task.id);
     if (prior.length) queue.carryForward.push({task: task.id, prerequisites: prior});
     if (missing.length) queue.unmetPrerequisites.push({task: task.id, prerequisites: missing});
   }
@@ -752,21 +813,29 @@ function compactCheckpoint(summary) {
 
 async function checkpointSummary(id, compact = false) {
   const {root, base} = workspaceGit();
+  if(id!==undefined){const adoption=readLegacyAdoption(root,id);if(adoption){const {readMilestone}=await import('./milestone-execution.mjs');const view=readMilestone(root,adoption.milestoneId);return {root,transferred:{legacyTask:id,milestoneId:adoption.milestoneId},milestone:compact?{state:view.stateProof,stage:view.state.stage,status:view.state.status,eligibility:view.eligibility,next:view.next}:view};}}
   const warnings = [];
   const summary = {root, gitBase: base, ...await pendingRecurrence(root, warnings)};
   let active;
   try { active = optional(root, statePath, repoJson); }
   catch { warnings.push('Unreadable active guardrail: ' + statePath); }
+  const milestones=milestoneRecords(root).filter(state=>state.stage!=='done');
+  if(id===undefined){
+    const legacy=await taskCheckpoints(root,[]),unfinishedLegacy=[...legacy.values()].filter(task=>!readLegacyAdoption(root,task.id)&&isUnfinished(task,checkpointHandoff(root,task)));
+    const selected=active?.unitKind==='milestone'?active.milestoneId:!active?.task&&!unfinishedLegacy.length&&milestones.length===1?milestones[0].milestoneId:undefined;
+    if(selected){const {milestoneCommand}=await import('./milestone-cli.mjs');return {...summary,unitKind:'milestone',milestone:await milestoneCommand(root,['inspect',selected,...(compact?['--compact']:[])])};}
+    if(milestones.length){summary.milestones=milestones.map(state=>({unitKind:'milestone',milestoneId:state.milestoneId,stage:state.stage,status:state.status,next:state.next}));summary.needsSelection=!active?.task;}
+  }
   let saved;
   if (id !== undefined) {
     saved = await taskCheckpoint(root, id, warnings);
   } else {
     const checkpoints = await taskCheckpoints(root, warnings);
     const tasks = [...checkpoints.values()];
-    const unfinished = tasks.filter(task => isUnfinished(task, checkpointHandoff(root, task)));
+    const unfinished = tasks.filter(task => !readLegacyAdoption(root,task.id)&&isUnfinished(task, checkpointHandoff(root, task)));
     const actionable = unfinished.filter(task => task.stage !== 'done');
     const activeTask = checkpoints.get(active?.task)?.closure ? undefined : active?.task;
-    const selected = activeTask || (actionable.length === 1 ? actionable[0].id : undefined);
+    const selected = activeTask || (!milestones.length&&actionable.length === 1 ? actionable[0].id : undefined);
     if (active?.task && !checkpoints.get(active.task)?.stage) warnings.push('Active guardrail has no readable task checkpoint.');
     saved = checkpoints.get(selected);
     summary.unfinished = unfinished.map(task => task.id).sort().slice(0, 20);
@@ -782,6 +851,8 @@ async function checkpointSummary(id, compact = false) {
       summary[key + 'Count'] = list.length;
     }
   }
+  const communication = await readCommunicationEvidence(root, warnings);
+  if (communication.requirements.length || communication.exchanges.length) summary.communication = communicationSummary(communication);
   summary.warningCount = warnings.length;
   summary.warnings = warnings.sort().slice(0, 10);
   summary.task = saved ? {
@@ -791,6 +862,7 @@ async function checkpointSummary(id, compact = false) {
     contextSources: saved.contextSources,
     ...(saved.stage ? {deliveryHold: checkpointHold(saved)} : {}),
     workflow: saved.workflow, checks: saved.checks, candidate: saved.candidate, roadmap: saved.roadmap,
+    requirements: saved.requirements, spinHolds: saved.spinHolds,
     roadmapDraft: saved.roadmapDraft, findings: saved.findings,
     handoff: saved.handoff, commit: saved.commit, issue: saved.issue,
   } : null;
@@ -865,6 +937,7 @@ export function saveWorkflowCheckpoint(root, task, request, options) {
 }
 
 async function main([command, ...args]) {
+  if(command==='milestone'){const {milestoneCommand}=await import('./milestone-cli.mjs');return milestoneCommand(worktree(),args);}
   if (command === 'status' && args.length <= 2) return status(...args);
   if (command === 'checkpoint') {
     const compact = args.at(-1) === '--compact';
@@ -882,8 +955,8 @@ async function main([command, ...args]) {
     const {root} = workspaceGit();
     const result = await saveRoadmapAcceptance(root, args[0], repoJson(root, args[1]));
     const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
-    await refreshWorkspaceReview(root);
-    return result;
+    const audit = await auditOperation('Automatic Review audit refresh', () => refreshWorkspaceReview(root));
+    return {...result, ...auditFields([...(result.auditWarnings ?? []), ...(audit.auditWarnings ?? [])])};
   }
   if (command === 'plan-approve' && args.length === 2) {
     const {recordPlanApproval} = await import('./review-records.mjs');
@@ -902,14 +975,22 @@ async function main([command, ...args]) {
     verifyRedResult(root, red, base, {normalized: schemaVersion >= 2, strict: schemaVersion >= 3, contract: testRed});
     return {verified: true};
   }
-  if (command === 'handoff' && args.length === 1) return checkHandoff(root, repoJson(root, args[0]));
+  if (command === 'handoff' && [1,2].includes(args.length)) {
+    const receipt=repoJson(root,args[0]);
+    if(args.length===2&&args[1]!=='--historical')throw new Error('Use handoff RECEIPT [--historical]');
+    if(args[1]!=='--historical'){
+      const record=repoJson(root,receipt.workflow);const checkpoint=currentTaskCheckpoint(root,record.task);
+      if(record.plan?.requirements&&checkpoint?.stage!=='done'&&!checkpoint?.closure){requireDelivery(checkpoint,'handoff');requireCheckpointBinding(root,record,receipt.workflow,checkpoint);requireCommunication(root,record,checkpoint);}
+    }
+    return {...checkHandoff(root,receipt),...(args[1]==='--historical'?{historical:true}:{})};
+  }
   const [path, evidence, view, revision] = args;
   if (!path) throw new Error('Supply the task evidence record path');
   const record = repoJson(root, path);
   if (command === 'terms' && args.length === 1) {
     const digest = reviewedTermsDigest(root, record);
-    if (record.schemaVersion !== 5 && record.plan.approval?.termsSha256 !== digest) {
-      throw new Error('Use workflow schemaVersion 5 for new or revised plan terms');
+    if (![5, 6].includes(record.schemaVersion) && record.plan.approval?.termsSha256 !== digest) {
+      throw new Error('Use workflow schemaVersion 5 for legacy or schemaVersion 6 for handoff-based new or revised plan terms');
     }
     return {sha256: digest};
   }
@@ -920,13 +1001,14 @@ async function main([command, ...args]) {
     await requireWritableWorkspace(root);
     const approved = checkedApproval(root, record, {workflow: path});
     if (approved.base !== gitBase(root)) throw new Error('Stale approval for the Git base');
+    const summary = {...approved, startingInventory: record.inventory};
     if (record.schemaVersion >= 3) {
       const implementationMap = record.architecture?.implementation !== undefined;
       if (implementationMap) verifyArchitecture(root, record, path, 'implementation');
-      requirePlanReview(root, record, approved, path);
-      return {...approved, implementationMap};
+      const audit = inspectPlanReview(root, record, approved, path);
+      return {...summary, implementationMap, ...auditFields(audit.auditWarnings)};
     }
-    return approved;
+    return summary;
   }
   if (command === 'candidate' && [1, 2, 3].includes(args.length)) {
     return checkedCandidate(root, record, evidence, view, {workflow: path});

@@ -5,7 +5,15 @@ description: Use when Overdrive presents a roadmap, task plan, system design, ar
 
 # Hamon Overdrive Review
 
-Use the active worktree’s `.overdrive/review/index.html`. Link the exact tab and revision. Select the mode from [command routing](../overdrive/references/commands.md#resolve-the-request) or the authorized calling stage. See the [tab guide](references/workspace-review.md#review-tabs).
+Apply the [shared guardrail contract](../spin/references/guardrails.md) across stages and skill switches. Read it once per working context and reuse it when already loaded.
+
+For delegated review use [shared Reviewer specializations](../spin/references/specialists.md#review-lenses). Technical review combines the applicable implementation, architecture, test, security and change lenses for an exact candidate. One worker can cover several lenses; separate substantial independent concerns when useful. Keep requirements intent review with Hamon. Findings contribute to existing Review/Quality rules without adding automatic approval gates.
+
+For milestone records, use [milestone candidate review](../overdrive/references/milestone-workflow.md#execute-tasks-through-the-plan). Review the complete milestone candidate and exact governing plan/task set; child completion alone never proves Quality. Keep legacy task evidence separate.
+
+Assess failed or incomplete checks using [verification flow](../overdrive/references/verification-flow.md). Verify actual execution, current bindings and applicable transition outcomes before a success claim; distinguish required result gaps from nonblocking audit failures.
+
+Own engineering assessment and review findings. [Spin Review](../spin-review/SKILL.md) owns the shared UI and its local presentation/decision transport. Use the active worktree’s `.hamon/review/index.html`. Link the exact tab and revision. Select the mode from [command routing](../overdrive/references/commands.md#resolve-the-request) or the authorized calling stage. See the [tab guide](../spin-review/references/workspace-review.md#review-tabs).
 
 ## Inspect saved evidence
 
@@ -19,7 +27,7 @@ Run the [refresh CLI](references/review-cli.md#refresh-the-review-page). It writ
 
 Use the calling stage's authorization and stopping point. At a gate decision, apply the [Review UI guardrails](../overdrive/references/review-cli.md#review-ui-guardrails). The calling stage owns the checkpoint, gate decisions, and Git actions.
 
-Use the recorder's exact saved path, including when it reuses a revision with no material changes. Keep decisions attached to the revision reviewed. [Revision rules](references/workspace-review.md#save-a-changed-revision)
+Use the recorder's exact saved path, including when it reuses a revision with no material changes. Keep decisions attached to the revision reviewed. [Revision rules](../spin-review/references/workspace-review.md#save-a-changed-revision)
 
 - **Grooming** presents the exact proposed roadmap, its Mermaid diagram, and the Approve and Quality rules. Follow [Roadmap Review](references/roadmap.md).
 - **Planning** presents the exact draft, its scope, and required checks in the [Plan tab](references/plan-review.md#plan-review).
@@ -35,7 +43,7 @@ Start with the saved revision and follow [Correct the Roadmap view](references/r
 
 Use the shared [outcome and next action](../overdrive/references/task-state.md#report-the-outcome).
 
-If a history reports **Needs reconciliation** for approval, report the warning and its owner during inspection or refresh. Use the [approval reconciliation procedure](references/workspace-review.md#reconcile-current-approval) only within authorized reconciliation.
+If a history reports **Needs reconciliation** for approval, report the warning and its owner during inspection or refresh. Use the [approval reconciliation procedure](../spin-review/references/workspace-review.md#reconcile-current-approval) only within authorized reconciliation.
 
 Use the [roadmap example](examples/roadmap-history.md) when you need a sample review page and its source records.
 

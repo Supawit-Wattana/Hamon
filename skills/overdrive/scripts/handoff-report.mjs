@@ -1,19 +1,20 @@
+import {storageRelative, workspaceJoin} from './workspace-paths.mjs';
 import { join } from 'node:path';
 import { git, reviewedPlanDocument } from './evidence.mjs';
 import { directories, directFile, writeReview } from './render-review.mjs';
 
-const directory = '.overdrive/review/handoff';
+const directory = '.hamon/review/handoff';
 const line = value => String(value).replace(/[\r\n]+/g, ' ').replace(/[\\`*_[\]<>]/g, '\\$&');
 
 export async function writeHandoffReport(root, task, record, {approved, pendingChecks = [], finalDecisionBy, handoff}) {
-  const path = `${directory}/${task.id}.md`;
+  const path = storageRelative(root, `${directory}/${task.id}.md`);
   try { git(root, 'check-ignore', '--quiet', '--', path); }
   catch (error) {
     if (error.status !== 1) throw error;
     throw new Error(`The local handoff report must be ignored by Git: ${path}. Check the workspace ignore rules.`);
   }
   await directories(root, directory, true);
-  await directFile(join(root, path));
+  await directFile(workspaceJoin(root, path));
   const {roadmap, plan, quality} = record;
   const checks = quality.checks.map(id => `- ${line(id)} — ${pendingChecks.includes(id) ? 'Pending hosted check' : 'Passed'}`);
   const content = [
@@ -33,6 +34,6 @@ export async function writeHandoffReport(root, task, record, {approved, pendingC
     ...(task.next ? ['', '## Next action', '', line(task.next), ...(task.owner ? [`Owner — ${line(task.owner)}`] : [])] : []),
     '',
   ];
-  await writeReview(join(root, path), content.join('\n'), {replace: true});
+  await writeReview(workspaceJoin(root, path), content.join('\n'), {replace: true});
   return path;
 }

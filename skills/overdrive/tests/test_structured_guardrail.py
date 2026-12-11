@@ -74,6 +74,10 @@ class StructuredGuardrailTest(unittest.TestCase):
         package = self.repo / '.agents' / 'skills' / 'overdrive' / 'hooks'
         package.mkdir(parents=True)
         shutil.copyfile(HOOK, package / HOOK.name)
+        resources = package.parent / 'scripts'
+        resources.mkdir()
+        shutil.copyfile(HOOK.parent.parent / 'scripts' / 'workspace-paths.json',
+                        resources / 'workspace-paths.json')
         config = json.loads(HOOK.with_name('claude-settings.json').read_text())
         group, = config['hooks']['PreToolUse']
         handler, = group['hooks']
@@ -102,6 +106,45 @@ class StructuredGuardrailTest(unittest.TestCase):
         self.assertEqual(self.run_hook('--paths', payload), {})
         self.save_state()
         self.assertIn('file path', self.run_hook('--paths', payload)['reason'])
+
+    def test_legacy_additions_cannot_use_unverified_originals(self):
+        self.state['preexisting_tests'] = ['tests/untracked.py']
+        self.save_state()
+        path = self.repo / 'tests/test_price.py'
+        for case in ('rewritten', 'mode', 'dirty', 'untracked'):
+            with self.subTest(case=case):
+                path.write_text('fixture\n')
+                path.chmod(0o644)
+                target = path
+                if case == 'rewritten':
+                    path.write_text('weakened existing assertion\n')
+                elif case == 'mode':
+                    path.chmod(0o755)
+                elif case == 'dirty':
+                    path.write_text('fixture\ninitially dirty setup\n')
+                else:
+                    target = self.repo / 'tests/untracked.py'
+                    target.write_text('untracked starting test\n')
+                event = self.claude_event('Write', file_path=str(target), content=target.read_text() + '# added case\n')
+                decision = self.run_hook('--claude', event)
+                self.assertEqual(decision.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
+
+    def test_bound_legacy_addition_preserves_approved_inventory_bytes_and_mode(self):
+        spec = importlib.util.spec_from_file_location('guardrail', HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        path = 'tests/test_price.py'
+        original = {'path': path, 'mode': '100644', 'sha256': hashlib.sha256(b'fixture\n').hexdigest()}
+        approved = {'startingInventory': {'base': self.state['baseline'], 'files': [original]}}
+        self.assertTrue(hook.verified_test_append(self.repo, self.state, approved, path))
+        file = self.repo / path
+        file.write_text('fixture\n# valid earlier append\n')
+        self.assertTrue(hook.verified_test_append(self.repo, self.state, approved, path))
+        file.chmod(0o755)
+        self.assertFalse(hook.verified_test_append(self.repo, self.state, approved, path))
+        file.chmod(0o644)
+        original['sha256'] = hashlib.sha256(file.read_bytes()).hexdigest()
+        self.assertFalse(hook.verified_test_append(self.repo, self.state, approved, path))
 
     def test_approved_new_task_requires_a_pre_edit_implementation_map(self):
         spec = importlib.util.spec_from_file_location('guardrail', HOOK)

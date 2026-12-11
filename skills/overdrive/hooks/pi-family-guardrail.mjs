@@ -41,7 +41,7 @@ export function registerGuardrail(pi, extractPaths) {
 
     try {
       const result = spawnSync('python3', [guardrail, '--paths'], {
-        input: JSON.stringify({ cwd: ctx.cwd, paths }),
+        input: JSON.stringify({ cwd: ctx.cwd, paths, proposal: {tool: event.toolName, input: event.input} }),
         encoding: 'utf8',
         timeout: 15_000,
         killSignal: 'SIGKILL',

@@ -1,14 +1,17 @@
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { repoPath, reviewJson } from './evidence.mjs';
+import {storageRelative,resolveStorageAbsolute,assertStorageWritable} from './workspace-paths.mjs';
 
 export { reviewJson } from './evidence.mjs';
 
 export async function directories(root, path, create = false) {
+  if(create)assertStorageWritable(root);
+  path=storageRelative(root,path);
   let current = root;
   for (const segment of repoPath(path).split('/')) {
     current = join(current, segment);
-    if (create) await mkdir(current).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    if (create) { assertStorageWritable(root); await mkdir(current).catch(error => { if (error.code !== 'EEXIST') throw error; }); }
     const stat = await lstat(current).catch(error => {
       if (!create && error.code === 'ENOENT') return null;
       throw error;
@@ -34,6 +37,7 @@ export async function evidenceEntries(root, path, warnings) {
 }
 
 export async function directFile(path) {
+  path=resolveStorageAbsolute(path);
   const stat = await lstat(path).catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -66,6 +70,7 @@ export async function renderReview(template, dataMarker, data, output) {
 }
 
 export async function writeReview(output, rendered, {replace = false, equivalent} = {}) {
+  output=resolveStorageAbsolute(output);
   const parent = dirname(output);
   await mkdir(parent, {recursive: true});
   const temporary = await mkdtemp(join(parent, '.review-'));
@@ -73,10 +78,12 @@ export async function writeReview(output, rendered, {replace = false, equivalent
     const file = join(temporary, 'index.html');
     await writeFile(file, rendered, 'utf8');
     if (replace) {
+      resolveStorageAbsolute(output);
       await rename(file, output);
       return 'Rendered';
     }
     try {
+      resolveStorageAbsolute(output);
       await link(file, output);
       return 'Rendered';
     } catch (error) {

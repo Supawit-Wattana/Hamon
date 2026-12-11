@@ -1,5 +1,7 @@
 # Groom a CSV date-range request
 
+Legacy task example. For new delivery, use the [milestone workflow](../../overdrive/references/milestone-workflow.md).
+
 ## Request
 
 ```text
@@ -27,3 +29,9 @@ flowchart LR
 ```
 
 The working snapshot is paper-only. Hand it to [Grind](../../overdrive-grind/examples/csv-date-range.md) for refinement. Ask for roadmap acceptance when the exact delivery revision is ready. [Grooming guide](../references/grooming.md)
+
+## Make a quality goal measurable
+
+If the owner adds “keep exports fast,” clarify the workload and what the user needs to happen within the target. For example, on staging with a fixed report fixture, submit 100 exports with up to five concurrent requests. Each export covers up to 10,000 matching rows. Measure elapsed time from submission until a complete CSV is available. An illustrative target is a 95th-percentile time of at most two seconds. Keep region and date selection covered by the existing correctness checks.
+
+Confirm the fixture, workload, target, and verifier with the owner before recording a Quality rule. Grind can then compare synchronous export with a background job against the same time-to-file measurement and document each option’s operational cost. [Quality Gate metrics](../../overdrive/references/roadmap-rules.md#quality-gate-metrics)

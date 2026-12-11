@@ -1,5 +1,7 @@
 # Roadmap readiness and gate rules
 
+Legacy task reference. For milestone records, use [milestone delivery](milestone-workflow.md). Choose the route by record type.
+
 ## Quality Gate metrics
 
 Tie each applicable Quality target to a requirement, criterion, or mandatory check. Specify a reproducible metric, unit or denominator, numeric comparison or range, verifier, and conditions. Include the baseline for changes or regressions, the decider, and the routes for failure and missing evidence.
@@ -22,7 +24,7 @@ During delivery, evaluate each applicable target at its enforcement point. Recor
 
 ## Roadmap Review
 
-Ask the owner to review the roadmap only when the exact frozen revision is ready for its next stage. For delivery, present the promotion that is ready to enter Plan once accepted. Verify the cards, scope, dependencies, gate rules, and endpoint, and resolve every open decision that affects card readiness. Use focused Grillme questions while working through open decisions. For explicitly requested paper-only work, offer review once the exact refined deliverable is complete.
+Ask the owner to review the roadmap only when the exact frozen revision is ready for its next stage. For delivery, present the promotion that is ready to enter Plan once accepted. Verify the cards, scope, dependencies, gate rules, and endpoint, and apply [priority-based open-decision triage](open-decisions.md). Preserve critical/high blocked cards and their dependent cards while independent ready cards proceed. Medium/low decisions remain visible without a hold. Historical untriaged records keep their prior readiness rules until reclassified through a new revision. Use focused Grillme questions while working through open decisions. For explicitly requested paper-only work, offer review once the exact refined deliverable is complete.
 
 Use [Overdrive Review](../../overdrive-review/SKILL.md#prepare-review-evidence) for the exact revision, including a single-task roadmap. Present the interactive snapshot alongside the roadmap, Mermaid diagram, and both gates. If the snapshot or proof fails, report the blocker and continue refinement before asking for review.
 

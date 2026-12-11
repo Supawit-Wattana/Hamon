@@ -14,6 +14,7 @@ import sys
 STATE_FILE = Path('.overdrive/guardrail.json')
 POLICY_FILE = Path('.overdrive/guardrail-policy.json')
 WORKFLOW = Path(__file__).resolve().parents[1] / 'scripts' / 'workflow.mjs'
+STORAGE_MAPPING = json.loads((WORKFLOW.parent / 'workspace-paths.json').read_text(encoding='utf-8'))
 FILE_HEADER = re.compile(r'^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$')
 GIT_OBJECT = re.compile(r'(?:[0-9a-f]{40}|[0-9a-f]{64})')
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -22,6 +23,33 @@ CLAUDE_PATH_FIELDS = {'Edit': 'file_path', 'Write': 'file_path', 'NotebookEdit':
 
 class Blocked(Exception):
     """A tool call cannot proceed under the current guardrail state."""
+
+
+def workspace_path(root, relative):
+    """Resolve workspace metadata with the same table as Node; fail closed."""
+    if (root / '.hamon-migration.json').exists() or (root / '.hamon-migration.json').is_symlink():
+        raise Blocked('Workspace migration is in progress; recover before editing')
+    current, legacy = root / '.hamon', root / '.overdrive'
+    if current.is_symlink() or legacy.is_symlink():
+        raise Blocked('Workspace roots must be direct directories')
+    if legacy.exists() and not legacy.is_dir():
+        raise Blocked('.overdrive must be a direct directory')
+    if current.exists() and legacy.exists():
+        raise Blocked('Both .hamon and .overdrive exist; reconcile the workspace conflict')
+    if current.exists():
+        if not current.is_dir():
+            raise Blocked('.hamon must be a direct directory')
+        marker = current / 'workspace.json'
+        try:
+            if marker.is_symlink() or json.loads(marker.read_text(encoding='utf-8')).get('schemaVersion') != 4:
+                raise ValueError('invalid layout')
+        except (OSError, ValueError, AttributeError) as error:
+            raise Blocked('Invalid canonical workspace marker') from error
+        name = relative.as_posix()
+        for old, new in sorted(STORAGE_MAPPING, key=lambda pair: -len(pair[0])):
+            if name == old or name.startswith(old + '/'):
+                return root / (new + name[len(old):])
+    return root / relative
 
 
 def git(cwd, *args):
@@ -43,7 +71,7 @@ def classify_paths(paths, patterns, preexisting=()):
 
 
 def required_policy(root):
-    path = root / POLICY_FILE
+    path = workspace_path(root, POLICY_FILE)
     if not path.exists() and not path.is_symlink():
         return None
     if path.resolve() != path:
@@ -59,7 +87,7 @@ def required_policy(root):
 
 
 def state_for(root):
-    path = root / STATE_FILE
+    path = workspace_path(root, STATE_FILE)
     if not path.exists() and not path.is_symlink():
         return None
     if path.resolve() != path:
@@ -119,7 +147,8 @@ def check_approval(state):
 
 
 def workflow_check(root, action, argument, context):
-    result = subprocess.run(['node', str(WORKFLOW), action, argument],
+    arguments = action if isinstance(action, list) else [action, argument]
+    result = subprocess.run(['node', str(WORKFLOW), *arguments],
                             cwd=root, capture_output=True, text=True, timeout=4)
     if result.returncode:
         raise Blocked(context + ': ' + result.stderr.strip())
@@ -158,13 +187,88 @@ def starting_paths(root, state):
     return {path.casefold() for path in os.fsdecode(result.stdout).split('\0') if path}
 
 
-def check_protected_tests(root, state, touched_tests, preexisting):
+def proposed_additions(root, cwd, paths, proposal):
+    """Recognize only complete writes, unambiguous replacements and explicit EOF appends."""
+    if not isinstance(proposal, dict):
+        return {}
+    tool, args = proposal.get('tool'), proposal.get('input')
+    if not isinstance(args, dict):
+        return {}
+    result = {}
+    for path in paths:
+        file = workspace_path(root, Path(path))
+        try:
+            before = file.read_bytes()
+            old = before.decode('utf-8')
+        except (OSError, UnicodeError):
+            continue
+        after = None
+        if len(paths) == 1 and tool in ('Write', 'write', 'write_file') and isinstance(args.get('content'), str):
+            after = args['content']
+        elif len(paths) == 1 and tool in ('Edit', 'edit') and not args.get('replace_all'):
+            needle = args.get('old_string', args.get('oldText'))
+            replacement = args.get('new_string', args.get('newText'))
+            if isinstance(needle, str) and needle and isinstance(replacement, str) and old.count(needle) == 1:
+                after = old.replace(needle, replacement, 1)
+        elif tool == 'apply_patch':
+            patch = args.get('command', args.get('input'))
+            if not isinstance(patch, str) or len(paths) != 1:
+                continue
+            lines = patch.strip().splitlines()
+            if len(lines) < 7 or lines[0] != '*** Begin Patch' or lines[-1] != '*** End Patch' or lines[-2] != '*** End of File':
+                continue
+            header = FILE_HEADER.fullmatch(lines[1])
+            if not header or not lines[1].startswith('*** Update File: ') or repo_path(root, cwd, header[1]) != path or not lines[2].startswith('@@'):
+                continue
+            context, added, adding = [], [], False
+            for line in lines[3:-2]:
+                if line.startswith('+'):
+                    adding = True
+                    added.append(line[1:])
+                elif line.startswith(' ') and not adding:
+                    context.append(line[1:])
+                else:
+                    break
+            else:
+                suffix = '\n'.join(context) + '\n'
+                if context and added and old.endswith(suffix) and old.count(suffix) == 1:
+                    after = old + '\n'.join(added) + '\n'
+        if after is None:
+            continue
+        encoded = after.encode('utf-8')
+        if len(encoded) > len(before) and (not before or before.endswith(b'\n')) and encoded.startswith(before):
+            result[path] = {'beforeSha256': hashlib.sha256(before).hexdigest(), 'afterSha256': hashlib.sha256(encoded).hexdigest(), 'append': encoded[len(before):].decode('utf-8')}
+    return result
+
+
+def verified_test_append(root, state, approved, path):
+    inventory = (approved or {}).get('startingInventory', {})
+    if inventory.get('base') != state.get('baseline') or not inventory.get('base'):
+        return False
+    original = next((file for file in inventory.get('files', []) if file.get('path') == path), None)
+    if not original or original.get('mode') not in ('100644', '100755'):
+        return False
+    blob = git(root, 'show', state['baseline'] + ':' + path)
+    tree = git(root, 'ls-tree', '-z', state['baseline'], '--', path)
+    if blob.returncode or tree.returncode or not tree.stdout:
+        return False
+    if tree.stdout.split(b' ', 1)[0].decode() != original['mode'] or hashlib.sha256(blob.stdout).hexdigest() != original.get('sha256'):
+        return False
+    file = workspace_path(root, Path(path))
+    mode = '100755' if file.stat().st_mode & 0o111 else '100644'
+    current = file.read_bytes()
+    return mode == original['mode'] and (not blob.stdout or blob.stdout.endswith(b'\n')) and current.startswith(blob.stdout)
+
+
+def check_protected_tests(root, state, touched_tests, preexisting, additions=None, approved=None):
     if not touched_tests:
         return
     protected = starting_paths(root, state) | preexisting
     corrections = state.get('test_corrections', {})
     for path in sorted(touched_tests):
         if path.casefold() not in protected:
+            continue
+        if path in (additions or {}) and path not in state.get('red', {}).get('test_sha256', {}) and verified_test_append(root, state, approved, path):
             continue
         entry = corrections.get(path) if isinstance(corrections, dict) else None
         if (not isinstance(entry, dict) or entry.get('plan') != state['plan']
@@ -197,14 +301,14 @@ def check_red(root, state, approved=None):
                 or not SHA256.fullmatch(digest)):
             raise Blocked('Failing-test evidence must reference test paths with valid SHA-256 hashes')
         try:
-            actual = hashlib.sha256((root / relative).read_bytes()).hexdigest()
+            actual = hashlib.sha256(workspace_path(root, Path(relative)).read_bytes()).hexdigest()
         except OSError:
             actual = None
         if actual != digest:
             raise Blocked(f'Refresh failing-test evidence because {relative} is missing or changed')
 
 
-def check_worktree(cwd, raw_paths, *, patch=False):
+def check_worktree(cwd, raw_paths, *, patch=False, proposal=None):
     if not text(cwd) or not Path(cwd).is_absolute():
         raise Blocked('A structured edit needs its absolute working directory')
     cwd = Path(cwd).resolve()
@@ -217,10 +321,16 @@ def check_worktree(cwd, raw_paths, *, patch=False):
     if state is None and policy is None:
         return
     if patch:
+        proposal = {'tool': 'apply_patch', 'input': {'command': raw_paths}}
         raw_paths = patch_paths(raw_paths)
     if not isinstance(raw_paths, list) or not raw_paths or not all(text(path) for path in raw_paths):
         raise Blocked('Cannot determine the file path of a structured edit')
     paths = {repo_path(root, cwd, path) for path in raw_paths}
+    additions = proposed_additions(root, cwd, paths, proposal)
+    if state and state.get('unitKind') == 'milestone':
+        workflow_check(root, ['milestone', 'verify-edit', json.dumps({'active': state, 'edit': {'paths': sorted(paths), 'testAdditions': additions}})],
+                       None, 'Verify active milestone task')
+        return
     preexisting = {repo_path(root, root, path).casefold()
                    for path in (state or {}).get('preexisting_tests', [])}
     patterns = policy or state
@@ -237,7 +347,7 @@ def check_worktree(cwd, raw_paths, *, patch=False):
         preexisting.update(path.casefold() for path in approved['startingFiles'])
     else:
         check_approval(state)
-    check_protected_tests(root, state, tests, preexisting)
+    check_protected_tests(root, state, tests, preexisting, additions, approved)
     if production:
         if tests:
             raise Blocked('Use separate patches or edit calls for tests and production code so the failing tests can run first')
@@ -250,7 +360,7 @@ def check(event, mode):
         tests, production = classify_paths(set(event['paths']), event['policy'], preexisting)
         return {'tests': sorted(tests), 'production': sorted(production)}
     if mode == '--paths':
-        check_worktree(event.get('cwd'), event.get('paths'))
+        check_worktree(event.get('cwd'), event.get('paths'), proposal=event.get('proposal'))
         return
     if event.get('hook_event_name') != 'PreToolUse':
         return
@@ -259,7 +369,7 @@ def check(event, mode):
     if not isinstance(arguments, dict):
         arguments = {}
     if mode == '--claude' and tool in CLAUDE_PATH_FIELDS:
-        check_worktree(event.get('cwd'), [arguments.get(CLAUDE_PATH_FIELDS[tool])])
+        check_worktree(event.get('cwd'), [arguments.get(CLAUDE_PATH_FIELDS[tool])], proposal={'tool': tool, 'input': arguments})
     elif mode == '--codex' and tool == 'apply_patch':
         check_worktree(event.get('cwd'), arguments.get('command'), patch=True)
 

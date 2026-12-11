@@ -119,11 +119,11 @@ test('workspace architecture reuses an identical map and records changed file pr
   const {cwd, model, write} = await fixture(t);
   await write('architecture.json', JSON.stringify(model));
   const buildVersion = version => run(process.execPath, [build, 'architecture.json',
-    '.overdrive/evidence/architecture-review/ARCH-MAP/' + version + '/index.html'], {cwd});
+    '.hamon/evidence/architecture-review/ARCH-MAP/' + version + '/index.html'], {cwd});
   await buildVersion('C1');
   const reused = await buildVersion('C2');
   assert.match(reused.stdout, /No material changes.*C1\/index\.html/);
-  await assert.rejects(readFile(join(cwd, '.overdrive/evidence/architecture-review/ARCH-MAP/C2/index.html')),
+  await assert.rejects(readFile(join(cwd, '.hamon/evidence/architecture-review/ARCH-MAP/C2/index.html')),
     {code: 'ENOENT'});
   await write('src/config.js', 'export const enabled = false;\n');
   assert.match((await buildVersion('C2')).stdout, /Rendered.*C2\/index\.html/);
@@ -142,9 +142,9 @@ test('roadmap and architecture builds update one review page and keep immutable 
     state: 'proposed', source: source.path, sourceProof: source, scope: {in: ['Worker'], out: []},
     git: {state: 'proposed', endpoint: 'Local commit'},
     tasks: [task], gates: {approve: [rule], quality: [rule]}, decisions: []};
-  const output = '.overdrive/review/index.html';
-  const road = '.overdrive/evidence/roadmap-review/delivery/R1/index.html';
-  const map = '.overdrive/evidence/architecture-review/ARCH-MAP/first/index.html';
+  const output = '.hamon/review/index.html';
+  const road = '.hamon/delivery/roadmaps/delivery/R1/index.html';
+  const map = '.hamon/evidence/architecture-review/ARCH-MAP/first/index.html';
   const read = path => readFile(join(cwd, path), 'utf8');
   const cli = (script, ...args) => run(process.execPath, [script, ...args], {cwd});
   const buildRoadmap = async (version, snapshot) => {
@@ -157,8 +157,8 @@ test('roadmap and architecture builds update one review page and keep immutable 
   const frozenRoadmap = await read(road);
   assert.match(await read(output), /Delivery roadmap/);
   const artifact = {path: road, sha256: digest(frozenRoadmap)};
-  await mkdir(join(cwd, '.overdrive/evidence/workflow'));
-  await write('.overdrive/evidence/workflow/ARCH-MAP.json', JSON.stringify({task: model.task, roadmap: {
+  await mkdir(join(cwd, '.hamon/evidence/workflow'), {recursive: true});
+  await write('.hamon/evidence/workflow/ARCH-MAP.json', JSON.stringify({task: model.task, roadmap: {
     id: 'R1', source, artifact, approval: {by: 'Reviewer', reference: 'review decision',
       sha256: source.sha256, artifactSha256: artifact.sha256},
   }}));
@@ -173,8 +173,11 @@ test('roadmap and architecture builds update one review page and keep immutable 
   assert.equal(data.roadmap.find(item => item.version === 'R1').status, 'Accepted');
   assert.equal(data.roadmap.find(item => item.version === 'R2').status, 'Draft');
   assert.equal(data.architecture[0].label, model.title);
-  const infrastructure = html.match(/<button\b[^>]*\bdata-mode="infrastructure"[^>]*>([^]*?)<\/button>/);
-  assert.equal(infrastructure?.[1].replace(/<[^>]+>/g, '').trim(), 'Infrastructure');
+  // Navigation is mounted by the offline Svelte runtime. Its visible
+  // Infrastructure action is exercised by tests/review-browser.test.mjs;
+  // this CLI test checks the transport and immutable evidence instead.
+  assert.match(html, /data-renderer="svelte"/);
+  assert.deepEqual(data.infrastructure, []);
   for (const snapshot of [frozenRoadmap, frozenArchitecture]) {
     assert.doesNotMatch(snapshot, /<script(?! type="application\/json")|<button\b/);
   }

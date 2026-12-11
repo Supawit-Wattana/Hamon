@@ -1,5 +1,6 @@
+import {canonicalWorkspacePath} from './workspace-paths.mjs';
 import { randomUUID } from 'node:crypto';
-import { parseArgs } from 'node:util';
+import {parseArgs} from 'node:util';
 import { embeddedSnapshot, readRepoFile, sha256 } from './evidence.mjs';
 import { evidenceEntries } from './render-review.mjs';
 import { readWorkflowRecords, roadmapFolder } from './roadmap-state.mjs';
@@ -42,17 +43,17 @@ async function savedIds(root, kind, scope) {
   const records = [...(await readWorkflowRecords(root)).values()];
   if (kind === 'task') {
     const [checkpoints, cards] = await Promise.all([
-      evidenceEntries(root, '.overdrive/tasks'), roadmapIds(root),
+      evidenceEntries(root, '.hamon/delivery/tasks'), roadmapIds(root),
     ]);
     return [...checkpoints.map(entry => entry.name.match(/^(.+)\.(?:json|md)$/i)?.[1]),
       ...cards, ...records.map(record => record?.task)];
   }
   if (kind === 'roadmap') {
     const prefix = `${roadmapFolder}/${scope}/`;
-    const history = records.filter(record => folded(record?.roadmap?.artifact?.path)?.startsWith(prefix));
+    const history = records.filter(record => folded(canonicalWorkspacePath(record?.roadmap?.artifact?.path))?.startsWith(prefix));
     return [...await roadmapIds(root, scope), ...history.map(record => record.roadmap.id)];
   }
-  const sources = '.overdrive/evidence/plan-source';
+  const sources = '.hamon/delivery/plans';
   const taskDirectories = (await evidenceEntries(root, sources)).filter(entry =>
     entry.isDirectory() && entry.name.toLowerCase() === scope);
   const versions = await Promise.all(taskDirectories.map(entry => evidenceEntries(root, `${sources}/${entry.name}`)));

@@ -143,6 +143,10 @@ class GuardrailTest(unittest.TestCase):
         script = self.repo / '.agents' / 'skills' / 'overdrive' / 'hooks' / HOOK.name
         script.parent.mkdir(parents=True)
         shutil.copyfile(HOOK, script)
+        resources = script.parent.parent / 'scripts'
+        resources.mkdir()
+        shutil.copyfile(HOOK.parent.parent / 'scripts' / 'workspace-paths.json',
+                        resources / 'workspace-paths.json')
         config = json.loads(HOOK.with_name('hooks.json').read_text())
         group, = config['hooks']['PreToolUse']
         self.assertEqual(group['matcher'], '^apply_patch$')

@@ -1,8 +1,10 @@
+import {storageRelative, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
+import {auditOperation} from './review-page.mjs';
 import { existsSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual, parseArgs } from 'node:util';
+import {parseArgs} from 'node:util';
 import { createInfrastructureReview } from '../assets/infrastructure-review.mjs';
 import { repoJson, repoPath } from './evidence.mjs';
 import { directories, directFile, entries, writeReview } from './render-review.mjs';
@@ -13,7 +15,7 @@ import { checkedCandidate } from './workflow.mjs';
 import { requireWritableWorkspace } from './workspace-layout.mjs';
 
 const {sourceLabels, readSources, makeSnapshot} = createInfrastructureReview();
-const evidenceDirectory = '.overdrive/evidence/infrastructure-review';
+const evidenceDirectory = '.hamon/evidence/infrastructure-review';
 const scopeName = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const labels = new Set(['Unchanged', 'Create', 'Update in place', 'Destroy', 'Read', 'Remove from state',
   'Replace', 'Import', 'Move', 'Other action']);
@@ -28,8 +30,9 @@ const gitObject = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const planFlags = ['applyable', 'complete'];
 
 function workflowPath(path) {
-  if (!repoPath(path).startsWith(workflowFolder + '/') ||
-      !/^[^/]+\.json$/.test(path.slice(workflowFolder.length + 1))) {
+  const canonicalPath = canonicalWorkspacePath(repoPath(path));
+  if (!canonicalPath.startsWith(workflowFolder + '/') ||
+      !/^[^/]+\.json$/.test(canonicalPath.slice(workflowFolder.length + 1))) {
     throw new Error('Expected a workspace workflow receipt path.');
   }
   return path;
@@ -159,9 +162,9 @@ export async function readInfrastructureEvidence(root, warnings) {
     try {
       const files = await entries(await directories(root, scope));
       for (const file of files.filter(file => file.name.endsWith('.json') && scopeName.test(file.name.slice(0, -5)))) {
-        const path = scope + '/' + file.name;
+        const path = storageRelative(root, scope + '/' + file.name);
         try {
-          const filename = join(root, path);
+          const filename = workspaceJoin(root, path);
           if (!await directFile(filename)) continue;
           const data = await readFile(filename, 'utf8');
           const record = normalizeEvidence(JSON.parse(data), folder.name, file.name.slice(0, -5));
@@ -211,7 +214,7 @@ async function recordInfrastructureEvidence(root, {stack, revision, workflow, co
   const record = normalizeEvidence({...projection, schemaVersion: 1, stack, revision, recordedAt, delivery},
     stack, revision, {redact: true});
   const folder = evidenceDirectory + '/' + stack;
-  const path = join(root, folder, revision + '.json');
+  const path = workspaceJoin(root, folder, revision + '.json');
   const serialized = JSON.stringify(record, null, 2) + '\n';
   const result = await withRevisionLock(root, folder, async () => {
     if (!(await directories(root, folder) && await directFile(path))) {
@@ -220,7 +223,7 @@ async function recordInfrastructureEvidence(root, {stack, revision, workflow, co
         return {time: saved.recordedAt, content: infrastructureContent(saved)};
       });
       if (latest && isDeepStrictEqual(latest.content, infrastructureContent(record))) {
-        return noMaterialChanges + ' ' + join(root, latest.path);
+        return noMaterialChanges + ' ' + workspaceJoin(root, latest.path);
       }
     }
     await directories(root, folder, true);
@@ -234,7 +237,9 @@ async function recordInfrastructureEvidence(root, {stack, revision, workflow, co
   });
   console.log(result);
   const {refreshWorkspaceReview} = await import('./workspace-review.mjs');
-  console.log('Workspace review: ' + await refreshWorkspaceReview(root));
+  const audit = await auditOperation('Automatic Review audit refresh', () => refreshWorkspaceReview(root));
+  if (audit.value) console.log('Workspace review: ' + audit.value);
+  for (const warning of audit.auditWarnings ?? []) console.warn('Audit warning: ' + warning);
 }
 
 async function main() {

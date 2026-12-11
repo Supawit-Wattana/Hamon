@@ -1,3 +1,4 @@
+import {canonicalWorkspacePath, workspaceJoin} from '../../overdrive/scripts/workspace-paths.mjs';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readFile, readlink } from 'node:fs/promises';
@@ -93,8 +94,8 @@ function validate(model) {
         throw new Error('Relationship source needs a positive line number');
       }
       addSource(edge.source.path);
-      if (files.get(edge.source.path) === 'deleted') throw new Error('Relationship evidence points to a deleted path');
-      sourceLines.set(edge.source.path, Math.max(sourceLines.get(edge.source.path) ?? 0, edge.source.line));
+      if (files.get(canonicalWorkspacePath(edge.source.path)) === 'deleted') throw new Error('Relationship evidence points to a deleted path');
+      sourceLines.set(canonicalWorkspacePath(edge.source.path), Math.max(sourceLines.get(canonicalWorkspacePath(edge.source.path)) ?? 0, edge.source.line));
     }
   }
   const entryPoints = requireArray(model.entryPoints, 'entryPoints');
@@ -212,9 +213,9 @@ async function candidateFor(root, model, revision = model.revision) {
         }
       }
     } else {
-      const declared = new Map(model.changes.map(change => [change.path, change.status]));
+      const declared = new Map(model.changes.map(change => [canonicalWorkspacePath(change.path), change.status]));
       if (declared.size !== inspected.files.length ||
-          inspected.files.some(file => declared.get(file.path) !== file.status)) {
+          inspected.files.some(file => declared.get(canonicalWorkspacePath(file.path)) !== file.status)) {
         throw new Error('Architecture changes do not match the approved candidate scope');
       }
       taskFiles = inspected.files;
@@ -228,9 +229,9 @@ async function candidateFor(root, model, revision = model.revision) {
     const file = commit ? committedFile(root, commit, path, status, requiredLine) : await fileDigest(root, path, status, requiredLine);
     manifest.push({path, status, ...file});
   }
-  const mappedFiles = new Map(manifest.map(file => [file.path, file]));
-  if (taskFiles?.some(file => file.mode !== mappedFiles.get(file.path).mode ||
-      file.sha256 !== mappedFiles.get(file.path).sha256)) {
+  const mappedFiles = new Map(manifest.map(file => [canonicalWorkspacePath(file.path), file]));
+  if (taskFiles?.some(file => file.mode !== mappedFiles.get(canonicalWorkspacePath(file.path)).mode ||
+      file.sha256 !== mappedFiles.get(canonicalWorkspacePath(file.path)).sha256)) {
     throw new Error('Map source differs from the task candidate');
   }
   const identity = {base, files: manifest, ...(approvedTerms === undefined ? {} : {approvedTerms}),
@@ -268,12 +269,12 @@ async function main(args) {
   if (implementation) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model.task)) throw new Error('Expected a filename-safe task ID');
     const version = 'implementation-' + sha256(reviewJson(data));
-    path = join(root, '.overdrive/evidence/architecture-review', model.task, version, 'index.html');
+    path = workspaceJoin(root, '.hamon/evidence/architecture-review', model.task, version, 'index.html');
   }
   const saved = await saveWorkspaceSnapshot(root, 'architecture', data, path, {blueprint: implementation});
   const result = saved?.status ?? await renderReview(template, '<!-- ARCHITECTURE_DATA -->', data, path);
   const label = implementation ? 'implementation map' : 'candidate';
-  console.log(result + ' ' + model.task + ' ' + label + ' ' + candidate.digest + ' at ' + (saved ? join(root, saved.path) : path));
+  console.log(result + ' ' + model.task + ' ' + label + ' ' + candidate.digest + ' at ' + (saved ? workspaceJoin(root, saved.path) : path));
 }
 
 main(process.argv.slice(2)).catch(error => {

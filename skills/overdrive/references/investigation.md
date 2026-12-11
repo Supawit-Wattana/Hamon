@@ -16,7 +16,7 @@ See [Bug Finding](../../overdrive-review/references/bug-finding.md#bug-finding).
 
 1. Identify the observed versus expected behavior and the affected revision or environment. Reproduce it with a local test or trace when possible. Use existing logs or profiling evidence when a reproduction is impractical.
 2. Trace the first divergence along the affected path. State one falsifiable hypothesis at a time and collect the smallest observation that can support or rule it out. Keep confirmed causes separate from hypotheses.
-3. Record the reproduction or trace, the cause or remaining uncertainty, and the next action. At a blocked boundary, keep the saved stage and ask the owner how to proceed. Use test-first delivery for a fix within scope, Approve for changed plan behavior, and Roadmap Review for changed roadmap scope. [Stage transitions](task-state.md#stage-transitions)
+3. Record the reproduction or trace, the cause or remaining uncertainty, and the next action. At a blocked boundary, keep the saved stage and use [scoped recovery](verification-flow.md#scope-recovery-to-the-dependency) for authorized technical diagnosis, environment restoration and in-scope test-first correction. Ask the relevant owner only when recovery needs their actual decision or changes approved terms. Use Approve for changed plan behavior and Roadmap Review for changed roadmap scope. [Milestone transitions](milestone-workflow.md#execute-tasks-through-the-plan) · [Legacy task transitions](task-state.md#stage-transitions)
 
 For a live observation, record the revision, environment, trigger, time window, and expected signal. Capture the minimum useful local trace, profile, or log. For an existing capture, first match it to the reported incident and revision. Follow the operation across the relevant timestamps and boundaries. State where gaps in the capture affect the conclusion. Keep sensitive payloads out of the task record.
 
@@ -24,8 +24,10 @@ For a reported slowdown, measure the same workload before and after the scoped f
 
 ## Recurring issues and rework
 
-1. At a gate, stage change, pause, or handoff, record each new material issue or instance of unplanned rework in the active task record or its existing finding. Capture the stage or affected check, symptom, impact, and a link to the evidence or decision. Preserve each observation's evidence in a separate file under `.overdrive/evidence/`.
-2. Compare the observation with entries in the same task and related `.overdrive/tasks/` records or their linked handoffs. Reuse a stable pattern key for the same failure mechanism or unmet condition in comparable circumstances. Describe a recurring symptom as such when its cause is still unknown. Give each distinct episode a stable occurrence ID and reuse it when resuming or repeating a report. A failure that returns after a fix or a distinct corrective attempt can qualify. Duplicate reports, a retry of the same unresolved check, expected TDD failures, and approved scope changes alone do not count.
+First apply [verification-result classification](verification-flow.md#classify-the-observed-result) so runner failures, product assertions and audit warnings retain their distinct meanings. Recurrence logging, alert acknowledgment and RCA presentation are audit operations: report their failure without holding independently valid delivery. A failed required result still holds its dependent action through its own rule.
+
+1. At a gate, stage change, pause, or handoff, record each new material issue or instance of unplanned rework in the active task record or its existing finding. Capture the stage or affected check, symptom, impact, and a link to the evidence or decision. Preserve each observation's evidence in a separate file under `.hamon/evidence/`.
+2. Compare the observation with entries in the same task and related `.hamon/delivery/tasks/` records or their linked handoffs. Reuse a stable pattern key for the same failure mechanism or unmet condition in comparable circumstances. Describe a recurring symptom as such when its cause is still unknown. Give each distinct episode a stable occurrence ID and reuse it when resuming or repeating a report. A failure that returns after a fix or a distinct corrective attempt can qualify. Duplicate reports, a retry of the same unresolved check, expected TDD failures, and approved scope changes alone do not count.
 3. Run the helper at the task update. When it reports `pending: true` after two verified occurrences, surface the pattern in the current conversation at the next progress update, pause, or handoff, whichever comes first. Notify the user immediately if the pattern needs their decision or blocks progress. Include what repeated, the count and evidence links, the impact on the current task, and the recommended next action and owner.
 4. After reporting the pattern, acknowledge it and link the returned alert receipt from the task record. Record later occurrences against the same pattern. Supply a stable `change` ID when a mitigation fails, the issue reopens, or impact or next action changes materially after an acknowledged alert. Use the [Technical RCA](#technical-rca) criteria to route diagnosis. Link an existing prevention task or propose it for grooming under the ordinary review path. A recurrence alert leaves approved scope, gate decisions, and delivery authorization with their existing owners.
 
@@ -40,7 +42,7 @@ node "$recurrence" record '{
   "stage": "Quality",
   "symptom": "Hosted run 57 tested the previous candidate.",
   "impact": "The current candidate needs a new verifier run.",
-  "evidence": ".overdrive/evidence/T2/quality-run-57.json"
+  "evidence": ".hamon/evidence/T2/quality-run-57.json"
 }'
 node "$recurrence" inspect quality-run-uses-old-candidate
 # After reporting a pending alert in the conversation:
@@ -49,7 +51,7 @@ node "$recurrence" acknowledge quality-run-uses-old-candidate
 
 The helper compares occurrence IDs and evidence digests for the supplied pattern. Save evidence that identifies each attempt so a copied report cannot produce a second occurrence. If a previous finding has durable evidence, record it once using its original occurrence ID. Omit excluded observations or pass `classification` as `retry`, `expected-red`, or `approved-scope-change`. Link the returned observation path from the finding. Repair or restore evidence listed in `unavailableEvidence` before relying on those observations.
 
-For a material change without a new occurrence, set `classification` to `material-change` and record evidence for the change. For a new occurrence that also changes the situation materially, use the ordinary classification. Pass the recorded `change` ID as the final argument to `inspect` or `acknowledge` for that alert. Receipts persist under `.overdrive/evidence/recurrence/`, so later sessions can recover or deduplicate alerts. Carry the receipts and their source evidence with the task records when moving to a different worktree. `inspect` is read-only and can be used during status or review.
+For a material change without a new occurrence, set `classification` to `material-change` and record evidence for the change. For a new occurrence that also changes the situation materially, use the ordinary classification. Pass the recorded `change` ID as the final argument to `inspect` or `acknowledge` for that alert. Receipts persist under `.hamon/evidence/recurrence/`, so later sessions can recover or deduplicate alerts. Carry the receipts and their source evidence with the task records when moving to a different worktree. `inspect` is read-only and can be used during status or review.
 
 After an interruption, the [checkpoint helper](resume.md#inspect-or-resume-a-task) discovers pending alerts without a pattern ID. Use its total and short evidence links to report the pending items. During writable delivery, acknowledge each alert after reporting it.
 

@@ -1,3 +1,4 @@
+import {workspaceJoin} from './workspace-paths.mjs';
 import { lstat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { readRepoFile, repoPath } from './evidence.mjs';
@@ -185,7 +186,7 @@ export async function readTerraformSource(root, source) {
   if (path) repoPath(path);
   const parent = path && dirname(path) !== '.' ? await directories(root, dirname(path)) : root;
   if (!parent) throw new Error('Terraform source directory does not exist.');
-  const selected = join(root, path);
+  const selected = workspaceJoin(root, path);
   const stats = await lstat(selected);
   let files;
   if (stats.isDirectory()) {

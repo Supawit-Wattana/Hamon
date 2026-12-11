@@ -1,5 +1,7 @@
 # Candidate and Quality evidence
 
+For new milestone delivery, use [milestone candidate checks and Quality](milestone-workflow.md#execute-tasks-through-the-plan). The task/workflow receipt schemas and Git candidate commands below preserve the legacy route; do not substitute them for a milestone’s retained local candidate and typed results.
+
 Run the Node.js helper from the project or Git worktree root. Replace `<installed-overdrive>` with the absolute path of the package loaded by the active harness.
 
 ~~~shell
@@ -11,8 +13,8 @@ workflow="<installed-overdrive>/scripts/workflow.mjs"
 Use `candidate` for the task-owned diff against the approved starting inventory. The manifest lists changed paths, status, mode, base, and digest. Git-normalized candidate digests match across worktree, index, and commit. Recheck after interruptions or fixes. Use the same workflow receipt for architecture and test evidence.
 
 ~~~shell
-node "$workflow" candidate .overdrive/evidence/workflow/T1.json > .overdrive/scratch/T1-candidate.json
-node "$workflow" quality .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json worktree
+node "$workflow" candidate .hamon/evidence/workflow/T1.json > .hamon/scratch/T1-candidate.json
+node "$workflow" quality .hamon/evidence/workflow/T1.json .hamon/evidence/workflow/T1-checks.json worktree
 ~~~
 
 Use the candidate digest and relevant changed paths for the current review. Keep the full manifest in the saved JSON.
@@ -49,8 +51,8 @@ Quality rejects a stale or unresolved findings proof. Mark blocked work in the c
 For a commit or hosted endpoint, run `pre-commit` immediately before committing. It checks the staged candidate against the verified worktree, detects out-of-scope or unadopted changes, and verifies required non-hosted evidence. With a required hosted check, it lists the hosted checks and defers any required final Quality decision until their results are available. Otherwise it verifies any required decision before the commit. Record the authorized candidate commit's full ID and run final Quality on that commit.
 
 ~~~shell
-node "$workflow" pre-commit .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json
-node "$workflow" quality .overdrive/evidence/workflow/T1.json .overdrive/evidence/workflow/T1-checks.json commit '<full-commit-id>'
+node "$workflow" pre-commit .hamon/evidence/workflow/T1.json .hamon/evidence/workflow/T1-checks.json
+node "$workflow" quality .hamon/evidence/workflow/T1.json .hamon/evidence/workflow/T1-checks.json commit '<full-commit-id>'
 ~~~
 
 The commit check covers one direct child of the approved base or the first root commit. For integrations with a different tree or history, verify the integration under the approved review procedure.

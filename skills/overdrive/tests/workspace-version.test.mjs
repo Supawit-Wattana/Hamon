@@ -14,7 +14,7 @@ function workspace(t) {
     [fileURLToPath(new URL(`../scripts/${script}.mjs`, import.meta.url)), ...args], {cwd: root, encoding: 'utf8'});
   const init = run('workspace', 'init');
   assert.equal(init.status, 0, init.stderr);
-  const path = relative => join(root, '.overdrive', relative);
+  const path = relative => join(root, '.hamon', relative);
   const snapshot = () => readdirSync(path(''), {recursive: true, withFileTypes: true})
     .filter(entry => entry.isFile()).map(entry => {
       const filename = join(entry.parentPath, entry.name);
@@ -45,12 +45,12 @@ test('Doctor and durable writers agree on incompatible workspace layouts', async
       for (const [script, ...args] of [
         ['workspace', 'init'],
         ['workspace-review', 'refresh'],
-        ['workspace-review', 'update', 'checkpoint', id, '.overdrive/scratch/checkpoint.json'],
-        ['workspace-review', 'update', 'plan', '.overdrive/scratch/checkpoint.json'],
-        ['workflow', 'save-checkpoint', id, '.overdrive/scratch/checkpoint.json'],
-        ['workflow', 'roadmap-accept', 'roadmap.html', '.overdrive/scratch/checkpoint.json'],
-        ['workflow', 'plan-approve', '.overdrive/evidence/workflow/plan.json', '.overdrive/scratch/checkpoint.json'],
-        ['workflow', 'approval', '.overdrive/scratch/checkpoint.json'],
+        ['workspace-review', 'update', 'checkpoint', id, '.hamon/scratch/checkpoint.json'],
+        ['workspace-review', 'update', 'plan', '.hamon/scratch/checkpoint.json'],
+        ['workflow', 'save-checkpoint', id, '.hamon/scratch/checkpoint.json'],
+        ['workflow', 'roadmap-accept', 'roadmap.html', '.hamon/scratch/checkpoint.json'],
+        ['workflow', 'plan-approve', '.hamon/evidence/workflow/plan.json', '.hamon/scratch/checkpoint.json'],
+        ['workflow', 'approval', '.hamon/scratch/checkpoint.json'],
         ['design-evidence', 'record', id, 'D1', 'input.json'],
         ['infrastructure-evidence', '--stack', 'reporting', '--revision', 'I1', '--ast', 'input.json'],
       ]) {

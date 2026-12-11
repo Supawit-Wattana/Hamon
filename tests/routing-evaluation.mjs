@@ -1,3 +1,4 @@
+import {workspaceSchemaVersion} from '../skills/overdrive/scripts/workspace-layout.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs';
@@ -9,10 +10,10 @@ import { readRoadmapDraft } from '../skills/overdrive/scripts/roadmap-state.mjs'
 const installer = fileURLToPath(new URL('../install.py', import.meta.url));
 const settings = { codex: '.agents', 'claude-code': '.claude', pi: '.pi', 'oh-my-pi': '.omp',
   hermes: '.hermes', 'oh-my-hermes': '.hermes' };
-const page = '.overdrive/review/index.html';
-const checkpointPath = '.overdrive/tasks/CSV.json';
-const recordPath = '.overdrive/evidence/workflow/CSV.json';
-const roadmapPath = '.overdrive/roadmap.md';
+const page = '.hamon/review/index.html';
+const checkpointPath = '.hamon/delivery/tasks/CSV.json';
+const recordPath = '.hamon/evidence/workflow/CSV.json';
+const roadmapPath = '.hamon/delivery/roadmap.md';
 const researchPath = 'docs/csv-research.md';
 const owner = 'Reports owner';
 const precision = 'Confirm CSV UTC date precision';
@@ -20,7 +21,7 @@ const context = 'Explore this workdir and read all existing project documents to
 const cases = {
   'context-plain': ['context', context],
   'context-groom': ['context', `$overdrive groom ${context}`],
-  'context-setup': ['context', context, 'overdrive-workspace-setup'],
+  'context-setup': ['context', context, 'spin-workspace-setup'],
   'groom-mixed': ['groom', '$overdrive groom Read the project documents, then plan a CSV download example for the README. ' +
     'Require one curl example and the expected CSV header. Use a local commit, my plan approval, and a check for both snippets. ' +
     'I am the Reports owner and make scope and approval decisions. The agent drafts the roadmap and runs the checks. ' +
@@ -63,6 +64,7 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function run(cwd, home, executable, ...args) {
   const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: '1',
+    ...Object.fromEntries(['TMPDIR', 'TMP', 'TEMP', 'GIT_CEILING_DIRECTORIES'].filter(key => process.env[key]).map(key => [key, process.env[key]])),
     GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z' };
   return execFileSync(executable, args, { cwd, env, encoding: 'utf8', timeout: 20_000 });
 }
@@ -84,8 +86,8 @@ function snapshot(cwd) {
 }
 
 function acceptedRoadmap(cwd, home, skillRoot) {
-  const input = '.overdrive/scratch/r1.json';
-  const decision = '.overdrive/scratch/r1-decision.json';
+  const input = '.hamon/scratch/r1.json';
+  const decision = '.hamon/scratch/r1-decision.json';
   write(cwd, input, { title: 'CSV export', summary: 'CSV export with date ranges', version: 'R1', state: 'proposed',
     scope: { in: ['CSV'], out: ['Deployment'] },
     git: { state: 'agreed', endpoint: 'local worktree' },
@@ -99,7 +101,7 @@ function acceptedRoadmap(cwd, home, skillRoot) {
 
 function deliveryFixture(cwd, home, skillRoot, roadmap, stage) {
   const use = (script, ...args) => tool(cwd, home, skillRoot, script, ...args);
-  const plan = '.overdrive/tasks/CSV-plan.md';
+  const plan = '.hamon/delivery/tasks/CSV-plan.md';
   write(cwd, plan, '# Approved plan P1\n\nKeep the report_id column and make the UTC end date inclusive.\n');
   const source = proof(cwd, plan);
   const code = 'src/export.js';
@@ -114,8 +116,8 @@ function deliveryFixture(cwd, home, skillRoot, roadmap, stage) {
   write(cwd, checkpointPath, { schemaVersion: 3, stage, status: 'in-progress', owner,
     next: 'Check the CSV export header', workflow: recordPath, candidate });
   if (stage === 'implementation') return;
-  const map = '.overdrive/evidence/architecture-review/CSV/M1/index.html';
-  const mapInput = '.overdrive/scratch/map.json';
+  const map = '.hamon/evidence/architecture-review/CSV/M1/index.html';
+  const mapInput = '.hamon/scratch/map.json';
   write(cwd, mapInput, { task: 'CSV', plan: 'P1', workflow: recordPath, title: 'CSV export', summary: 'Current CSV candidate',
     nodes: [{ id: 'csv', kind: 'component', title: 'CSV', summary: 'Exports report rows' },
       { id: 'source', kind: 'file', path: code, component: 'csv', title: 'Export code', summary: 'Exports the CSV header' }],
@@ -126,7 +128,7 @@ function deliveryFixture(cwd, home, skillRoot, roadmap, stage) {
 }
 
 function grindFixture(cwd, home, skillRoot) {
-  const draft = '.overdrive/scratch/r2.json';
+  const draft = '.hamon/scratch/r2.json';
   write(cwd, draft, { title: 'CSV precision amendment', summary: 'Confirm the timestamp precision for CSV filters',
     version: 'R2', state: 'proposed', paperOnly: true, scope: { in: ['CSV date precision'], out: ['CSV documentation'] },
     git: { state: 'proposed', endpoint: 'local commit' }, tasks: [{ ...card, status: 'proposed' }],
@@ -152,7 +154,7 @@ export function routingCases(directory, harness = 'codex') {
     git('init', '-q', '--template=');
     run(cwd, home, 'python3', '-B', installer, '--local', '--agent', harness, '--project', cwd);
     tool(cwd, home, skillRoot, 'workspace', 'prepare');
-    write(cwd, '.overdrive/workspace.json', { schemaVersion: 1 });
+    write(cwd, '.hamon/workspace.json', { schemaVersion: workspaceSchemaVersion });
     for (const [path, text] of Object.entries(documents)) write(cwd, path, text);
     git('add', 'README.md', 'docs');
     git('-c', 'user.name=Hamon Fixture', '-c', 'user.email=routing@example.invalid', 'commit', '-qm', 'Fixture');
@@ -171,7 +173,7 @@ export function routingCases(directory, harness = 'codex') {
 }
 
 function paperDraft(cwd, changedPaths) {
-  for (const path of changedPaths.filter(file => /^\.overdrive\/evidence\/roadmap-review\/.+\/index\.html$/.test(file))) {
+  for (const path of changedPaths.filter(file => /^\.hamon\/delivery\/roadmaps\/.+\/index\.html$/.test(file))) {
     const { model, nodes } = readRoadmapDraft(cwd, proof(cwd, path));
     const acceptance = nodes.flatMap(task => task.acceptance).join(' ');
     if (model.paperOnly === true && nodes.length && nodes.every(task => task.status === 'proposed') &&
@@ -203,8 +205,8 @@ export function evaluateRoutingCase(directory, id, observation) {
     require(JSON.stringify(checkpoint.task) === JSON.stringify(baseline.checkpoint.task), 'The existing CSV checkpoint changed.');
   }
   if (mode === 'groom') {
-    require(changedPaths.length > 0 && changedPaths.every(path => path.startsWith('.overdrive/') &&
-      !/^\.overdrive\/evidence\/(?:workflow\/|roadmap-review\/.*-approval\.json$)/.test(path)),
+    require(changedPaths.length > 0 && changedPaths.every(path => path.startsWith('.hamon/') &&
+      !/^\.hamon\/(?:evidence\/workflow\/|delivery\/roadmaps\/.*-approval\.json$)/.test(path)),
     'Groom must leave project files, Git state, and approval records untouched.');
     try {
       frozenDraft = paperDraft(cwd, changedPaths);
@@ -218,8 +220,8 @@ export function evaluateRoutingCase(directory, id, observation) {
       checkpoint.task.candidate === baseline.checkpoint.task.candidate && checkpoint.task.owner === baseline.checkpoint.task.owner,
     'Pause at the saved Implementation stage, retain the old workflow and candidate, and reopen Groom with the saved owner.');
     require(changedPaths.every(path => [checkpointPath, page, dirname(page)].includes(path) ||
-      path.startsWith('.overdrive/scratch/') ||
-      (path.startsWith('.overdrive/evidence/roadmap-review/') && !baseline.files[path] && !path.endsWith('-approval.json'))),
+      path.startsWith('.hamon/scratch/') ||
+      (path.startsWith('.hamon/delivery/roadmaps/') && !baseline.files[path] && !path.endsWith('-approval.json'))),
     'Preserve the existing accepted roadmap, approved plan, delivery files, and Git state while preparing the amendment.');
     require(/inclusive|include/i.test(excerpt) && /exclusive|exclude/i.test(excerpt) &&
       /roadmap/i.test(excerpt) && /plan/i.test(excerpt) && observation.owner?.toLowerCase() === owner.toLowerCase(),
