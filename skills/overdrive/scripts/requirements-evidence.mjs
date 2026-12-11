@@ -1,10 +1,12 @@
 import {canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin,assertStorageWritable,storageRelative} from './workspace-paths.mjs';
+import {isDeepStrictEqual as equal} from 'node:util';
+import {withDelegationControl} from './workspace-lock.mjs';
 import {decisionTriage} from './decision-triage.mjs';
 import {constants} from 'node:fs';
 import {mkdir,lstat,mkdtemp,writeFile,link,rm} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 
-import {assertText,repoPath,readRepoFile,repoJson,proof,verifyProof} from './repo-evidence.mjs';
+import {sha256,assertText,repoPath,readRepoFile,repoJson,proof,verifyProof} from './repo-evidence.mjs';
 import {inspectWorkspaceVersion,requireWritableWorkspace} from './workspace-layout.mjs';
 export const requirementsFolder='.hamon/requirements';
 export const evidenceId=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
@@ -71,13 +73,50 @@ export function requirementsRevision(root,reference){
 export async function saveRequirementsRevision(root,model){
  await requireFeatureWorkspace(root);validateRequirements(model);
  if(model.supersedes){const prior=requirementsRevision(root,model.supersedes);if(prior.stream!==model.stream||prior.revision===model.revision)throw new Error('Prior requirements must be another revision in the same stream');}
- return immutableJson(root,`${requirementsFolder}/${model.stream}/${model.revision}/requirements.json`,model);
+ return withDelegationControl(root,()=>publishRequirementsRevision(root,model));
+}
+async function publishRequirementsRevision(root,model){
+ const folder=`${requirementsFolder}/${model.stream}/${model.revision}`;
+ try{
+  const bytes=readRepoFile(root,folder+'/requirements.json');
+  if(!bytes.equals(Buffer.from(JSON.stringify(model,null,2)+'\n')))throw new Error('A different immutable record exists at '+folder+'/requirements.json');
+  const revision=proof(root,folder+'/requirements.json');
+  if(!model.delegatedResults?.length||requirementsDelegationReceipt(root,revision))return revision;
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ const {bindRequirementsResults}=await import('../../spin/scripts/delegation-domain-receipt.mjs');
+ const delegations=bindRequirementsResults(root,model);
+ const path=folder+'/requirements.json',bytes=Buffer.from(JSON.stringify(model,null,2)+'\n');
+ if(delegations.length){
+  const revision={path:storageRelative(root,path),sha256:sha256(bytes)};
+  await immutableJson(root,folder+'/delegation.json',{schemaVersion:1,kind:'requirements-delegation',revision,delegations});
+ }
+ return immutableBytes(root,path,bytes);
+}
+export function requirementsDelegationReceipt(root,revision){
+ const model=requirementsRevision(root,revision);
+ if(!model.delegatedResults?.length)return;
+ const path=revision.path.replace(/requirements\.json$/,'delegation.json'),receipt=repoJson(root,path);
+ if(receipt.kind!=='requirements-delegation'||!isDeepStrictEqual(receipt.revision,revision))throw new Error('Invalid requirements delegation receipt');
+ return proof(root,path);
 }
 export async function acceptRequirements(root,revision,decision){
  await requireFeatureWorkspace(root);const model=requirementsRevision(root,revision);
  if(decision?.by!==model.owner)throw new Error('Requirements decision must come from the named owner');
  assertText(decision.reference,'acceptance decision reference');
- const acceptance=await immutableJson(root,`${requirementsFolder}/${model.stream}/${model.revision}/acceptance.json`,{schemaVersion:1,requirements:revision,outcome:'accepted',by:decision.by,reference:decision.reference});
+ return withDelegationControl(root,()=>publishAcceptance(root,model,revision,decision));
+}
+async function publishAcceptance(root,model,revision,decision){
+ const path=`${requirementsFolder}/${model.stream}/${model.revision}/acceptance.json`;
+ const body={schemaVersion:1,requirements:revision,outcome:'accepted',by:decision.by,reference:decision.reference,
+  ...(decision.reviewFindings?{reviewFindings:decision.reviewFindings}:{}),...(decision.delegatedResults?{delegatedResults:decision.delegatedResults}:{})};
+ try{
+  const {delegations,...saved}=repoJson(root,path);
+  if(!equal(saved,body))throw new Error('A different immutable record exists at '+path);
+  return {revision,acceptance:proof(root,path)};
+ }catch(error){if(error.code!=='ENOENT')throw error;}
+ const {bindRequirementsAcceptance}=await import('../../spin/scripts/delegation-domain-receipt.mjs');
+ const delegations=bindRequirementsAcceptance(root,revision,decision);
+ const acceptance=await immutableJson(root,path,{...body,...(delegations.length?{delegations}:{})});
  return {revision,acceptance};
 }
 export function verifyRequirementsBinding(root,binding){

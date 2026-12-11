@@ -1,21 +1,16 @@
-import {workspaceJoin,workspaceLockFolder,assertStorageWritable} from './workspace-paths.mjs';
-import { mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import {withWorkspaceLock} from './workspace-lock.mjs';
+import {workspaceJoin} from './workspace-paths.mjs';
+import {readFile} from 'node:fs/promises';
+
 import { sha256 } from './evidence.mjs';
-import { directories, directFile, evidenceEntries } from './render-review.mjs';
+import {directFile, evidenceEntries} from './render-review.mjs';
 
 export const noMaterialChanges = 'No material changes. Reused';
 
 export async function withRevisionLock(root, scope, action) {
-  const scratch = await directories(root, workspaceLockFolder(root), true);
-  const lock = join(scratch, '.review-lock-' + sha256(scope.toLowerCase()));
-  try { await mkdir(lock); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error('Another review update is in progress for ' + scope);
-  }
-  try { assertStorageWritable(root); return await action(); }
-  finally { await rm(lock, {recursive: true}); }
+  return withWorkspaceLock(root,'.review-lock-'+sha256(scope.toLowerCase()),action,{
+    busy:'Another review update is in progress for '+scope,
+  });
 }
 
 export function newestRevision(a, b) {

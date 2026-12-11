@@ -1,6 +1,7 @@
-import {storageRelative, workspaceLockFolder, assertStorageWritable, canonicalWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
+import {withWorkspaceLock} from './workspace-lock.mjs';
+import {storageRelative, canonicalWorkspacePath, workspaceJoin} from './workspace-paths.mjs';
 import { readFileSync } from 'node:fs';
-import { chmod, link, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import {chmod, link, rename, writeFile} from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { assertText, readRepoFile, repoJson, repoPath, sha256, verifyProof, worktree } from './evidence.mjs';
 import { directories, directFile } from './render-review.mjs';
@@ -90,15 +91,7 @@ function preview(root, notes, entry) {
 
 async function save(root, entry) {
   await requireWritableWorkspace(root);
-  const folder = await directories(root, workspaceLockFolder(root, {legacyRoot: true}), true);
-  const lock = join(folder, '.learnings-lock');
-  try { await mkdir(lock); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error('Workspace learnings are being updated. Retry after the other save finishes.');
-  }
-  try {
-    assertStorageWritable(root);
+  return withWorkspaceLock(root,'.learnings-lock',async lock=>{
     const notes = await readNotes(root);
     const result = preview(root, notes, entry);
     if (result.status === 'reused') return result;
@@ -118,9 +111,7 @@ async function save(root, entry) {
     if (notes.contents === null) await link(staged, workspaceJoin(root, path));
     else await rename(staged, workspaceJoin(root, path));
     return {...result, status: range ? 'refreshed' : 'saved'};
-  } finally {
-    await rm(lock, {recursive: true});
-  }
+  },{busy:'Workspace learnings are being updated. Retry after the other save finishes.',legacyRoot:true});
 }
 
 async function main([command, value, ...rest]) {

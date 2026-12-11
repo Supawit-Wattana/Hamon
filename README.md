@@ -91,7 +91,7 @@ The normal path is requirements → milestone roadmap → milestone plan → tas
 
 Older task-based projects remain supported. Their examples are labeled as legacy and keep their saved approvals and command meanings. Technical agent commands and record formats are in the [command reference](skills/overdrive/references/commands.md) and [milestone reference](skills/overdrive/references/milestone-workflow.md).
 
-Specialist delegation uses one coordinator and optional focused workers. Spin owns the [shared coordination procedure](skills/spin/references/delegation.md) and [onboarding across all six harnesses](skills/spin/references/harness-onboarding.md); native workers retain their harness-specific tools and skill-loading behavior.
+Specialist delegation uses one coordinator and optional focused workers. Spin owns the [shared coordination procedure](skills/spin/references/delegation.md) and [onboarding across all six harnesses](skills/spin/references/harness-onboarding.md); native workers retain their harness-specific tools and skill-loading behavior. The [execution contract](skills/spin/references/delegation-contracts.md) records recovery, exclusive writer ownership, signed child observations and source-result incorporation.
 
 ## Guardrails
 
@@ -124,3 +124,5 @@ Use [CONTRIBUTING.md](CONTRIBUTING.md). Agent-facing `SKILL.md` files and refere
 ## License
 
 [GNU General Public License v3.0](LICENSE)
+
+Native-child coverage and its release limits are documented in [multi-agent qualification](docs/multi-agent-qualification.md).

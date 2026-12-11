@@ -13,11 +13,41 @@ function inventory(root,base='.overdrive'){
  const result=[];function walk(path){const absolute=join(root,path),stat=lstatSync(absolute);if(stat.isSymbolicLink())throw new Error('Migration requires direct files/directories, not symlinks: '+path);if(stat.isDirectory()){for(const name of readdirSync(absolute).sort())walk(path+'/'+name);}else if(stat.isFile())result.push({path:'.overdrive'+path.slice(base.length),sha256:hash(readFileSync(absolute)),mode:stat.mode&0o777});else throw new Error('Unsupported workspace file: '+path);}
  walk(base);return result;
 }
+// Migration rechecks idleness after publishing its gate. Read the legacy tree
+// directly here because ordinary workspace path resolution rejects that gate.
+function assertDelegatedWritersIdle(root){
+ if(present(root,'.overdrive/runtime/delegated-writer.json'))throw new Error('Release the delegated writer before migrating storage');
+ const base='.overdrive/evidence/delegation';
+ for(const path of ['.overdrive/evidence',base]){
+  if(!present(root,path))return;
+  direct(root,path,'isDirectory');
+ }
+ for(const id of readdirSync(join(root,base))){
+  if(!/^[a-f0-9]{64}$/.test(id))continue;
+  const folder=base+'/'+id,events=folder+'/events';
+  direct(root,folder,'isDirectory');
+  if(!present(root,events))continue;
+  direct(root,events,'isDirectory');
+  const names=readdirSync(join(root,events)).filter(name=>!name.startsWith('.pending-')).sort();
+  let previous=null,writer=false,drained=false;
+  for(const [index,name] of names.entries()){
+   const path=events+'/'+name;
+   direct(root,path,'isFile');
+   const {sha256,...event}=JSON.parse(readFileSync(join(root,path),'utf8'));
+   if(name!==String(index).padStart(12,'0')+'.json'||event.assignmentSha256!==id||event.previous!==previous||hash(JSON.stringify(event))!==sha256)throw new Error('Invalid delegated writer history; inspect before migrating storage');
+   if(index===0)writer=event.state==='prepared'&&Boolean(event.writerToken);
+   if(['returned','stopped-cancelled'].includes(event.state)&&event.drained===true)drained=true;
+   previous=sha256;
+  }
+  if(writer&&!drained)throw new Error('Drain the pending delegated writer before migrating storage');
+ }
+}
 function assertIdle(root){
  function walk(path){if(!existsSync(join(root,path)))return;const stat=lstatSync(join(root,path));if(stat.isSymbolicLink())throw new Error('Expected direct workspace paths');
-  if(/(?:guardrail-lock|checkpoint-lock|\.workspace-setup-lock|\.review-lock-|\.spin-.*\.lock|\.central-review-lock-|\.learnings-lock)/.test(path))throw new Error('A workspace writer lock is active: '+path);
+  if(path==='.overdrive/scratch/delegation-control'||path.startsWith('.overdrive/scratch/delegation-control.')||/(?:guardrail-lock|checkpoint-lock|\.workspace-setup-lock|\.review-lock-|\.spin-.*\.lock|\.central-review-lock-|\.learnings-lock)/.test(path))throw new Error('A workspace writer lock is active: '+path);
   if(stat.isDirectory())for(const name of readdirSync(join(root,path)))walk(path+'/'+name);
  }
+ assertDelegatedWritersIdle(root);
  walk('.overdrive/scratch');walk('.overdrive/runtime');walk('.overdrive/.learnings-lock');
  if(existsSync(join(root,'.overdrive/guardrail.json')))throw new Error('Release the active guardrail before migrating storage');
 }

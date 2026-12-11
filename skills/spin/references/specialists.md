@@ -15,7 +15,7 @@ Profiles define execution behavior; domain skills define the governing procedure
 
 Technical review is the overall engineering assessment. Select implementation (correctness, APIs, errors, concurrency, performance, maintainability), architecture (structure/dependencies/constraints), test (coverage/scenarios/assertions), security (threats/access/data/trust), and change (plan alignment/regressions/compatibility/consequences). Requirements review follows Hamon Review and assesses intent, criteria, scope, direction and consistency.
 
-One reviewer can cover several lenses. Separate reviewers are useful for substantial independent concerns; use fresh review context with the target, accepted criteria and evidence when independence matters. Consolidate overlapping or conflicting findings by evidence and affected behavior, not vote counts. Follow the plan's required review rules; do not invent new mandatory review rounds or approval gates. A valid review can have no findings.
+One reviewer can cover several lenses. Separate reviewers are useful for substantial independent concerns; use fresh review context with the target, accepted criteria and evidence when independence matters. Consolidate overlapping or conflicting findings by evidence and affected behavior, not vote counts. Follow the plan's required review rules; do not invent new mandatory review rounds or approval gates. A valid review can have no findings. Retain the assessed lenses, limitations and any required author/reviewer context separation in its typed result. Canonical findings account for retained source-result IDs and dispositions through the [execution contract](delegation-contracts.md).
 
 ## Test design
 

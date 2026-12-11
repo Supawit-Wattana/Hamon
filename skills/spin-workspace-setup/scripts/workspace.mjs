@@ -1,8 +1,9 @@
-import {workspaceJoin,selectedStorage,storageRelative,workspaceLockFolder,assertStorageWritable} from '../../overdrive/scripts/workspace-paths.mjs';
+import {withWorkspaceLock} from '../../overdrive/scripts/workspace-lock.mjs';
+import {workspaceJoin, selectedStorage} from '../../overdrive/scripts/workspace-paths.mjs';
 import {migrateStorage,domainDirectories} from '../../overdrive/scripts/workspace-migrate.mjs';
 import {auditOperation} from '../../overdrive/scripts/review-page.mjs';
 import { constants } from 'node:fs';
-import { link, mkdir, open, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import {link, open, realpath, rename, writeFile} from 'node:fs/promises';
 import { join } from 'node:path';
 import { git, worktree } from '../../overdrive/scripts/evidence.mjs';
 import { directories, directFile } from '../../overdrive/scripts/render-review.mjs';
@@ -11,7 +12,7 @@ import { assertWorkspaceVersion, inspectWorkspaceVersion, workspaceSchemaVersion
 
 const storage = domainDirectories.filter(path=>path!=='review').map(path=>'.hamon/'+path);
 let ignored,ignoredPaths,rules;
-function selectIgnoreRules(root){ignored=selectedStorage(root)==='.hamon'?['scratch/','review/','runtime/']:['scratch/','review/','guardrail.json','multi-agent/'];ignoredPaths=ignored.map(path=>selectedStorage(root)+'/'+path);rules=ignored.map(path=>'/'+path);}
+function selectIgnoreRules(root){ignored=selectedStorage(root)==='.hamon'?['scratch/','review/','runtime/']:['scratch/','review/','runtime/','guardrail.json','multi-agent/'];ignoredPaths=ignored.map(path=>selectedStorage(root)+'/'+path);rules=ignored.map(path=>'/'+path);}
 async function locateWorkspace() {
   try { return {workdir: worktree(), inGit: true}; }
   catch (error) {
@@ -115,21 +116,11 @@ async function updateWorkspace(mode) {
   await directFile(workspaceJoin(workdir, '.hamon/.gitignore'));
   await directFile(workspaceJoin(workdir, '.hamon/runtime/guardrail.json'));
 
-  const scratch = await directories(workdir, workspaceLockFolder(workdir), true);
-  const lock = join(scratch, '.workspace-setup-lock');
-  try { await mkdir(lock); }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    throw new Error('Workspace setup is already in progress. Retry after it finishes.');
-  }
-  try {
-    assertStorageWritable(workdir);
+  return withWorkspaceLock(workdir,'.workspace-setup-lock',async lock=>{
     const current = await inspectWorkspaceVersion(workdir);
     assertWorkspaceVersion(current, mode);
     return {...await prepareWorkspace(workdir, inGit, mode, current, lock),...(migration?{migration}:{}),storageRoot:selectedStorage(workdir)};
-  } finally {
-    await rm(lock, {recursive: true});
-  }
+  },{busy:'Workspace setup is already in progress. Retry after it finishes.'});
 }
 
 const mode = process.argv[2];

@@ -1,7 +1,7 @@
+import {withWorkspaceLock} from '../../overdrive/scripts/workspace-lock.mjs';
 import {sameWorkspaceValue,canonicalWorkspacePath} from '../../overdrive/scripts/workspace-paths.mjs';
-import {workspaceLockFolder,assertStorageWritable,workspaceJoin} from '../../overdrive/scripts/workspace-paths.mjs';
-import {mkdir,readFile,rename,rm,writeFile} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {workspaceJoin} from '../../overdrive/scripts/workspace-paths.mjs';
+
 import {join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {directories,evidenceEntries,writeReview,directFile} from '../../overdrive/scripts/render-review.mjs';
@@ -17,22 +17,10 @@ function validate(request){
   if(!request||Object.keys(request).sort().join(',')!=='actionId,by,comment,expected,requestId,schemaVersion'||request.schemaVersion!==1||!safe(request.requestId)||typeof request.actionId!=='string'||typeof request.by!=='string'||!request.by.trim()||typeof request.comment!=='string'||!request.comment.trim()||request.comment.length>8192||!request.expected||typeof request.expected!=='object')throw new ReviewError('Invalid structured decision request',400);
 }
 async function locked(root,key,action){
-  const scratch=await directories(root,workspaceLockFolder(root),true);const lock=join(scratch,'.central-review-lock-'+sha256(key));const nonce=randomUUID();
-  async function acquire(){try{await mkdir(lock);return true;}catch(e){if(e.code!=='EEXIST')throw e;return false;}}
-  if(!await acquire()){
-    const guard=lock+'.takeover';let held=false;
-    try{
-      await mkdir(guard);held=true;
-      const owner=JSON.parse(await readFile(join(lock,'owner.json'),'utf8'));
-      if(!Number.isSafeInteger(owner.pid)||typeof owner.nonce!=='string')throw new ReviewError('Inspect the interrupted decision lock before retrying',409);
-      try{process.kill(owner.pid,0);throw new ReviewError('Another decision is in progress for this target',409);}catch(e){if(e.code!=='ESRCH')throw e;}
-      const again=JSON.parse(await readFile(join(lock,'owner.json'),'utf8'));if(again.nonce!==owner.nonce)throw new ReviewError('Decision lock changed; retry',409);
-      const stale=lock+'.stale-'+nonce;await rename(lock,stale);await rm(stale,{recursive:true});
-      if(!await acquire())throw new ReviewError('Another decision update won the retry',409);
-    }catch(e){if(e.code==='EEXIST'||e.code==='ENOENT')throw new ReviewError('Decision recovery is in progress; retry',409);throw e;}
-    finally{if(held)await rm(guard,{recursive:true});}
-  }
-  try{assertStorageWritable(root);await writeFile(join(lock,'owner.json'),JSON.stringify({pid:process.pid,nonce}),{flag:'wx'});return await action();}finally{let owner;try{owner=JSON.parse(await readFile(join(lock,'owner.json'),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}if(!owner||owner.nonce===nonce)await rm(lock,{recursive:true});}
+  return withWorkspaceLock(root,'.central-review-lock-'+sha256(key),action,{
+    busy:'Another decision is in progress for this target',
+    error:message=>new ReviewError(message,409), recoverySuffix:'.takeover',
+  });
 }
 export async function submitReviewDecision(root,request){
   validate(request);await requireWritableWorkspace(root);

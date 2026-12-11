@@ -7,7 +7,7 @@ description: Use when Hamon and Overdrive exchange requirements, clarification o
 
 Apply the [shared guardrail contract](references/guardrails.md) across stages and skill switches. Read it once per working context and reuse it when already loaded.
 
-For authorized delegation, use [shared specialist coordination](references/delegation.md), [role responsibilities and review lenses](references/specialists.md), and [harness onboarding](references/harness-onboarding.md). One coordinator retains the owning domain and canonical records. Native tools execute assignments; returned results need current verification and domain incorporation. Setup and skill switching do not dispatch workers.
+For authorized delegation, use [shared specialist coordination](references/delegation.md) and its [durable execution contract](references/delegation-contracts.md), [role responsibilities and review lenses](references/specialists.md), and [harness onboarding](references/harness-onboarding.md). One coordinator retains the owning domain and canonical records. Native tools execute assignments; returned results need current verification and domain incorporation. Setup and skill switching do not dispatch workers.
 
 Carry communication and operate shared workflow/workspace mechanics for Hamon and Overdrive in the selected workspace. Hamon owns requirements and direction; Overdrive owns implementation roadmaps and TDD delivery. Use [exchanges](references/exchanges.md) for the local record contract and commands.
 

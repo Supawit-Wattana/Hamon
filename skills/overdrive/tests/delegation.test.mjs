@@ -14,7 +14,7 @@ import {proof} from '../scripts/repo-evidence.mjs';
 const route={mode:'local',harness:'codex',profile:'default',provider:'observed-local',model:'fixture-model'};
 function context(work,extra={}){return {work,stage:'implementation',role:'implementer',route,maxInputBytes:16000,assignment:'Implement the approved inclusive filter',sources:[],...extra};}
 async function active(t){const f=await approvedMilestoneFixture(t);await startMilestoneTask(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'start',blueprint:f.blueprint});mkdirSync(join(f.root,'guidance'));writeFileSync(join(f.root,'guidance/implement.md'),'Follow the approved task and actual RED/GREEN.');return f;}
-function request(f,extra={}){return {...context({kind:'milestone',milestoneId:'M1',taskId:'T1'}),id:'ASSIGN1',domain:'overdrive',action:'write',paths:['src/report.mjs'],skills:[{name:'overdrive-implement',source:proof(f.root,'guidance/implement.md')}],stop:'Return before milestone Quality',...extra};}
+function request(f,extra={}){return {...context({kind:'milestone',milestoneId:'M1',taskId:'T1'}),id:'ASSIGN1',domain:'overdrive',action:'write',paths:['src/report.mjs'],skills:[extra.role==='reviewer'?'overdrive-review':'overdrive-implement',{name:'project-guidance',source:proof(f.root,'guidance/implement.md')}],stop:'Return before milestone Quality',...extra};}
 
 test('worker preflight binds a real milestone child and epoch without a legacy checkpoint',async t=>{
  const f=await active(t),prepared=prepareContext(f.root,context({kind:'milestone',milestoneId:'M1',taskId:'T1'}));
@@ -50,7 +50,7 @@ test('incorporation validates current epoch, skill bytes and exact returned cand
  const f=await active(t),{prepareDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');
  const {assignment}=prepareDelegation(f.root,request(f));writeFileSync(join(f.root,'src/report.mjs'),'export const inclusive=true;\n');
  const candidate=await captureLocalCandidate(f.root,{inventory:verifyLocalCandidate(f.root,f.planInput.inventory).manifest.inventory,scope:f.planInput.scope});
- const result={schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'native-worker-1',outcome:'completed',summary:'Implemented within scope',candidate,evidence:[]};
+ const result={schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'native-worker-1',outcome:'completed',summary:'Implemented within scope',candidate,evidence:[],payload:{green:'unobserved',observations:[]}};
  const verified=verifyDelegationResult(f.root,assignment,result);assert.equal(verified.incorporation,'requires-domain-writer');assert.equal(verified.workflowAdvanced,false);
  writeFileSync(join(f.root,'src/report.mjs'),'export const inclusive=false;\n');assert.throws(()=>verifyDelegationResult(f.root,assignment,result),/candidate|changed|stale/i);
  writeFileSync(join(f.root,'src/report.mjs'),'export const inclusive=true;\n');writeFileSync(join(f.root,'guidance/implement.md'),'Different required instructions');assert.throws(()=>verifyDelegationResult(f.root,assignment,result),/source|skill|stale/i);
@@ -59,14 +59,14 @@ test('incorporation validates current epoch, skill bytes and exact returned cand
 test('requirements CLI prepares, previews and verifies before Git init and inside an enclosing unrelated repository',async t=>{
  const f=await requirementsFixture(t,{accepted:false}),script=fileURLToPath(new URL('../../spin/scripts/delegation.mjs',import.meta.url)),contextScript=fileURLToPath(new URL('../scripts/worker-context.mjs',import.meta.url));
  const input={...context({kind:'requirements',revision:f.revision},{stage:'review',role:'reviewer'}),id:'DRAFTREVIEW',domain:'hamon',action:'read',paths:[],skills:['hamon-review'],lenses:['requirements'],stop:'Return findings'};
- function roundtrip(root){writeFileSync(join(root,'request.json'),JSON.stringify(input));const prepared=JSON.parse(execFileSync(process.execPath,[script,'prepare','request.json'],{cwd:root,encoding:'utf8'}));assert.equal(prepared.assignment.worktree,root);writeFileSync(join(root,'prepared.json'),JSON.stringify(prepared));const result={schemaVersion:1,assignmentId:prepared.assignment.id,assignmentSha256:prepared.assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Reviewed selected draft',evidence:[]};writeFileSync(join(root,'result.json'),JSON.stringify(result));const verified=JSON.parse(execFileSync(process.execPath,[script,'verify','prepared.json','result.json'],{cwd:root,encoding:'utf8'}));assert.equal(verified.incorporation,'requires-domain-writer');const preview=JSON.parse(execFileSync(process.execPath,[contextScript,'preview','request.json'],{cwd:root,encoding:'utf8'}));assert.equal(preview.receipt.scope.kind,'requirements');}
+ function roundtrip(root){writeFileSync(join(root,'request.json'),JSON.stringify(input));const prepared=JSON.parse(execFileSync(process.execPath,[script,'prepare','request.json'],{cwd:root,encoding:'utf8'}));assert.equal(prepared.assignment.worktree,root);writeFileSync(join(root,'prepared.json'),JSON.stringify(prepared));const result={schemaVersion:2,assignmentId:prepared.assignment.id,assignmentSha256:prepared.assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Reviewed selected draft',evidence:[],payload:{assessedLenses:prepared.assignment.lenses,findings:[],limitations:[]}};writeFileSync(join(root,'result.json'),JSON.stringify(result));const verified=JSON.parse(execFileSync(process.execPath,[script,'verify','prepared.json','result.json'],{cwd:root,encoding:'utf8'}));assert.equal(verified.incorporation,'requires-domain-writer');const preview=JSON.parse(execFileSync(process.execPath,[contextScript,'preview','request.json'],{cwd:root,encoding:'utf8'}));assert.equal(preview.receipt.scope.kind,'requirements');}
  roundtrip(f.root);const child=join(f.root,'draft-project');mkdirSync(child);renameSync(join(f.root,'.overdrive'),join(child,'.overdrive'));execFileSync('git',['init','-q','--template='],{cwd:f.root});roundtrip(child);
 });
 
 test('cancellation remains available after required instruction bytes change',async t=>{
  const f=await active(t),{prepareDelegation,cancelDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');const {assignment}=prepareDelegation(f.root,request(f,{role:'reviewer',action:'read',paths:[]}));
  writeFileSync(join(f.root,'guidance/implement.md'),'Updated instructions');await cancelDelegation(f.root,assignment,{by:'Coordinator',reference:'Stopped native worker',reason:'Instructions changed'});writeFileSync(join(f.root,'guidance/implement.md'),'Follow the approved task and actual RED/GREEN.');
- assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'late',outcome:'completed',summary:'Old result',candidate:assignment.candidate,evidence:[]}),/cancelled/i);
+ assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'late',outcome:'completed',summary:'Old result',candidate:assignment.candidate,evidence:[]}),/cancelled/i);
 });
 
 test('narrow or rebased candidate manifests cannot hide out-of-assignment changes',async t=>{
@@ -84,12 +84,12 @@ test('candidate-assessing milestone review requires a current full candidate',as
 
 test('Git branch identity changes invalidate completed assignments at the same base and bytes',async t=>{
  const f=await active(t),{prepareDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');const {assignment}=prepareDelegation(f.root,request(f,{role:'reviewer',action:'read',paths:[]}));execFileSync('git',['symbolic-ref','HEAD','refs/heads/other-review'],{cwd:f.root});
- assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Old branch review',candidate:assignment.candidate,evidence:[]}),/branch|execution|stale/i);
+ assert.throws(()=>verifyDelegationResult(f.root,assignment,{schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Old branch review',candidate:assignment.candidate,evidence:[]}),/branch|execution|stale/i);
 });
 
 test('legacy checkpoint digest remains metadata and JSON-roundtrip context stays usable',async t=>{
  const f=await active(t),{prepareDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');mkdirSync(join(f.root,'.overdrive/tasks'),{recursive:true});
- for(const candidate of [undefined,'a'.repeat(64)]){const checkpoint={schemaVersion:2,stage:'review',status:'in-progress',...(candidate?{candidate}:{})};writeFileSync(join(f.root,'.overdrive/tasks/LEGACY.md'),'# Legacy\n```overdrive-checkpoint\n'+JSON.stringify(checkpoint)+'\n```\n');const input={...request(f,{role:'reviewer',action:'read',paths:[],stage:'review'}),task:'LEGACY'};delete input.work;const a=JSON.parse(JSON.stringify(prepareDelegation(f.root,input).assignment));const result={schemaVersion:1,assignmentId:a.id,assignmentSha256:a.sha256,workerId:'reviewer',outcome:'completed',summary:'Proposed legacy findings',evidence:[]};assert.equal(verifyDelegationResult(f.root,a,result).incorporation,'requires-domain-writer');}
+ for(const candidate of [undefined,'a'.repeat(64)]){const checkpoint={schemaVersion:2,stage:'review',status:'in-progress',...(candidate?{candidate}:{})};writeFileSync(join(f.root,'.overdrive/tasks/LEGACY.md'),'# Legacy\n```overdrive-checkpoint\n'+JSON.stringify(checkpoint)+'\n```\n');const input={...request(f,{role:'reviewer',action:'read',paths:[],stage:'review'}),task:'LEGACY'};delete input.work;const a=JSON.parse(JSON.stringify(prepareDelegation(f.root,input).assignment));const result={schemaVersion:2,assignmentId:a.id,assignmentSha256:a.sha256,workerId:'reviewer',outcome:'completed',summary:'Proposed legacy findings',evidence:[],payload:{assessedLenses:a.lenses,findings:[],limitations:[]}};assert.equal(verifyDelegationResult(f.root,a,result).incorporation,'requires-domain-writer');}
 });
 
 test('engineering review lenses cannot be assigned to Spin',async t=>{
@@ -98,14 +98,14 @@ test('engineering review lenses cannot be assigned to Spin',async t=>{
 
 test('cloud assignments require approved instruction text and bind changed excerpts to a new identity',async t=>{
  const f=await active(t),{prepareDelegation}=await import('../../spin/scripts/delegation.mjs');writeFileSync(join(f.root,'guidance/context.md'),'Monday and Tuesday are options.');const route={mode:'cloud',harness:'codex',profile:'default',provider:'fixture',model:'fixture',endpoint:'https://fixture.invalid/v1/chat/completions'};
- writeFileSync(join(f.root,'.overdrive/context-policy.json'),JSON.stringify({schemaVersion:1,cloud:[{role:'reviewer',provider:'fixture',model:'fixture',endpoint:route.endpoint,maxInputBytes:16000,sources:['guidance/context.md']}]}));
- const input=request(f,{role:'reviewer',action:'read',paths:[],route,sources:[{path:'guidance/context.md',excerpt:'Monday'}]});assert.throws(()=>prepareDelegation(f.root,input),/instruction|skill/i);
- const approved={...input,assignment:input.assignment+'\n'+readFileSync(join(f.root,'guidance/implement.md'),'utf8')};const a=prepareDelegation(f.root,approved),b=prepareDelegation(f.root,{...approved,sources:[{path:'guidance/context.md',excerpt:'Tuesday'}]});assert.notEqual(a.assignment.sha256,b.assignment.sha256);assert.ok(a.context.payload.assignment.includes('Follow the approved task and actual RED/GREEN.'));
+ writeFileSync(join(f.root,'.overdrive/context-policy.json'),JSON.stringify({schemaVersion:1,cloud:[{role:'researcher',provider:'fixture',model:'fixture',endpoint:route.endpoint,maxInputBytes:16000,sources:['guidance/context.md']}]}));
+ const input=request(f,{role:'researcher',skills:[{name:'project-guidance',source:proof(f.root,'guidance/implement.md')}],action:'read',paths:[],route,sources:[{path:'guidance/context.md',excerpt:'Monday'}]});assert.throws(()=>prepareDelegation(f.root,input),/instruction|skill/i);
+ const approved={...input,assignment:input.assignment+'\n'+readFileSync(join(f.root,'guidance/implement.md'),'utf8')+'\n'+readFileSync(new URL('../../spin/references/delegation-contracts.md',import.meta.url),'utf8')};const a=prepareDelegation(f.root,approved),b=prepareDelegation(f.root,{...approved,sources:[{path:'guidance/context.md',excerpt:'Tuesday'}]});assert.notEqual(a.assignment.sha256,b.assignment.sha256);assert.ok(a.context.payload.assignment.includes('Follow the approved task and actual RED/GREEN.'));
 });
 
 test('coordinator cancellation rejects a late completed read-only result with unchanged proofs',async t=>{
  const f=await active(t),{prepareDelegation,cancelDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');const {assignment}=prepareDelegation(f.root,request(f,{role:'reviewer',action:'read',paths:[],lenses:['security']}));
- const result={schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Reviewed exact candidate',candidate:assignment.candidate,evidence:[]};
+ const result={schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'reviewer',outcome:'completed',summary:'Reviewed exact candidate',candidate:assignment.candidate,evidence:[],payload:{assessedLenses:assignment.lenses,findings:[],limitations:[]}};
  assert.equal(verifyDelegationResult(f.root,assignment,result).incorporation,'requires-domain-writer');
  await cancelDelegation(f.root,assignment,{by:'Coordinator',reference:'Native worker cancelled',reason:'Reassign this review'});
  assert.throws(()=>verifyDelegationResult(f.root,assignment,result),/cancelled|late/i);
@@ -131,7 +131,7 @@ test('a required clarification holds active implementation even before its epoch
 
 test('late results after stop/restart and noncompleted outcomes cannot claim completion',async t=>{
  const f=await active(t),{prepareDelegation,verifyDelegationResult}=await import('../../spin/scripts/delegation.mjs');const {assignment}=prepareDelegation(f.root,request(f));
- const result={schemaVersion:1,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'worker',outcome:'partial',summary:'Interrupted',evidence:[]};
+ const result={schemaVersion:2,assignmentId:assignment.id,assignmentSha256:assignment.sha256,workerId:'worker',outcome:'partial',summary:'Interrupted',evidence:[]};
  assert.equal(verifyDelegationResult(f.root,assignment,result).incorporation,'historical-only');
  await stopMilestoneTask(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'stop',reason:'Cancel old assignment'});await startMilestoneTask(f.root,'M1','T1',{expected:f.stateProof().sha256,requestId:'restart',blueprint:f.blueprint});
  assert.throws(()=>verifyDelegationResult(f.root,assignment,{...result,outcome:'completed',candidate:f.state().tasks.T1.baseline}),/epoch|assignment|stale/i);

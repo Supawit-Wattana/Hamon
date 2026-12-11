@@ -1,14 +1,12 @@
-import {workspaceLockFolder, assertStorageWritable, storageRelative, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
+import {withWorkspaceLock} from './workspace-lock.mjs';
+import {storageRelative, canonicalWorkspacePath, sameWorkspaceValue as isDeepStrictEqual, workspaceJoin} from './workspace-paths.mjs';
 import {requireWritableWorkspace} from './workspace-layout.mjs';
 import {decisionTriage,unverifiedDecisionBlocking} from './decision-triage.mjs';
 import {lstatSync,readdirSync} from 'node:fs';
-import {mkdir,writeFile,rm} from 'node:fs/promises';
-import {join} from 'node:path';
-import {randomUUID} from 'node:crypto';
 
-import {assertText,proof,repoJson,verifyProof,readRepoFile,sha256} from './repo-evidence.mjs';
+import {assertText, proof, repoJson, verifyProof, sha256} from './repo-evidence.mjs';
 import {evidenceId,wholeProof,requirementsRevision,verifyRequirementsBinding,requireFeatureWorkspace,immutableJson,immutableBytes} from './requirements-evidence.mjs';
-import {directories} from './render-review.mjs';
+
 export const spinFolder='.hamon/coordination/exchanges';
 function id(value){if(!evidenceId(value))throw new Error('Invalid exchange identity');return value;}
 function list(value,label){if(!Array.isArray(value)||new Set(value).size!==value.length||value.some(x=>typeof x!=='string'||!x.trim()))throw new Error('Expected distinct '+label);return value;}
@@ -111,35 +109,8 @@ export async function disposeExchange(root,exchangeId,data){
  });
 }
 async function locked(root,exchangeId,operation){
- await requireFeatureWorkspace(root);const lockFolder=workspaceLockFolder(root);await directories(root,lockFolder,true);
- const lock=workspaceJoin(root,lockFolder+'/.spin-'+id(exchangeId)+'.lock');const recovery=lock+'.recovery';
- const owner={pid:process.pid,token:randomUUID()};let acquired=false;let recorded=false;
- const busy=()=>new Error('Another exchange update is in progress; inspect its owner before retrying');
- const record=async()=>{await writeFile(join(lock,'owner.json'),JSON.stringify(owner),{flag:'wx'});recorded=true;};
- try{
-  try{await mkdir(lock);acquired=true;}catch(error){
-   if(error.code!=='EEXIST')throw error;
-   try{await mkdir(recovery);}catch{throw busy();}
-   try{
-    if(!lstatSync(lock).isDirectory())throw busy();
-    const ownerPath=lockFolder+'/.spin-'+exchangeId+'.lock/owner.json';let prior;
-    try{prior=repoJson(root,ownerPath);}catch{throw busy();}
-    if(!Number.isSafeInteger(prior.pid)||prior.pid<1)throw busy();
-    try{process.kill(prior.pid,0);throw busy();}catch(probe){if(probe.code!=='ESRCH')throw busy();}
-    const reference=proof(root,ownerPath);if(!same(repoJson(root,ownerPath),prior))throw busy();verifyProof(root,reference);
-    await rm(lock,{recursive:true});await mkdir(lock);acquired=true;await record();
-   }finally{await rm(recovery,{recursive:true,force:true});}
-  }
-  assertStorageWritable(root);
-  if(!recorded)await record();
-  return await operation();
- }finally{
-  if(acquired){
-   let current;try{current=JSON.parse(readRepoFile(root,lockFolder+'/.spin-'+exchangeId+'.lock/owner.json'));}catch{}
-   if(!recorded||same(current,owner))await rm(lock,{recursive:true,force:true});
-   else throw new Error('Exchange lock ownership changed; preserve the replacement lock for inspection');
-  }
- }
+ await requireFeatureWorkspace(root);
+ return withWorkspaceLock(root,'.spin-'+id(exchangeId)+'.lock',operation,{busy:'Another exchange update is in progress'});
 }
 async function captureContext(root,exchangeId,reference,prior){
  wholeProof(reference);

@@ -48,6 +48,16 @@ function grants(root, route, role) {
     keyEnv: grant.keyEnv, policySha256: sha256(bytes)};
 }
 
+// These terms enter the reviewed preview and its byte budget. The retained
+// result digest identifies an independent review target without exporting its path.
+export function delegationTerms(request) {
+  return {
+    role: request.role, domain: request.domain, action: request.action,
+    lenses: request.lenses ?? [], stop: request.stop,
+    ...(request.independentOf && {independentOf: {sha256: request.independentOf.sha256, context: 'fresh'}}),
+  };
+}
+
 export function prepareContext(root, input) {
   const path = typeof input === 'string' ? input : null;
   const request = path === null ? input : repoJson(root, path);
@@ -72,7 +82,7 @@ export function prepareContext(root, input) {
     if (cloud) excerpts.push(text(input.excerpt, 'reviewed excerpt for ' + path));
   }
   // Cloud receives only the reviewed text. Source paths and worktree proofs remain local.
-  const payload = cloud ? {assignment, excerpts} : {scope, worktree: root, assignment,
+  const payload = cloud ? {assignment, excerpts, ...(request.id && request.domain && request.action && {terms: delegationTerms(request)})} : {scope, worktree: root, assignment,
     sources: sources.map(source => source.path)};
   const inputBytes = Buffer.byteLength(asJson(payload));
   if (inputBytes > Math.min(limit, cloud?.max ?? limit)) throw new Error('Task context exceeds the approved input budget');
@@ -92,21 +102,49 @@ export async function sendContext(root, input, confirmed, fetcher = fetch, env =
   const key = keyEnv && env[keyEnv];
   if (keyEnv && !key) throw new Error('Cloud credential is unavailable in the approved environment variable');
   const {endpoint, model} = receipt.route;
-  const response = await fetcher(endpoint, {
-    method: 'POST',
-    redirect: 'error',
-    signal: AbortSignal.timeout(60_000),
-    headers: {'content-type': 'application/json', ...(key && {authorization: 'Bearer ' + key})},
-    body: asJson({model, messages: [{role: 'user', content: asJson(payload)}]}),
-  });
-  if (!response.ok) throw new Error('Cloud provider returned HTTP ' + response.status);
-  const result = await response.json();
-  const message = result?.choices?.[0]?.message;
-  if (message?.tool_calls?.length || typeof message?.content !== 'string') {
-    throw new Error('Cloud provider returned an unsupported response');
+  function delivery(outcome, response, observedModel = null, finishReason = null) {
+    return {receipt: {...receipt, observedModel, finishReason}, outcome, response};
   }
-  const observedModel = typeof result.model === 'string' && result.model.trim() ? result.model : null;
-  return {receipt: {...receipt, observedModel}, response: message.content};
+
+  let response;
+  try {
+    response = await fetcher(endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(60_000),
+      headers: {'content-type': 'application/json', ...(key && {authorization: 'Bearer ' + key})},
+      body: asJson({model, messages: [{role: 'user', content: asJson(payload)}]}),
+    });
+  } catch {
+    return delivery('interrupted', null);
+  }
+  if (!response.ok) throw new Error('Cloud provider returned HTTP ' + response.status);
+
+  let result;
+  try {
+    result = await response.json();
+  } catch (error) {
+    return delivery(error instanceof SyntaxError ? 'unsupported' : 'interrupted', null);
+  }
+  const choice = result?.choices?.[0];
+  const message = choice?.message;
+  const reason = choice?.finish_reason;
+  const finishReason = typeof reason === 'string' ? reason : null;
+  const observedModel = typeof result?.model === 'string' && result.model.trim() ? result.model : null;
+  const content = typeof message?.content === 'string' && message.content.trim() ? message.content : null;
+
+  let outcome = 'unsupported';
+  const hasToolOutput = message?.function_call != null ||
+    (message?.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0));
+  if (finishReason === 'content_filter') outcome = 'filtered';
+  else if (choice && reason == null) outcome = 'interrupted';
+  else if (message?.role !== 'assistant' || hasToolOutput) outcome = 'unsupported';
+  else if (message.refusal != null) {
+    outcome = typeof message.refusal === 'string' && message.refusal.trim() ? 'refused' : 'unsupported';
+  } else if (finishReason === 'length') outcome = 'truncated';
+  else if (finishReason === 'stop' && content !== null) outcome = 'completed';
+
+  return delivery(outcome, ['completed', 'truncated'].includes(outcome) ? content : null, observedModel, finishReason);
 }
 
 async function main([command, path, confirmed, ...extra]) {
