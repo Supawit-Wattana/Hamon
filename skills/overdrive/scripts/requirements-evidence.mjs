@@ -14,6 +14,25 @@ export function wholeProof(value,label='evidence'){
  if(!value||value.begin!==undefined||value.end!==undefined)throw new Error('Expected a whole-file '+label+' proof');
  repoPath(value.path);if(!/^[a-f0-9]{64}$/.test(value.sha256??''))throw new Error('Invalid '+label+' digest');return value;
 }
+export function findingLinks(row){
+ return [...(row.sourceFindings??[]),...(row.sourceResult!==undefined?[{id:row.id,result:row.sourceResult}]:[])];
+}
+export function consumedResults(explicit=[],implicit=[]){
+ if(!Array.isArray(explicit))throw new Error('Expected distinct delegated result proofs');
+ const refs=[];
+ function add(ref,listed){
+  wholeProof(ref,'delegated result');
+  const prior=refs.find(other=>other.sha256===ref.sha256||canonicalWorkspacePath(other.path)===canonicalWorkspacePath(ref.path));
+  if(!prior)refs.push(ref);
+  else if(listed||!isDeepStrictEqual(prior,ref))throw new Error('Expected distinct, nonconflicting delegated result proofs');
+ }
+ for(const ref of explicit)add(ref,true);
+ for(const ref of implicit)add(ref,false);
+ return refs;
+}
+export function requirementsResultRefs(model){
+ return consumedResults(model.delegatedResults,(model.reviewFindings??[]).flatMap(findingLinks).map(link=>link.result));
+}
 function object(value,label){if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Expected '+label);}
 function list(value,label){if(!Array.isArray(value))throw new Error('Expected '+label+' list');return value;}
 function texts(value,label){return list(value,label).map(v=>assertText(v,label));}
@@ -94,8 +113,14 @@ async function publishRequirementsRevision(root,model){
 }
 export function requirementsDelegationReceipt(root,revision){
  const model=requirementsRevision(root,revision);
- if(!model.delegatedResults?.length)return;
- const path=revision.path.replace(/requirements\.json$/,'delegation.json'),receipt=repoJson(root,path);
+ if(!requirementsResultRefs(model).length)return;
+ const path=revision.path.replace(/requirements\.json$/,'delegation.json');
+ let receipt;
+ try{receipt=repoJson(root,path);}catch(error){
+  // Older revisions could carry implicit finding links without a delegation receipt.
+  if(error.code==='ENOENT'&&!model.delegatedResults?.length)return;
+  throw error;
+ }
  if(receipt.kind!=='requirements-delegation'||!isDeepStrictEqual(receipt.revision,revision))throw new Error('Invalid requirements delegation receipt');
  return proof(root,path);
 }

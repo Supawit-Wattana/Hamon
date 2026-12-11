@@ -17,9 +17,8 @@ async function finishPending(root,current){const last=current?.state.lastOperati
 async function publicationBindings(root,operation,next,input,previous){
  if(input.delegatedResults===undefined&&!(['quality','quality-decision','handoff'].includes(operation)&&next.findings))return;
  const {bindMilestoneResults,verifyMilestoneFindingLineage}=await import('../../spin/scripts/delegation-domain-receipt.mjs');
- const bindings=input.delegatedResults===undefined?undefined:bindMilestoneResults(root,operation,next,input);
- if(['quality','quality-decision','handoff'].includes(operation)&&next.findings)verifyMilestoneFindingLineage(root,next,previous);
- return bindings;
+ const implicit=['quality','quality-decision','handoff'].includes(operation)&&next.findings?verifyMilestoneFindingLineage(root,next,previous):[];
+ if(input.delegatedResults!==undefined||implicit.length)return bindMilestoneResults(root,operation,next,input,implicit);
 }
 export async function milestoneOperation(root,id,operation,input,change){
  await requireWritableWorkspace(root,{unitKind:'milestone'});recordId(id);recordId(input?.requestId);if(input.requestId.length>128||input.expected!==null&&!/^[a-f0-9]{64}$/.test(input.expected??''))throw new Error('Expected current milestone digest and bounded request ID');

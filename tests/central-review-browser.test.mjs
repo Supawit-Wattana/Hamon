@@ -15,6 +15,7 @@ import {serveReviewServer} from '../skills/spin-review/scripts/review-server.mjs
 import {refreshWorkspaceReview} from '../skills/spin-review/scripts/workspace-review.mjs';
 import {saveRequirementsRevision} from '../skills/overdrive/scripts/requirements-evidence.mjs';
 import {openExchange} from '../skills/overdrive/scripts/spin-evidence.mjs';
+import {canonicalWorkspacePath} from '../skills/overdrive/scripts/workspace-paths.mjs';
 const {chromium}=await import(process.env.OVERDRIVE_PLAYWRIGHT_PATH+'/index.mjs');
 async function fixture(t,delivery=false){return openFixture(t,delivery?await deliveryFixture(t):await requirementsFixture(t,{accepted:false}));}
 async function openFixture(t,f){const {server,url}=await serveReviewServer(f.root);const browser=await chromium.launch({headless:true});t.after(async()=>{await browser.close();await new Promise(resolve=>server.close(resolve));});const page=await browser.newPage({viewport:{width:1280,height:850}});page.setDefaultTimeout(5000);page.on('pageerror',error=>console.error('BROWSER ERROR:',error.message));await page.goto(url);return {...f,page,url};}
@@ -147,7 +148,7 @@ test('offline review keeps exchange bindings and draft decision evidence readabl
  assert.ok((await exchange.innerText()).includes(f.binding.acceptance.sha256));
  await exchange.getByRole('link',{name:'Inspect these requirements'}).click();
  await page.getByText('Accepted',{exact:true}).first().waitFor();
- assert.equal(await page.locator('details[data-requirement-path][open]').getAttribute('data-requirement-path'),f.revision.path);
+ assert.equal(await page.locator('details[data-requirement-path][open]').getAttribute('data-requirement-path'),canonicalWorkspacePath(f.revision.path));
  const proposal=page.locator('details[data-requirement-path]').filter({hasText:'Later CSV draft'});
  await proposal.locator(':scope > summary').click();
  await proposal.getByText(literal,{exact:true}).waitFor();
@@ -156,5 +157,7 @@ test('offline review keeps exchange bindings and draft decision evidence readabl
  assert.equal(await dialog.getByRole('button',{name:'Accept requirements',exact:true}).isDisabled(),true);
  assert.match(await dialog.getByRole('status').innerText(),/Snapshot only/);
  assert.equal((await requirementsCommand(f.root,['inspect',draft.path])).accepted,false);
+ assert.deepEqual(proof(f.root,f.revision.path),f.revision);
+ assert.deepEqual(proof(f.root,f.binding.acceptance.path),f.binding.acceptance);
  assert.deepEqual(requests,[]);
 });
